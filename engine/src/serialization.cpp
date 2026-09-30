@@ -71,7 +71,9 @@ template <class T> std::string SaveTagged(const T &obj) {
 // polynomials are unchecked until the engine adopts them
 template <class T> T LoadTagged(const std::string &bytes) {
   std::istringstream is(bytes, std::ios::binary);
-  T obj{};
+  // Default-initialize: `T obj{}` would copy-list-initialize the Matrix members
+  // through their explicit constructor. Every field is overwritten by the load.
+  T obj;
   try {
     cereal::BinaryInputArchive ar(is);
     std::string tag;

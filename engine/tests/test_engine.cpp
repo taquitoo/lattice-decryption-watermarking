@@ -1,4 +1,5 @@
 #include "engine.hpp"
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <iostream>
@@ -157,13 +158,10 @@ int main() {
 
   // 5. Input validation
   std::cout << "[+] Input validation" << std::endl;
-  bool threw = false;
-  try {
-    engine.Encrypt(pk, std::vector<double>(slots + 1, 0.0));
-  } catch (const std::invalid_argument &) {
-    threw = true;
-  }
-  Check(threw, "Encrypt rejects more than N/2 values");
+  Check(ThrowsInvalid([&, &key = pk] {
+          engine.Encrypt(key, std::vector<double>(slots + 1, 0.0));
+        }),
+        "Encrypt rejects more than N/2 values");
 
   // 6. Production parameters (Sec 7): the default Delta yields sigma_w ~ 0.05
   // pt and page coordinates fit the no-wrap bound (Eq 14)
@@ -191,13 +189,10 @@ int main() {
                    prodW)) < 1e-4,
         "decryption = coordinates + expected watermark");
 
-  threw = false;
-  try {
-    prod.Encrypt(prodPk, {prod.MaxAbsValue() + 1});
-  } catch (const std::invalid_argument &) {
-    threw = true;
-  }
-  Check(threw, "Encrypt rejects values beyond the no-wrap bound");
+  Check(ThrowsInvalid([&, &key = prodPk] {
+          prod.Encrypt(key, {prod.MaxAbsValue() + 1});
+        }),
+        "Encrypt rejects values beyond the no-wrap bound");
 
   // 7. Blocking: a signal longer than N/2 is split and reassembled
   std::cout << "[+] Signal blocking (EncryptSignal)" << std::endl;
@@ -256,7 +251,7 @@ int main() {
   // The deserialized trapdoor can still issue users, and the deserialized
   // public key can still encrypt for them
   UserSecretKey newUser = engine2.UserKeyGen(pk2, msk2);
-  auto [freshCt, freshRecord] = engine2.Encrypt(pk2, keyBytes);
+  ldw::Ciphertext freshCt = engine2.Encrypt(pk2, keyBytes).first;
   std::vector<int64_t> freshKey = engine2.DecryptKey(newUser, freshCt);
   Check(std::equal(keyBytes.begin(), keyBytes.end(), freshKey.begin()),
         "deserialized MasterSecretKey issues a working new user");

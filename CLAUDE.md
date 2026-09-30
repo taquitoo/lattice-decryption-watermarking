@@ -19,12 +19,12 @@ Traitor tracing for PDF documents. Decryption with a lattice scheme leaves a per
 OpenFHE must be installed system-wide so that `find_package(OpenFHE)` works.
 
 ```bash
-cmake -S . -B build                        # add -DBUILD_ENGINE_TESTS=OFF to skip the test binary
+cmake -S . -B build                        # Release by default; add -DBUILD_ENGINE_TESTS=OFF to skip the test binary
 cmake --build build -j
 ctest --test-dir build --output-on-failure # or run ./build/engine/test_engine directly
 ```
 
-`test_engine` is the only test: a plain executable (exit 0 on success, 1 on any failed check) registered with CTest, taking about 1.5 s. Most checks run at N=2048 with Δ=2^40 (σ_w ≈ 0.08):
+`test_engine` is the only test: a plain executable (exit 0 on success, 1 on any failed check) registered with CTest (60 s timeout), taking about 2 s. Most checks run at N=2048 with Δ=2^40 (σ_w ≈ 0.08):
 - the key path (`DecryptKey` recovers 32 key bytes exactly)
 - the signal path (the residual is non-zero and small)
 - tracing (the residual equals `ExpectedWatermark`, and the correlation score identifies the leaker among 3 users)
@@ -33,7 +33,14 @@ ctest --test-dir build --output-on-failure # or run ./build/engine/test_engine d
 
 One section runs the production defaults (N=2^15). It guards the calibrated Δ (σ_w within 10% of 0.05 pt), the width ℓ = 8, and the no-wrap bound.
 
-Building needs `MATHBACKEND=4` and `-fopenmp` to match the installed OpenFHE. The engine target sets both, along with OpenFHE's include dirs, because OpenFHE's imported CMake targets don't carry them. OpenFHE's config sets `OpenFHE_*` variables (mixed case); `OPENFHE_*` is empty.
+CMake notes:
+- Single-config builds default to `Release`. Without that, our code would compile at -O0; only the prebuilt OpenFHE libraries are optimized.
+- Our targets build with `-Wall -Wextra`, and OpenFHE's headers are `SYSTEM` includes so they don't add warnings.
+- `compile_commands.json` is exported.
+- The engine target links the imported targets `OPENFHEpke` and `OPENFHEcore` (binfhe comes transitively) plus `OpenMP::OpenMP_CXX`.
+- It defines `MATHBACKEND=${OpenFHE_BACKEND}` to match the installed OpenFHE.
+- OpenFHE's imported targets don't carry include dirs, so the engine target lists them explicitly.
+- OpenFHE's config sets `OpenFHE_*` variables (mixed case); `OPENFHE_*` is empty.
 
 Lint/format runs through pre-commit (`pre-commit run --all-files`): clang-format for C/C++, ruff and ruff-format for Python, plus whitespace and YAML checks. The Python virtualenv is `.venv/`.
 
@@ -94,7 +101,10 @@ Lint/format runs through pre-commit (`pre-commit run --all-files`): clang-format
 - **Measured at N = 2^15:**
   - σ_g ≈ 2.7e7.
   - Coefficient-domain user noise ≈ 4.5e10 RMS; with the master key it is about 1.4e3 at N = 2048.
-  - Times per operation: KeyGen ≈ 0.45 s, Encrypt ≈ 40 ms, Decrypt ≈ 6 ms.
+  - Times per operation (Release, noisy under WSL2):
+    - KeyGen ≈ 0.75–0.95 s, Setup ≈ 0.1–0.17 s.
+    - Encrypt ≈ 55–90 ms, Decrypt ≈ 7–13 ms, `ExpectedWatermark` ≈ 18 ms.
+    - OpenMP threading slows the small operations: the low ends are with `OMP_NUM_THREADS=1`.
   - About 2.4 MB per ciphertext block or public key (9 polys × 256 KB).
 
 ## Corrections the paper needs
