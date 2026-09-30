@@ -2,24 +2,58 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <sstream>
 #include <stdexcept>
 
 namespace ldw {
 
 using namespace lbcrypto;
 
-CryptoEngine::CryptoEngine(const PKEConfig &config)
-    : m_config(config), m_dgg(config.sigma) {
+namespace {
+
+bool IsPowerOfTwo(uint64_t x) { return x != 0 && (x & (x - 1)) == 0; }
+
+} // namespace
+
+const PKEConfig &CryptoEngine::ValidatedConfig(const PKEConfig &config) {
+  auto require = [](bool ok, const char *what) {
+    if (!ok) {
+      throw std::invalid_argument(std::string("PKEConfig: ") + what);
+    }
+  };
+  require(config.N >= 2 && IsPowerOfTwo(config.N),
+          "N must be a power of two >= 2");
+  require(config.M == 2 * config.N, "M must equal 2 * N");
   // Decryption centers coefficients mod a single prime; multi-limb (CRT) would
   // need reconstruction first, and the design targets one 64-bit limb (Sec 7.2)
-  if (m_config.numTowers != 1) {
-    throw std::invalid_argument("CryptoEngine supports numTowers == 1 only");
-  }
+  require(config.numTowers == 1, "numTowers must be 1");
+  require(config.bitSize > std::log2(config.M) &&
+              config.bitSize <= MAX_MODULUS_SIZE,
+          "bitSize must be in (log2(M), MAX_MODULUS_SIZE]");
+  require(config.base >= 2 && IsPowerOfTwo(config.base),
+          "base must be a power of two >= 2");
+  require(config.sigma > 0, "sigma must be positive");
+  require(!config.balanced, "balanced must be false (GaussSamp uses "
+                            "non-balanced digits)");
+  require(config.scale > 0, "scale must be positive");
+  return config;
+}
+
+CryptoEngine::CryptoEngine(const PKEConfig &config)
+    : m_config(ValidatedConfig(config)), m_dgg(config.sigma) {
   // Instantiate ring parameters Z_q[X]/(X^N + 1)
   m_ringParams = std::make_shared<DCRTPoly::Params>(
       m_config.M, m_config.numTowers, m_config.bitSize);
 
-  // Precompute the CKKS special-FFT tables (canonical embedding) for this ring
+  // l = ceil(log2(q) / log2(base)) gadget digits + 2 (the [1, a_hat] columns
+  // of OpenFHE's MP12 ring trapdoor)
+  size_t qBits = m_ringParams->GetModulus().GetMSB();
+  size_t baseBits = static_cast<size_t>(__builtin_ctzll(m_config.base));
+  m_width = (qBits + baseBits - 1) / baseBits + 2;
+
+  // Precompute the CKKS special-FFT tables (canonical embedding) for this ring.
+  // They go into a process-wide OpenFHE cache: see the threading note in
+  // engine.hpp.
   DiscreteFourierTransform::Initialize(m_config.M, m_config.N / 2);
 }
 
@@ -38,6 +72,9 @@ std::pair<PublicKey, MasterSecretKey> CryptoEngine::Setup() {
   const Matrix<DCRTPoly> &a = trapdoorPair.first;
 
   size_t l = a.GetCols(); // Length l of the Rank-1 MLWE
+  if (l != m_width) {
+    throw std::logic_error("TrapdoorGen width differs from Width()");
+  }
 
   // 2. Draw master secret key 's' (l x 1) from \chi_{err}
   Matrix<DCRTPoly> s(EvalZeroAllocator(), l, 1);
@@ -99,11 +136,13 @@ DCRTPoly CryptoEngine::Encode(const std::vector<double> &values) const {
     throw std::invalid_argument("Encode: more values than slots (N/2)");
   }
   double maxAbs = MaxAbsValue();
-  for (double v : values) {
-    if (!(std::fabs(v) <= maxAbs)) {
-      throw std::invalid_argument(
-          "Encode: value outside the no-wrap range [-MaxAbsValue(), "
-          "MaxAbsValue()]");
+  for (size_t i = 0; i < values.size(); ++i) {
+    if (!(std::fabs(values[i]) <= maxAbs)) {
+      std::ostringstream msg;
+      msg << "Encode: value[" << i << "] = " << values[i]
+          << " is outside the no-wrap range [-" << maxAbs << ", " << maxAbs
+          << "]";
+      throw std::invalid_argument(msg.str());
     }
   }
 
@@ -285,6 +324,66 @@ CryptoEngine::ExpectedWatermark(const SignalRecord &record,
   }
   w.resize(record.length);
   return w;
+}
+
+double CryptoEngine::CalibrateScale(const PKEConfig &config,
+                                    double targetSigma) {
+  if (!(targetSigma > 0)) {
+    throw std::invalid_argument("CalibrateScale: targetSigma must be positive");
+  }
+  PKEConfig probeConfig = config;
+  probeConfig.scale = 1;
+  CryptoEngine probe(probeConfig);
+
+  auto [pk, msk] = probe.Setup();
+  UserSecretKey usk = probe.UserKeyGen(pk, msk);
+  EncryptionRecord record = probe.Encrypt(pk, {}).second;
+  std::vector<double> w = probe.ExpectedWatermark(record, usk, msk);
+
+  double sumSq = 0;
+  for (double v : w) {
+    sumSq += v * v;
+  }
+  double sigmaAtUnitScale = std::sqrt(sumSq / w.size());
+  return sigmaAtUnitScale / targetSigma;
+}
+
+std::vector<double> CryptoEngine::TraceScores(
+    const std::vector<double> &leakedResidual, const SignalRecord &record,
+    const std::vector<UserSecretKey> &users, const MasterSecretKey &msk) const {
+  if (leakedResidual.size() != record.length) {
+    throw std::invalid_argument(
+        "TraceScores: residual length does not match the record");
+  }
+  double leakEnergy = 0;
+  for (double v : leakedResidual) {
+    leakEnergy += v * v;
+  }
+  if (!(leakEnergy > 0)) {
+    throw std::invalid_argument("TraceScores: leaked residual is zero");
+  }
+
+  std::vector<double> scores;
+  scores.reserve(users.size());
+  for (const UserSecretKey &usk : users) {
+    std::vector<double> expected = ExpectedWatermark(record, usk, msk);
+    double correlation = 0;
+    for (size_t i = 0; i < expected.size(); ++i) {
+      correlation += leakedResidual[i] * expected[i];
+    }
+    scores.push_back(correlation / leakEnergy);
+  }
+  return scores;
+}
+
+double CryptoEngine::AccusationThreshold(size_t M, size_t n, double epsilon,
+                                         size_t cMax) {
+  if (M == 0 || n == 0 || cMax == 0 || !(epsilon > 0 && epsilon < 1)) {
+    throw std::invalid_argument("AccusationThreshold: need M, n, cMax > 0 "
+                                "and 0 < epsilon < 1");
+  }
+  double z = std::sqrt(2 * std::log(2 * static_cast<double>(n) / epsilon));
+  return z * std::sqrt(static_cast<double>(cMax) / static_cast<double>(M));
 }
 
 } // namespace ldw

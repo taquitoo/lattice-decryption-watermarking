@@ -1,6 +1,7 @@
 #include "engine.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <iostream>
 #include <random>
@@ -83,7 +84,7 @@ int main() {
 
   auto [pk, msk] = engine.Setup();
   std::vector<UserSecretKey> users;
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < 6; ++i) {
     users.push_back(engine.UserKeyGen(pk, msk));
   }
   std::mt19937_64 rng(42);
@@ -265,6 +266,130 @@ int main() {
               sigCtBlob.substr(0, sigCtBlob.size() / 2));
         }),
         "a truncated blob is rejected");
+
+  // 9. TraceScores + AccusationThreshold (Sec 6.1, 6.3): a single leaker and
+  // an averaging coalition are both caught, nobody else is accused
+  std::cout << "[+] Tracing API (TraceScores, AccusationThreshold)"
+            << std::endl;
+  size_t M = longCoords.size();
+  double tau = CryptoEngine::AccusationThreshold(M, users.size(), 1e-6, 3);
+  auto accused = [&](const std::vector<double> &scores) {
+    std::vector<size_t> ids;
+    for (size_t j = 0; j < scores.size(); ++j) {
+      if (scores[j] > tau) {
+        ids.push_back(j);
+      }
+    }
+    return ids;
+  };
+  auto maxInnocent = [&](const std::vector<double> &scores,
+                         const std::vector<size_t> &guilty) {
+    double m = -1e300;
+    for (size_t j = 0; j < scores.size(); ++j) {
+      if (std::find(guilty.begin(), guilty.end(), j) == guilty.end()) {
+        m = std::max(m, scores[j]);
+      }
+    }
+    return m;
+  };
+
+  std::vector<double> single =
+      engine.TraceScores(sigLeak, sigRecord, users, msk);
+  std::cout << "    threshold = " << tau << "; single leaker score "
+            << single[leaker] << ", max innocent "
+            << maxInnocent(single, {leaker}) << std::endl;
+  Check(accused(single) == std::vector<size_t>{leaker},
+        "a single leaker is the only user accused");
+
+  std::vector<size_t> coalition{0, 2, 4};
+  std::vector<double> averaged(M, 0.0);
+  for (size_t j : coalition) {
+    std::vector<double> copy = engine.DecryptSignal(users[j], sigCt);
+    for (size_t i = 0; i < M; ++i) {
+      averaged[i] += copy[i] / coalition.size();
+    }
+  }
+  std::vector<double> colluded =
+      engine.TraceScores(Sub(averaged, longCoords), sigRecord, users, msk);
+  std::cout << "    coalition scores " << colluded[0] << ", " << colluded[2]
+            << ", " << colluded[4] << "; max innocent "
+            << maxInnocent(colluded, coalition) << std::endl;
+  Check(accused(colluded) == coalition,
+        "every member of an averaging coalition of 3 is accused, nobody else");
+  Check(ThrowsInvalid([&, &rec = sigRecord] {
+          engine.TraceScores(std::vector<double>(M - 1, 0.1), rec, users, msk);
+        }),
+        "TraceScores rejects a residual of the wrong length");
+
+  // 10. Config validation
+  std::cout << "[+] Config validation" << std::endl;
+  auto rejects = [](auto mutate) {
+    PKEConfig bad;
+    bad.N = 2048;
+    bad.M = 4096;
+    mutate(bad);
+    return ThrowsInvalid([&] { CryptoEngine e(bad); });
+  };
+  Check(rejects([](PKEConfig &c) { c.M = 2048; }), "M != 2N is rejected");
+  Check(rejects([](PKEConfig &c) {
+          c.N = 3000;
+          c.M = 6000;
+        }),
+        "N not a power of two is rejected");
+  Check(rejects([](PKEConfig &c) { c.numTowers = 2; }),
+        "numTowers != 1 is rejected");
+  Check(rejects([](PKEConfig &c) { c.bitSize = 61; }),
+        "bitSize above MAX_MODULUS_SIZE is rejected");
+  Check(rejects([](PKEConfig &c) { c.base = 1000; }),
+        "a base that is not a power of two is rejected");
+  Check(rejects([](PKEConfig &c) { c.sigma = 0; }), "sigma <= 0 is rejected");
+  Check(rejects([](PKEConfig &c) { c.balanced = true; }),
+        "balanced = true is rejected");
+  Check(rejects([](PKEConfig &c) { c.scale = 0; }), "scale <= 0 is rejected");
+
+  // 11. CalibrateScale: the returned Delta yields sigma_w ~ target on fresh
+  // keys and ciphertexts
+  std::cout << "[+] CalibrateScale" << std::endl;
+  PKEConfig calibrated = config;
+  calibrated.scale = CryptoEngine::CalibrateScale(config);
+  CryptoEngine calEngine(calibrated);
+  auto [calPk, calMsk] = calEngine.Setup();
+  UserSecretKey calUser = calEngine.UserKeyGen(calPk, calMsk);
+  std::vector<double> calW = calEngine.ExpectedWatermark(
+      calEngine.Encrypt(calPk, {}).second, calUser, calMsk);
+  double calSigma = std::sqrt(Dot(calW, calW) / calW.size());
+  std::cout << "    calibrated Delta = " << calibrated.scale
+            << ", sigma_w = " << calSigma << " pt" << std::endl;
+  Check(calSigma > 0.045 && calSigma < 0.055,
+        "calibrated Delta gives sigma_w within 10% of 0.05 pt");
+
+  // 12. Stricter deserialization: shapes are enforced and impossible sizes
+  // are rejected cleanly
+  std::cout << "[+] Deserialization hardening" << std::endl;
+  PKEConfig otherBase = config; // same ring (M, q), gadget base 2^15: width 6
+  otherBase.base = 1 << 15;
+  CryptoEngine narrow(otherBase);
+  auto [narrowPk, narrowMsk] = narrow.Setup();
+  Check(engine2.Width() == 8 && narrow.Width() == 6,
+        "Width() matches the trapdoor (8 for b = 2^10, 6 for b = 2^15)");
+  Check(ThrowsInvalid([&, &k = narrowPk] {
+          engine2.DeserializePublicKey(ldw::Serialize(k));
+        }),
+        "a public key of the wrong width is rejected");
+  Check(ThrowsInvalid([&, &k = narrowMsk] {
+          engine2.DeserializeMasterSecretKey(ldw::Serialize(k));
+        }),
+        "a master key of the wrong width is rejected");
+
+  // Overwrite the outer length prefix of the key's matrix data (after the
+  // 8-byte tag length, the tag, our 4-byte version and Matrix's 4-byte class
+  // version) with an impossible size
+  std::string hostile = uskBlob;
+  size_t lengthOffset = 8 + std::strlen("ldw.UserSecretKey") + 4 + 4;
+  uint64_t huge = 0x7fffffffffffffffULL;
+  std::memcpy(&hostile[lengthOffset], &huge, sizeof(huge));
+  Check(ThrowsInvalid([&] { engine2.DeserializeUserSecretKey(hostile); }),
+        "a blob declaring an impossible size is rejected");
 
   if (failures == 0) {
     std::cout << "\n[SUCCESS] All engine checks passed." << std::endl;

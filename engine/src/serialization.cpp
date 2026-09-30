@@ -4,6 +4,7 @@
 #include "cereal/types/string.hpp"
 #include "cereal/types/vector.hpp"
 
+#include <new>
 #include <sstream>
 #include <stdexcept>
 
@@ -91,6 +92,14 @@ template <class T> T LoadTagged(const std::string &bytes) {
   } catch (const cereal::Exception &e) {
     throw std::invalid_argument(std::string("malformed ") + TypeTag<T>() +
                                 " blob: " + e.what());
+  } catch (const std::bad_alloc &) {
+    // A length prefix claimed an impossible size. Sizes that are huge but
+    // still allocatable are not caught here (see TODO.md).
+    throw std::invalid_argument(std::string("malformed ") + TypeTag<T>() +
+                                " blob: declared size too large");
+  } catch (const std::length_error &) {
+    throw std::invalid_argument(std::string("malformed ") + TypeTag<T>() +
+                                " blob: declared size too large");
   }
   return obj;
 }
@@ -114,20 +123,50 @@ DCRTPoly CryptoEngine::AdoptPoly(const DCRTPoly &poly) const {
   if (poly.GetFormat() != Format::EVALUATION) {
     throw std::invalid_argument("serialized polynomial is not in EVALUATION");
   }
-  return poly;
+
+  // The declared params can match while the data itself doesn't: check the
+  // tower count, the coefficient count and every coefficient's range
+  if (poly.GetNumOfElements() != 1) {
+    throw std::invalid_argument("serialized polynomial must have one tower");
+  }
+  const NativePoly &src = poly.GetElementAtIndex(0);
+  if (src.IsEmpty() || src.GetLength() != m_config.N) {
+    throw std::invalid_argument(
+        "serialized polynomial does not have N coefficients");
+  }
+
+  // Rebuild on this engine's params so loaded objects share m_ringParams
+  DCRTPoly out(m_ringParams, Format::EVALUATION, true);
+  NativePoly dst = out.GetElementAtIndex(0);
+  const NativeInteger &q = dst.GetModulus();
+  if (src.GetModulus() != q) {
+    throw std::invalid_argument(
+        "serialized polynomial has a different modulus");
+  }
+  for (size_t j = 0; j < m_config.N; ++j) {
+    if (src[j] >= q) {
+      throw std::invalid_argument(
+          "serialized polynomial has a coefficient >= q");
+    }
+    dst[j] = src[j];
+  }
+  out.SetElementAtIndex(0, std::move(dst));
+  return out;
 }
 
-Matrix<DCRTPoly>
-CryptoEngine::AdoptMatrix(const Matrix<DCRTPoly> &loaded) const {
-  size_t rows = loaded.GetRows();
-  size_t cols = loaded.GetCols();
+Matrix<DCRTPoly> CryptoEngine::AdoptMatrix(const Matrix<DCRTPoly> &loaded,
+                                           size_t rows, size_t cols) const {
   const auto &data = loaded.GetData();
-  bool shapeOk = data.size() == rows;
+  bool shapeOk = loaded.GetRows() == rows && loaded.GetCols() == cols &&
+                 data.size() == rows;
   for (const auto &row : data) {
     shapeOk = shapeOk && row.size() == cols;
   }
   if (!shapeOk) {
-    throw std::invalid_argument("serialized matrix has inconsistent shape");
+    throw std::invalid_argument(
+        "serialized matrix is " + std::to_string(loaded.GetRows()) + "x" +
+        std::to_string(loaded.GetCols()) + ", expected " +
+        std::to_string(rows) + "x" + std::to_string(cols));
   }
 
   // Construct (not assign) so the matrix gets this engine's allocator
@@ -141,31 +180,33 @@ CryptoEngine::AdoptMatrix(const Matrix<DCRTPoly> &loaded) const {
 }
 
 Ciphertext CryptoEngine::AdoptCiphertext(const Ciphertext &loaded) const {
-  return Ciphertext{AdoptMatrix(loaded.c0), AdoptPoly(loaded.c1)};
+  return Ciphertext{AdoptMatrix(loaded.c0, 1, m_width), AdoptPoly(loaded.c1)};
 }
 
 EncryptionRecord
 CryptoEngine::AdoptRecord(const EncryptionRecord &loaded) const {
-  return EncryptionRecord{AdoptMatrix(loaded.e1)};
+  return EncryptionRecord{AdoptMatrix(loaded.e1, 1, m_width)};
 }
 
 PublicKey CryptoEngine::DeserializePublicKey(const std::string &bytes) const {
   PublicKey loaded = LoadTagged<PublicKey>(bytes);
-  return PublicKey{AdoptMatrix(loaded.a), AdoptPoly(loaded.b)};
+  return PublicKey{AdoptMatrix(loaded.a, 1, m_width), AdoptPoly(loaded.b)};
 }
 
 UserSecretKey
 CryptoEngine::DeserializeUserSecretKey(const std::string &bytes) const {
   UserSecretKey loaded = LoadTagged<UserSecretKey>(bytes);
-  return UserSecretKey{AdoptMatrix(loaded.s_i)};
+  return UserSecretKey{AdoptMatrix(loaded.s_i, m_width, 1)};
 }
 
 MasterSecretKey
 CryptoEngine::DeserializeMasterSecretKey(const std::string &bytes) const {
   MasterSecretKey loaded = LoadTagged<MasterSecretKey>(bytes);
-  return MasterSecretKey{AdoptMatrix(loaded.s),
-                         RLWETrapdoorPair<DCRTPoly>(AdoptMatrix(loaded.T.m_r),
-                                                    AdoptMatrix(loaded.T.m_e))};
+  // The trapdoor rows hold one entry per gadget digit: l - 2
+  return MasterSecretKey{
+      AdoptMatrix(loaded.s, m_width, 1),
+      RLWETrapdoorPair<DCRTPoly>(AdoptMatrix(loaded.T.m_r, 1, m_width - 2),
+                                 AdoptMatrix(loaded.T.m_e, 1, m_width - 2))};
 }
 
 Ciphertext CryptoEngine::DeserializeCiphertext(const std::string &bytes) const {

@@ -26,9 +26,9 @@ struct PKEConfig {
   bool balanced = false;
   // Plaintext scaling factor Delta, calibrated so the per-coordinate watermark
   // has sigma_w = 0.05 pt (Eq 12) in the slot domain for the defaults above
-  // (measured sigma at Delta=1: 5.67e12 +- 1%). Recalibrate if N, base or
-  // sigma change. Eq 13 sizes Delta in the coefficient domain, which is
-  // sqrt(N/2) too small.
+  // (measured sigma at Delta=1: 5.67e12 +- 1%). Recalibrate with
+  // CryptoEngine::CalibrateScale if N, base or sigma change. Eq 13 sizes Delta
+  // in the coefficient domain, which is sqrt(N/2) too small.
   double scale = 1.136e14;
 };
 
@@ -74,11 +74,22 @@ struct SignalRecord {
   std::vector<EncryptionRecord> blocks;
 };
 
+// Threading: NOT thread-safe. Use engines from one thread at a time.
+// OpenFHE keeps process-wide caches that it fills lazily without locks (the
+// special-FFT tables filled by the constructor, and others such as NTT
+// precomputations built on first use of a ring). Two engines with different
+// rings used from two threads at once hung intermittently (3 of 6 runs);
+// locking only the FFT tables did not fix it. See TODO.md before adding any
+// parallelism.
 class CryptoEngine {
 private:
   PKEConfig m_config;
   std::shared_ptr<lbcrypto::DCRTPoly::Params> m_ringParams;
   lbcrypto::DCRTPoly::DggType m_dgg;
+  size_t m_width; // l = gadget digits + 2, fixed by q and the gadget base
+
+  // Throws std::invalid_argument for inconsistent or unsupported parameters
+  static const PKEConfig &ValidatedConfig(const PKEConfig &config);
 
   std::function<lbcrypto::DCRTPoly()> EvalZeroAllocator() const;
 
@@ -95,15 +106,29 @@ private:
   // Deserialization helpers: rebuild a loaded object against this engine's
   // ring. Loaded matrices have no allocator (Matrix::operator= and cereal
   // don't restore it), and a blob from a different ring must be rejected.
+  // AdoptPoly validates the actual data (one tower of N coefficients below q)
+  // and rebuilds it on m_ringParams; AdoptMatrix also enforces the expected
+  // shape.
   lbcrypto::DCRTPoly AdoptPoly(const lbcrypto::DCRTPoly &poly) const;
   lbcrypto::Matrix<lbcrypto::DCRTPoly>
-  AdoptMatrix(const lbcrypto::Matrix<lbcrypto::DCRTPoly> &loaded) const;
+  AdoptMatrix(const lbcrypto::Matrix<lbcrypto::DCRTPoly> &loaded, size_t rows,
+              size_t cols) const;
   Ciphertext AdoptCiphertext(const Ciphertext &loaded) const;
   EncryptionRecord AdoptRecord(const EncryptionRecord &loaded) const;
   void CheckBlockCount(size_t length, size_t blocks) const;
 
 public:
+  // Validates the configuration (M == 2N, N a power of two, base a power of
+  // two, single tower, balanced == false, ...) and throws
+  // std::invalid_argument otherwise.
   explicit CryptoEngine(const PKEConfig &config = PKEConfig());
+
+  // Measures the slot-domain watermark sigma for `config` at Delta = 1 (one
+  // Setup, UserKeyGen and Encrypt) and returns the Delta that gives
+  // sigma_w = targetSigma. The watermark scales exactly as 1/Delta. Takes
+  // about 1-2 s at N = 2^15; config.scale is ignored.
+  static double CalibrateScale(const PKEConfig &config,
+                               double targetSigma = 0.05);
 
   // Core Engine Operations
   // Keys are returned by value, never assigned into: OpenFHE's
@@ -144,9 +169,31 @@ public:
                                         const UserSecretKey &usk,
                                         const MasterSecretKey &msk) const;
 
+  // Tracing (Sec 6.1, Eqs 6-8): normalized correlation scores
+  //   S_j = <w_leak, w_exp,j> / <w_leak, w_leak>
+  // for each user, where leakedResidual = w_leak is the leaked layout minus
+  // the original (Eq 6). The score is ~1 for a single leaker and also ~1 for
+  // every member of a coalition that averaged its copies; innocent users are
+  // ~N(0, c/M) for a coalition of size c and M = leakedResidual.size().
+  std::vector<double> TraceScores(const std::vector<double> &leakedResidual,
+                                  const SignalRecord &record,
+                                  const std::vector<UserSecretKey> &users,
+                                  const MasterSecretKey &msk) const;
+  // Accusation threshold for TraceScores: accuse user j if S_j > threshold.
+  // A Gaussian tail with a union bound over n users,
+  //   sqrt(2 ln(2n / epsilon)) * sqrt(cMax / M),
+  // bounds the probability of accusing any innocent user by ~epsilon for
+  // coalitions of up to cMax users. A concrete stand-in for Eq 25, whose
+  // constant C_B the paper leaves unspecified. Guilty users (score ~1) are
+  // caught while the threshold is < 1, i.e. cMax < M / (2 ln(2n / epsilon)),
+  // mirroring Eq 10.
+  static double AccusationThreshold(size_t M, size_t n, double epsilon,
+                                    size_t cMax);
+
   // Deserialization (see Serialize below). Each checks the blob's type tag and
-  // format version, and that its polynomials belong to this engine's ring.
-  // Throws std::invalid_argument on any mismatch or malformed input.
+  // format version, the expected matrix shapes (width Width()), and that every
+  // polynomial is one tower of N coefficients below this engine's q. Throws
+  // std::invalid_argument on any mismatch or malformed input.
   PublicKey DeserializePublicKey(const std::string &bytes) const;
   UserSecretKey DeserializeUserSecretKey(const std::string &bytes) const;
   MasterSecretKey DeserializeMasterSecretKey(const std::string &bytes) const;
@@ -158,6 +205,8 @@ public:
   // Getters
   const PKEConfig &GetConfig() const { return m_config; }
   size_t SlotCount() const { return m_config.N / 2; }
+  // Width l of a, c0, s, s_i and e1 (6 gadget digits + 2 with the defaults)
+  size_t Width() const { return m_width; }
   // No-wrap bound (Eq 14): the largest |value| Encrypt accepts. Encoded
   // coefficients never exceed max|value| * Delta, and decryption noise stays
   // far below one unit of Delta, so a margin of 1 keeps c1 - <c0, s_i> from

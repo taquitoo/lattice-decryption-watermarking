@@ -27,9 +27,11 @@ ctest --test-dir build --output-on-failure # or run ./build/engine/test_engine d
 `test_engine` is the only test: a plain executable (exit 0 on success, 1 on any failed check) registered with CTest (60 s timeout), taking about 2 s. Most checks run at N=2048 with Δ=2^40 (σ_w ≈ 0.08):
 - the key path (`DecryptKey` recovers 32 key bytes exactly)
 - the signal path (the residual is non-zero and small)
-- tracing (the residual equals `ExpectedWatermark`, and the correlation score identifies the leaker among 3 users)
+- tracing (the residual equals `ExpectedWatermark`; with 6 users, `TraceScores` and `AccusationThreshold` accuse only a single leaker, and exactly the 3 members of an averaging coalition)
 - blocking
-- serialization (every type round-trips into a second engine bit-identically; wrong-type, wrong-ring and truncated blobs are rejected)
+- serialization (every type round-trips into a second engine bit-identically; blobs of the wrong type, ring or width, truncated blobs, and blobs declaring impossible sizes are rejected)
+- config validation (each bad `PKEConfig` field is rejected)
+- `CalibrateScale` (the returned Δ gives σ_w within 10% of 0.05 pt)
 
 One section runs the production defaults (N=2^15). It guards the calibrated Δ (σ_w within 10% of 0.05 pt), the width ℓ = 8, and the no-wrap bound.
 
@@ -48,6 +50,8 @@ Lint/format runs through pre-commit (`pre-commit run --all-files`): clang-format
 
 `engine/` builds the `crypto_engine` static library from `src/engine.cpp` (the scheme) and `src/serialization.cpp`. Everything is in namespace `ldw`. The namespace is needed because `lbcrypto` has its own `PublicKey` and `Ciphertext`, so never put `using namespace lbcrypto` at global scope next to engine types.
 
+**The engine is not thread-safe.** OpenFHE fills process-wide caches lazily and without locks, and two engines with different rings hung intermittently when used from two threads. Use engines from one thread at a time. `TODO.md` ("Thread safety") records the full investigation; read it before adding any parallelism.
+
 - **Keys:**
   - `Setup()` returns `{PublicKey, MasterSecretKey}`. `TrapdoorGen` produces `a` (1×ℓ) and the trapdoor `T`, `s` (ℓ×1) comes from the narrow Gaussian, and `b = <a,s> + e0`.
   - `UserKeyGen` samples `g_i` with `GaussSamp` for a zero syndrome, so `a·g_i = 0` exactly, and returns `s_i = s + g_i`.
@@ -61,12 +65,23 @@ Lint/format runs through pre-commit (`pre-commit run --all-files`): clang-format
   - `DecryptSignal` (Eq 5) returns the doubles `m + w_i`. Use it for layout coordinates.
   - `ExpectedWatermark(record, usk_j, msk)` returns `−<e1, g_j>/Δ` decoded to slots, deriving `g_j = s_j − s` from the master key.
 - **A whole document:** `EncryptSignal` / `DecryptSignal` / `ExpectedWatermark` also have overloads that take a `SignalCiphertext` / `SignalRecord` (`{length, blocks}`). They split into D = ⌈length/(N/2)⌉ blocks and return exactly `length` values.
-- **Input limits:** `Encode` rejects more than N/2 values and any |value| > `MaxAbsValue()` (the no-wrap bound). The constructor rejects `numTowers != 1`.
+- **Tracing:**
+  - `TraceScores(leakedResidual, signalRecord, users, msk)` returns S_j = <w_leak, w_exp,j>/<w_leak, w_leak> for each user. It is about 1 for a single leaker, and also about 1 for each member of an averaging coalition; innocent users get about N(0, c/M).
+  - `AccusationThreshold(M, n, ε, cMax)` = √(2 ln(2n/ε))·√(cMax/M), a Gaussian tail with a union bound over n users. It is a concrete stand-in for Eq 25, whose constant C_B the paper leaves unspecified. Guilty users are caught while the threshold is below 1, i.e. cMax < M/(2 ln(2n/ε)), mirroring Eq 10.
+- **Configuration:**
+  - The constructor validates `PKEConfig` and throws `std::invalid_argument` for any of: `M ≠ 2N`, N not a power of two, `numTowers ≠ 1`, `bitSize` outside (log₂M, 60], a base that isn't a power of two, `sigma ≤ 0`, `balanced`, or `scale ≤ 0`.
+  - `Width()` gives ℓ = ⌈log₂q / log₂base⌉ + 2. `Setup` checks that OpenFHE's trapdoor agrees.
+  - `CalibrateScale(config, σ_target = 0.05)` measures σ_w at Δ = 1 and returns the Δ for the target. It takes about 1–2 s at N = 2^15; use it whenever N, the base or σ differ from the defaults.
+- **Input limits:** `Encode` rejects more than N/2 values and any |value| > `MaxAbsValue()` (the no-wrap bound). The error names the offending index and value.
 - **Serialization:**
   - `ldw::Serialize(obj)` produces a byte string: a cereal binary archive prefixed with a type tag and `kFormatVersion`. It works for `PublicKey`, `UserSecretKey`, `MasterSecretKey`, `Ciphertext`, `SignalCiphertext`, `EncryptionRecord` and `SignalRecord`.
-  - `engine.Deserialize<Type>(bytes)` checks the tag and version, checks that every polynomial is on the engine's ring and in `EVALUATION` format, and rebuilds the matrices with the engine's allocator. It throws `std::invalid_argument` otherwise.
+  - `engine.Deserialize<Type>(bytes)` checks:
+    - the type tag and format version
+    - every matrix's shape (width `Width()`; the trapdoor rows are 1×(ℓ−2))
+    - every polynomial's ring params, `EVALUATION` format, and actual data (one tower, N coefficients, the engine's modulus, each coefficient < q)
+
+    It then rebuilds each polynomial on the engine's `m_ringParams` and each matrix with the engine's allocator, and throws `std::invalid_argument` on any failure. A declared size that is impossible to allocate is also reported as `invalid_argument`. A size that is huge but still allocatable can still cause a memory spike (see `TODO.md`).
   - Blobs are not encrypted at rest; protecting them is the caller's job.
-  - Cereal trusts the length prefixes, so a hostile blob could force a huge allocation.
 - **OpenFHE `Matrix` gotcha:** `Matrix::operator=` copies the data but not the zero-allocator, and neither does cereal's `load`. A matrix without an allocator throws `std::bad_function_call` at its first arithmetic operation. Build matrices with `EvalZeroAllocator()` and create structs by aggregate construction, never by assigning into a default-constructed struct. Allocators capture the ring params by value, because matrices can outlive the engine.
 - **`PKEConfig::balanced` must stay `false`:** `GaussSamp` always uses non-balanced gadget digits. With a balanced trapdoor, `<a, g_i>` is about 5e8 instead of 0 (and balanced also adds a column).
 - **Polynomial format:** polynomials are sampled in `COEFFICIENT` format and converted to `EVALUATION` (NTT) for arithmetic. Everything stored in structs is in `EVALUATION`. `Decode` switches to `COEFFICIENT` for centering.
@@ -96,7 +111,7 @@ Lint/format runs through pre-commit (`pre-commit run --all-files`): clang-format
 - **Watermark size:** σ_w = 0.05 pt, so that 3σ ≤ 0.15 pt (Eq 12), measured on the decoded coordinates.
   - The default `scale` Δ = 1.136e14 is calibrated empirically: the slot σ at Δ = 1 is 5.67e12 ± 1%.
   - The largest shift over the 16,384 slots of a ciphertext is about 5σ ≈ 0.25–0.29 pt.
-  - Recalibrate if N, the gadget base or σ changes.
+  - Recalibrate with `CryptoEngine::CalibrateScale` if N, the gadget base or σ changes.
 - **No-wrap (Eq 14):** |value| ≤ q/2/Δ − 1 ≈ 1267 pt. A3 (1191 pt) fits; larger pages need the middleware's centering.
 - **Measured at N = 2^15:**
   - σ_g ≈ 2.7e7.
