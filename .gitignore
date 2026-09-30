@@ -6,3 +6,8 @@ build/
 __pycache__/
 *.pyc
 .ruff_cache/
+
+CLAUDE.md
+
+# Local-only reference: the project paper (see CLAUDE.md)
+PIC.pdf
