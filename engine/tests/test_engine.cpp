@@ -1,5 +1,5 @@
 #include "engine.hpp"
-#include <cassert>
+#include <cmath>
 #include <iostream>
 #include <vector>
 
@@ -7,6 +7,33 @@ using namespace lbcrypto;
 using ldw::CryptoEngine;
 using ldw::PKEConfig;
 using ldw::UserSecretKey;
+
+static int failures = 0;
+
+static void Check(bool ok, const std::string &what) {
+  std::cout << (ok ? "    [PASS] " : "    [FAIL] ") << what << std::endl;
+  if (!ok) {
+    ++failures;
+  }
+}
+
+static double Dot(const std::vector<double> &x, const std::vector<double> &y) {
+  double acc = 0;
+  for (size_t j = 0; j < x.size(); ++j) {
+    acc += x[j] * y[j];
+  }
+  return acc;
+}
+
+// Residual noise w_i = DecryptSignal(s_i, ct) - pt
+static std::vector<double> Watermark(const std::vector<double> &signal,
+                                     const std::vector<int64_t> &pt) {
+  std::vector<double> w(signal.size());
+  for (size_t j = 0; j < w.size(); ++j) {
+    w[j] = signal[j] - static_cast<double>(pt[j]);
+  }
+  return w;
+}
 
 int main() {
   std::cout << "=================================================="
@@ -16,15 +43,10 @@ int main() {
   std::cout << "=================================================="
             << std::endl;
 
-  // 1. Initialize Engine with default parameters
+  // 1. Initialize Engine with a small ring for fast test execution
   PKEConfig config;
-  // Using a smaller N for fast test execution (e.g., N = 2048 or 4096)
   config.N = 2048;
   config.M = 2 * config.N;
-  config.numTowers = 1;
-  config.bitSize = 58;
-  config.base = 1024;
-  config.sigma = 3.19;
   // Key-path regime (Eq 4): Delta must dwarf the user noise <e1, g_i> (~1e10 at
   // N=2048) so rounding recovers pt exactly
   config.scale = 1e12;
@@ -33,75 +55,63 @@ int main() {
             << ", q = " << config.bitSize << "-bit prime)..." << std::endl;
   CryptoEngine engine(config);
 
-  // 2. Execute Setup (Generates pk = (a, b) and msk = (s, T))
-  std::cout << "[+] Executing Setup()..." << std::endl;
+  // 2. Setup and two users' keys
   auto [pk, msk] = engine.Setup();
-
-  std::cout << "    - Public matrix 'a' dimensions: " << pk.a.GetRows() << " x "
+  std::cout << "[+] Setup: public matrix 'a' is " << pk.a.GetRows() << " x "
             << pk.a.GetCols() << std::endl;
-
-  // 3. Execute UserKeyGen for User 1
-  std::cout << "[+] Provisioning User Key (UserKeyGen)..." << std::endl;
   UserSecretKey usk1 = engine.UserKeyGen(pk, msk);
-  std::cout << "    - User secret key 's_1' length: " << usk1.s_i.GetRows()
-            << std::endl;
+  UserSecretKey usk2 = engine.UserKeyGen(pk, msk);
 
-  // 4. Construct a Test Plaintext Polynomial pt(X) = 42 + 7*X + 100*X^2
-  auto ringParams = engine.GetRingParams();
-  DCRTPoly pt(ringParams, Format::COEFFICIENT, true);
+  // 3. Plaintext pt(X) = 42 + 7*X - 100*X^2 (negative coefficient exercises
+  // centering)
+  std::vector<int64_t> coeffs(config.N, 0);
+  coeffs[0] = 42;
+  coeffs[1] = 7;
+  coeffs[2] = -100;
 
-  // Set test coefficients
-  for (size_t tower = 0; tower < pt.GetNumOfElements(); ++tower) {
-    NativePoly nativePoly = pt.GetElementAtIndex(tower);
-    nativePoly[0] = 42;
-    nativePoly[1] = 7;
-    nativePoly[2] = 100;
-    pt.SetElementAtIndex(tower, nativePoly);
+  DCRTPoly pt(engine.GetRingParams(), Format::COEFFICIENT, true);
+  NativePoly nativePt = pt.GetElementAtIndex(0);
+  int64_t q = static_cast<int64_t>(nativePt.GetModulus().ConvertToInt());
+  for (size_t j = 0; j < coeffs.size(); ++j) {
+    nativePt[j] = static_cast<uint64_t>((coeffs[j] % q + q) % q);
   }
+  pt.SetElementAtIndex(0, nativePt);
 
-  std::cout << "[+] Created Test Plaintext: pt[0]=42, pt[1]=7, pt[2]=100"
-            << std::endl;
-
-  // 5. Encrypt the Plaintext
-  std::cout << "[+] Encrypting Plaintext..." << std::endl;
   ldw::Ciphertext ct = engine.Encrypt(pk, pt);
 
-  // 6. Decrypt with User 1's Personalized Secret Key
-  std::cout << "[+] Decrypting Ciphertext with User 1 Secret Key..."
-            << std::endl;
-  DCRTPoly decryptedPt = engine.Decrypt(usk1, ct);
+  // 4. Key path: rounding recovers pt exactly for every user
+  std::cout << "[+] Key path (DecryptKey, Eq 4)" << std::endl;
+  Check(engine.DecryptKey(usk1, ct) == pt, "user 1 recovers pt exactly");
+  Check(engine.DecryptKey(usk2, ct) == pt, "user 2 recovers pt exactly");
 
-  // 7. Verify Results
-  std::cout << "[+] Inspection of Decrypted Polynomial Coefficients:"
-            << std::endl;
-  bool success = true;
-  for (size_t tower = 0; tower < decryptedPt.GetNumOfElements(); ++tower) {
-    NativePoly nativePoly = decryptedPt.GetElementAtIndex(tower);
+  // 5. Signal path: pt + w_i with a small, non-zero, user-specific w_i
+  std::cout << "[+] Signal path (DecryptSignal, Eq 5)" << std::endl;
+  std::vector<double> w1 = Watermark(engine.DecryptSignal(usk1, ct), coeffs);
+  std::vector<double> w2 = Watermark(engine.DecryptSignal(usk2, ct), coeffs);
 
-    uint64_t c0 = nativePoly[0].ConvertToInt();
-    uint64_t c1 = nativePoly[1].ConvertToInt();
-    uint64_t c2 = nativePoly[2].ConvertToInt();
-
-    std::cout << "    - Coefficient 0: " << c0 << " (Expected: 42)"
-              << std::endl;
-    std::cout << "    - Coefficient 1: " << c1 << " (Expected: 7)" << std::endl;
-    std::cout << "    - Coefficient 2: " << c2 << " (Expected: 100)"
-              << std::endl;
-
-    if (c0 != 42 || c1 != 7 || c2 != 100) {
-      success = false;
-    }
+  double norm1 = std::sqrt(Dot(w1, w1));
+  double norm2 = std::sqrt(Dot(w2, w2));
+  double maxAbs = 0;
+  for (size_t j = 0; j < w1.size(); ++j) {
+    maxAbs = std::max({maxAbs, std::fabs(w1[j]), std::fabs(w2[j])});
   }
+  // Normalized cross-correlation; independent Gaussian offsets give ~1/sqrt(N)
+  double corr = Dot(w1, w2) / (norm1 * norm2);
 
-  if (success) {
-    std::cout << "\n[SUCCESS] Engine test passed successfully! Ciphertext "
-                 "correctly decrypted."
-              << std::endl;
+  std::cout << "    rms(w1) = " << norm1 / std::sqrt(config.N)
+            << ", rms(w2) = " << norm2 / std::sqrt(config.N)
+            << ", max|w| = " << maxAbs << ", corr(w1, w2) = " << corr
+            << std::endl;
+
+  Check(norm1 > 0 && norm2 > 0, "watermark is non-zero");
+  Check(maxAbs < 0.5, "watermark stays below the rounding threshold");
+  Check(std::fabs(corr) < 0.1,
+        "watermarks of different users are uncorrelated");
+
+  if (failures == 0) {
+    std::cout << "\n[SUCCESS] All engine checks passed." << std::endl;
     return 0;
-  } else {
-    std::cerr
-        << "\n[FAILURE] Decrypted coefficients do not match original plaintext!"
-        << std::endl;
-    return 1;
   }
+  std::cerr << "\n[FAILURE] " << failures << " check(s) failed." << std::endl;
+  return 1;
 }

@@ -56,6 +56,11 @@ private:
 
   std::function<lbcrypto::DCRTPoly()> EvalZeroAllocator() const;
 
+  // (c1 - <c0, s_i>) centered mod q and divided by Delta, one value per
+  // coefficient
+  std::vector<double> DecryptScaled(const UserSecretKey &usk,
+                                    const Ciphertext &ct) const;
+
 public:
   explicit CryptoEngine(const PKEConfig &config = PKEConfig());
 
@@ -68,7 +73,14 @@ public:
 
   // Section 4.2 Operations
   Ciphertext Encrypt(const PublicKey &pk, const lbcrypto::DCRTPoly &pt);
-  lbcrypto::DCRTPoly Decrypt(const UserSecretKey &usk, const Ciphertext &ct);
+  // Key path (Eq 4): rounds to the nearest integer, recovering pt exactly when
+  // Delta dominates the noise. Use for the symmetric key K.
+  lbcrypto::DCRTPoly DecryptKey(const UserSecretKey &usk,
+                                const Ciphertext &ct) const;
+  // Signal path (Eq 5): no rounding, so the result is pt + w_i where w_i is
+  // the user's watermark. Use for layout coordinates.
+  std::vector<double> DecryptSignal(const UserSecretKey &usk,
+                                    const Ciphertext &ct) const;
 
   // Getters
   const PKEConfig &GetConfig() const { return m_config; }

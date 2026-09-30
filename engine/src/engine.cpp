@@ -1,5 +1,6 @@
 #include "engine.hpp"
 #include <cmath>
+#include <stdexcept>
 
 namespace ldw {
 
@@ -7,6 +8,11 @@ using namespace lbcrypto;
 
 CryptoEngine::CryptoEngine(const PKEConfig &config)
     : m_config(config), m_dgg(config.sigma) {
+  // Decryption centers coefficients mod a single prime; multi-limb (CRT) would
+  // need reconstruction first, and the design targets one 64-bit limb (Sec 7.2)
+  if (m_config.numTowers != 1) {
+    throw std::invalid_argument("CryptoEngine supports numTowers == 1 only");
+  }
   // Instantiate ring parameters Z_q[X]/(X^N + 1)
   m_ringParams = std::make_shared<DCRTPoly::Params>(
       m_config.M, m_config.numTowers, m_config.bitSize);
@@ -111,54 +117,56 @@ Ciphertext CryptoEngine::Encrypt(const PublicKey &pk, const DCRTPoly &pt) {
   return Ciphertext{c0, c1};
 }
 
-DCRTPoly CryptoEngine::Decrypt(const UserSecretKey &usk, const Ciphertext &ct) {
-  double effectiveDelta = m_config.scale;
-
+std::vector<double> CryptoEngine::DecryptScaled(const UserSecretKey &usk,
+                                                const Ciphertext &ct) const {
   // 1. Compute inner product <c0, s_i> = c0 * s_i
   Matrix<DCRTPoly> innerProductMatrix = ct.c0 * usk.s_i;
-  DCRTPoly innerProduct = innerProductMatrix(0, 0);
 
   // 2. Compute unscaled decrypted polynomial pt'_i = c1 - <c0, s_i>
-  // pt'_i = Delta * pt + e_sys - <e1, g_i>
-  DCRTPoly pt_prime = ct.c1 - innerProduct;
+  // pt'_i = Delta * pt + e_sys - <e1, g_i>  (Eq 2)
+  DCRTPoly pt_prime = ct.c1 - innerProductMatrix(0, 0);
 
   // 3. Transform to COEFFICIENT format for coefficient-wise operations
   pt_prime.SetFormat(Format::COEFFICIENT);
 
-  // 4. Scale down by Delta according to Equation (3):
+  // 4. Center each coefficient mod q and scale down by Delta (Eq 3):
   // m'_i = m + (e_sys - <e1, g_i>) / Delta
-  if (effectiveDelta > 1.0) {
-    for (size_t tower = 0; tower < pt_prime.GetNumOfElements(); ++tower) {
-      NativePoly nativePoly = pt_prime.GetElementAtIndex(tower);
-      uint64_t q = nativePoly.GetModulus().ConvertToInt();
-      uint64_t qHalf = q / 2;
+  const NativePoly &nativePoly = pt_prime.GetElementAtIndex(0);
+  uint64_t q = nativePoly.GetModulus().ConvertToInt();
+  uint64_t qHalf = q / 2;
 
-      for (size_t j = 0; j < nativePoly.GetLength(); ++j) {
-        uint64_t val = nativePoly[j].ConvertToInt();
-
-        // Convert modular integer in [0, q-1] to signed centered integer in
-        // [-q/2, q/2]
-        int64_t signedVal =
-            (val > qHalf)
-                ? (static_cast<int64_t>(val) - static_cast<int64_t>(q))
-                : static_cast<int64_t>(val);
-
-        // Divide by Delta to scale down message and noise
-        double scaled = static_cast<double>(signedVal) / effectiveDelta;
-        int64_t rounded = std::round(scaled);
-
-        // Map centered integer back to unsigned modular integer in [0, q-1]
-        if (rounded < 0) {
-          rounded += static_cast<int64_t>(q);
-        }
-        uint64_t finalVal = static_cast<uint64_t>(rounded) % q;
-        nativePoly[j] = finalVal;
-      }
-      pt_prime.SetElementAtIndex(tower, nativePoly);
-    }
+  std::vector<double> scaled(nativePoly.GetLength());
+  for (size_t j = 0; j < scaled.size(); ++j) {
+    uint64_t val = nativePoly[j].ConvertToInt();
+    int64_t signedVal =
+        (val > qHalf) ? (static_cast<int64_t>(val) - static_cast<int64_t>(q))
+                      : static_cast<int64_t>(val);
+    scaled[j] = static_cast<double>(signedVal) / m_config.scale;
   }
+  return scaled;
+}
 
-  return pt_prime;
+std::vector<double> CryptoEngine::DecryptSignal(const UserSecretKey &usk,
+                                                const Ciphertext &ct) const {
+  // Eq 5: keep full precision, the residual noise is the user's watermark
+  return DecryptScaled(usk, ct);
+}
+
+DCRTPoly CryptoEngine::DecryptKey(const UserSecretKey &usk,
+                                  const Ciphertext &ct) const {
+  // Eq 4: round away the continuous noise to recover the exact plaintext
+  std::vector<double> scaled = DecryptScaled(usk, ct);
+
+  DCRTPoly pt(m_ringParams, Format::COEFFICIENT, true);
+  NativePoly nativePoly = pt.GetElementAtIndex(0);
+  int64_t q = static_cast<int64_t>(nativePoly.GetModulus().ConvertToInt());
+  for (size_t j = 0; j < scaled.size(); ++j) {
+    // Map the centered integer back to [0, q-1]
+    int64_t rounded = std::llround(scaled[j]);
+    nativePoly[j] = static_cast<uint64_t>(((rounded % q) + q) % q);
+  }
+  pt.SetElementAtIndex(0, nativePoly);
+  return pt;
 }
 
 } // namespace ldw
