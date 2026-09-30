@@ -24,7 +24,14 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure # or run ./build/engine/test_engine directly
 ```
 
-`test_engine` is the only test: a plain executable (exit 0 on success, 1 on mismatch) registered with CTest. It runs at N=2048 with Δ=1e12 and checks two things. On the key path, `DecryptKey` must recover the plaintext exactly for two users. On the signal path, each user's `DecryptSignal − pt` residual must be non-zero and below 0.5, and the two users' residuals must be uncorrelated (|corr| < 0.1, where ≈ 1/√N ≈ 0.02 is expected). Production defaults in `PKEConfig` use N=32768, which is much slower.
+`test_engine` is the only test: a plain executable (exit 0 on success, 1 on any failed check) registered with CTest, taking about 1.5 s. Most checks run at N=2048 with Δ=2^40 (σ_w ≈ 0.08):
+- the key path (`DecryptKey` recovers 32 key bytes exactly)
+- the signal path (the residual is non-zero and small)
+- tracing (the residual equals `ExpectedWatermark`, and the correlation score identifies the leaker among 3 users)
+- blocking
+- serialization (every type round-trips into a second engine bit-identically; wrong-type, wrong-ring and truncated blobs are rejected)
+
+One section runs the production defaults (N=2^15). It guards the calibrated Δ (σ_w within 10% of 0.05 pt), the width ℓ = 8, and the no-wrap bound.
 
 Building needs `MATHBACKEND=4` and `-fopenmp` to match the installed OpenFHE. The engine target sets both, along with OpenFHE's include dirs, because OpenFHE's imported CMake targets don't carry them. OpenFHE's config sets `OpenFHE_*` variables (mixed case); `OPENFHE_*` is empty.
 
@@ -32,18 +39,30 @@ Lint/format runs through pre-commit (`pre-commit run --all-files`): clang-format
 
 ## Engine architecture (current code)
 
-- `engine/`: builds the `crypto_engine` static library. `engine.hpp` defines, in namespace `ldw`, `PKEConfig`, the key and ciphertext structs, and `CryptoEngine`. The namespace is needed because `lbcrypto` has its own `PublicKey` and `Ciphertext`, so never put `using namespace lbcrypto` at global scope next to engine types:
-  - `Setup()`, which returns `{PublicKey, MasterSecretKey}`: `TrapdoorGen` produces the public row `a` (1×l) and trapdoor `T`. The master secret `s` (l×1) comes from the narrow Gaussian, and `b = <a,s> + e0`.
-  - `UserKeyGen`: `GaussSamp` with a zero syndrome samples a short `g_i` with `a·g_i = 0`, and the result is `s_i = s + g_i`.
-  - `Encrypt`: `c0 = u·a + e1`, `c1 = u·b + e2 + Δ·pt`.
-  - Decryption has two paths. Both go through the private `DecryptScaled`, which computes `c1 - c0·s_i`, centers each coefficient mod q and divides by Δ:
-    - `DecryptKey` (Eq 4) rounds the result and returns the exact `DCRTPoly`. Use it for the AES key.
-    - `DecryptSignal` (Eq 5) returns the `std::vector<double>` without rounding, so the residual is the watermark. Use it for layout coordinates.
-  - The constructor rejects `numTowers != 1`: centering mod q assumes a single limb.
-- **OpenFHE `Matrix` gotcha:** `Matrix::operator=` copies the data but not the zero-allocator. A default-constructed matrix that is later assigned into throws `std::bad_function_call` at its first arithmetic operation. Build matrices with an allocator (`EvalZeroAllocator()`) and create key structs by aggregate construction, never by assigning into a default-constructed struct. Allocators capture the ring params by value, because matrices can outlive the engine.
-- **`PKEConfig::balanced` must stay `false`:** `GaussSamp` always uses non-balanced gadget digits. With a balanced trapdoor, `<a, g_i>` is about 5e8 instead of 0, and the user noise grows about 25×.
-- **Measured noise at N=2048 (58-bit q, base 1024):** `g_i` coefficients have RMS ≈ 7e6. Raw decryption noise is about 1.4e3 RMS with the master `s` and about 2.8e9 RMS (max about 1e10) with `s_i`, which matches √(N·ℓ)·σ·σ_g.
-- **Polynomial format:** polynomials are sampled in `COEFFICIENT` format and converted to `EVALUATION` (NTT) before arithmetic. Decrypt switches back to `COEFFICIENT` for the per-coefficient scaling. Mixing the two formats is the most likely source of bugs.
+`engine/` builds the `crypto_engine` static library from `src/engine.cpp` (the scheme) and `src/serialization.cpp`. Everything is in namespace `ldw`. The namespace is needed because `lbcrypto` has its own `PublicKey` and `Ciphertext`, so never put `using namespace lbcrypto` at global scope next to engine types.
+
+- **Keys:**
+  - `Setup()` returns `{PublicKey, MasterSecretKey}`. `TrapdoorGen` produces `a` (1×ℓ) and the trapdoor `T`, `s` (ℓ×1) comes from the narrow Gaussian, and `b = <a,s> + e0`.
+  - `UserKeyGen` samples `g_i` with `GaussSamp` for a zero syndrome, so `a·g_i = 0` exactly, and returns `s_i = s + g_i`.
+- **All plaintexts are in the slot domain:** N/2 real values per ciphertext, CKKS-encoded.
+  - `Encode` computes the inverse canonical embedding with OpenFHE's `DiscreteFourierTransform::FFTSpecialInv`. Coefficient `i` holds Re(z_i) and coefficient `i+N/2` holds Im(z_i), each × Δ. `Decode` inverts it.
+  - Slot k is the polynomial evaluated at ζ^(5^k). This was verified against a naive evaluation.
+  - The constructor calls `DiscreteFourierTransform::Initialize(M, N/2)`, which fills a static, process-wide cache.
+- **One block:**
+  - `Encrypt(pk, values ≤ N/2)` returns `{Ciphertext, EncryptionRecord{e1}}`. The record is broadcaster-only.
+  - `DecryptKey` (Eq 4) rounds each slot and returns `int64_t` values. Use it for the bytes of K.
+  - `DecryptSignal` (Eq 5) returns the doubles `m + w_i`. Use it for layout coordinates.
+  - `ExpectedWatermark(record, usk_j, msk)` returns `−<e1, g_j>/Δ` decoded to slots, deriving `g_j = s_j − s` from the master key.
+- **A whole document:** `EncryptSignal` / `DecryptSignal` / `ExpectedWatermark` also have overloads that take a `SignalCiphertext` / `SignalRecord` (`{length, blocks}`). They split into D = ⌈length/(N/2)⌉ blocks and return exactly `length` values.
+- **Input limits:** `Encode` rejects more than N/2 values and any |value| > `MaxAbsValue()` (the no-wrap bound). The constructor rejects `numTowers != 1`.
+- **Serialization:**
+  - `ldw::Serialize(obj)` produces a byte string: a cereal binary archive prefixed with a type tag and `kFormatVersion`. It works for `PublicKey`, `UserSecretKey`, `MasterSecretKey`, `Ciphertext`, `SignalCiphertext`, `EncryptionRecord` and `SignalRecord`.
+  - `engine.Deserialize<Type>(bytes)` checks the tag and version, checks that every polynomial is on the engine's ring and in `EVALUATION` format, and rebuilds the matrices with the engine's allocator. It throws `std::invalid_argument` otherwise.
+  - Blobs are not encrypted at rest; protecting them is the caller's job.
+  - Cereal trusts the length prefixes, so a hostile blob could force a huge allocation.
+- **OpenFHE `Matrix` gotcha:** `Matrix::operator=` copies the data but not the zero-allocator, and neither does cereal's `load`. A matrix without an allocator throws `std::bad_function_call` at its first arithmetic operation. Build matrices with `EvalZeroAllocator()` and create structs by aggregate construction, never by assigning into a default-constructed struct. Allocators capture the ring params by value, because matrices can outlive the engine.
+- **`PKEConfig::balanced` must stay `false`:** `GaussSamp` always uses non-balanced gadget digits. With a balanced trapdoor, `<a, g_i>` is about 5e8 instead of 0 (and balanced also adds a column).
+- **Polynomial format:** polynomials are sampled in `COEFFICIENT` format and converted to `EVALUATION` (NTT) for arithmetic. Everything stored in structs is in `EVALUATION`. `Decode` switches to `COEFFICIENT` for centering.
 - **Sign convention:** follow §4 (`b = <a,s> + e0`, decrypt as `c1 - <c0,s_i>`). The CKKS background in §2.4 uses `b = -a·s + e`; do not use it.
 - **Top-level `CMakeLists.txt`:** sets `CMAKE_POSITION_INDEPENDENT_CODE` so the static engine can later be linked into a pybind11 module. `add_subdirectory(bindings)` is commented out. Commit `d295e92` has the earlier pybind11 setup (fetched with FetchContent, module output routed to `middleware/`).
 
@@ -56,24 +75,31 @@ Lint/format runs through pre-commit (`pre-commit run --all-files`): clang-format
 - **Client decryption:**
   - `c_key`: decrypt, then round to recover K exactly (Eq 4).
   - `c_sig`: decrypt and keep full floating-point precision. That noise is the watermark (Eq 5), so it must not be rounded away.
-- **Python middleware (`middleware/`, not yet written):** PDF parsing and rewriting with PyMuPDF and pikepdf, AES with `cryptography`, and orchestration. It calls the C++ engine through pybind11 (`bindings/`) and exchanges polynomials by binary serialization. These packages are already installed in `.venv`.
+- **Python middleware (`middleware/`, not yet written):** PDF parsing and rewriting with PyMuPDF and pikepdf, AES with `cryptography`, and orchestration. It calls the C++ engine through pybind11 (`bindings/`), passing `ldw::Serialize` blobs as `bytes`. It must **center coordinates** (for example, relative to the page center) so that they fit within ±`MaxAbsValue()` ≈ ±1267 pt. These packages are already installed in `.venv`.
 - **Tracing (§6):**
   - For each block, the leaked noise is `w_leak = P̃_sig - P_sig`.
-  - For each user j, the expected noise is `w_exp,j = <e1^(d), g_j>/Δ`, and the score is `S_j = Σ_d <w_leak, w_exp,j>` (Eqs 6–8).
-  - The broadcaster must therefore keep every ciphertext's `e1` and every user's `g_j`.
+  - For each user j, the expected noise is `w_exp,j = −<e1^(d), g_j>/Δ`, and the score is `S_j = Σ_d <w_leak, w_exp,j>` (Eqs 6–8). The engine function is `ExpectedWatermark`.
+  - The broadcaster must therefore keep every `SignalRecord`, every user's key and the master key.
   - The baseline error `e_sys` does not need to be subtracted.
 
-## Parameter constraints (paper §7)
+## Parameters (paper §7, as implemented)
 
-- N = 2^15, gadget base b = 2^10, and q ≈ 2^58 on a **single 64-bit RNS limb**. Keeping q < 2^64 is a core design goal: no CRT, no multi-limb arithmetic.
-- Watermark size: σ_w ≤ 0.05 pt, so that 3σ ≤ 0.15 pt (the typographic tolerance, Eq 12).
-- Δ ≈ √(N·ℓ)·σ_err·σ_g / 0.05 (Eq 13). Raising the gadget base raises σ_g, which raises Δ, which in turn requires a larger q.
-- No-wrap condition: q > 2(Δ·‖P_sig‖∞ + ‖<e1,g_i>‖∞), with ‖P_sig‖∞ ≈ 10^3 pt (Eq 14).
+- **Ring and modulus:** N = 2^15, gadget base b = 2^10, and q ≈ 2^58 on a **single 64-bit RNS limb**. Keeping q < 2^64 is a core design goal: no CRT, no multi-limb arithmetic.
+- **Width:** the paper's ℓ = 6 is the number of gadget digits (⌈58/10⌉). OpenFHE's MP12 ring trapdoor adds 2 columns, so `a`, `c0`, `s_i` and `e1` have width 8.
+- **Watermark size:** σ_w = 0.05 pt, so that 3σ ≤ 0.15 pt (Eq 12), measured on the decoded coordinates.
+  - The default `scale` Δ = 1.136e14 is calibrated empirically: the slot σ at Δ = 1 is 5.67e12 ± 1%.
+  - The largest shift over the 16,384 slots of a ciphertext is about 5σ ≈ 0.25–0.29 pt.
+  - Recalibrate if N, the gadget base or σ changes.
+- **No-wrap (Eq 14):** |value| ≤ q/2/Δ − 1 ≈ 1267 pt. A3 (1191 pt) fits; larger pages need the middleware's centering.
+- **Measured at N = 2^15:**
+  - σ_g ≈ 2.7e7.
+  - Coefficient-domain user noise ≈ 4.5e10 RMS; with the master key it is about 1.4e3 at N = 2048.
+  - Times per operation: KeyGen ≈ 0.45 s, Encrypt ≈ 40 ms, Decrypt ≈ 6 ms.
+  - About 2.4 MB per ciphertext block or public key (9 polys × 256 KB).
 
-## Known gaps between code and paper
+## Corrections the paper needs
 
-- There is no CKKS canonical encoding yet: `Encrypt` multiplies a raw integer polynomial by an integer Δ. The paper encodes m ∈ ℂ^{N/2}.
-- `PKEConfig::scale` is a fixed 1e9 rather than being derived from Eq 13.
-- `Encrypt` discards `e1`, and `UserSecretKey` stores only `s_i`, so tracing is not yet possible.
-- OpenFHE's `TrapdoorGen` returns `a` with k+2 columns, and `UserKeyGen` passes `k = cols - 2` to `GaussSamp`. With 58 bits and b = 1024 the measured width is ℓ = 9, where the paper says ℓ = 6.
-- §8.1 of the paper says the modulus is 50-bit, while §7.3 and `PKEConfig` use 58-bit.
+- **Eq 13** computes Δ from the coefficient-domain noise. The watermark on a coordinate (a slot) is √(N/2) ≈ 128× larger, so Δ must be √(N/2) times Eq 13's value, or the shifts would be about 6.4 pt.
+- **Eq 7** omits the minus sign from Eq 3. The added watermark is `−<e1, g_j>/Δ`, and with Eq 7 as written the traitor's score would come out negative.
+- **§8.1** says the modulus is 50-bit, but §7.3 and the code use 58-bit (58 was chosen).
+- **§7.3's "ℓ = 6"** should say that the public key and `c0` actually have ℓ + 2 = 8 polynomials in the OpenFHE MP12 instantiation, and the bandwidth figures should use that.

@@ -1,6 +1,7 @@
 # Define the core engine as a library
 add_library(crypto_engine STATIC
     src/engine.cpp
+    src/serialization.cpp
 )
 
 # Specify public include directories for the library
