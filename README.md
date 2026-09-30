@@ -21,6 +21,7 @@ Default parameters: N = 2^15 (16,384 coordinates per ciphertext), a 58-bit modul
 |---|---|
 | `engine/` | C++17 engine (`crypto_engine` static library) and its test |
 | `engine/include/engine.hpp` | Public API |
+| `examples/` | Runnable usage examples |
 | `bindings/`, `middleware/` | Planned: pybind11 module and Python PDF pipeline |
 | `TODO.md` | Remaining work |
 | `CLAUDE.md` | Detailed design notes, parameters and implementation gotchas |
@@ -40,10 +41,12 @@ ctest --test-dir build --output-on-failure
 ```
 
 - For a debug build, add `-DCMAKE_BUILD_TYPE=Debug` to the configure command.
-- To build only the library, add `-DBUILD_ENGINE_TESTS=OFF`.
+- To skip the test or the examples, add `-DBUILD_ENGINE_TESTS=OFF` or `-DBUILD_EXAMPLES=OFF`.
 - To see every individual check, run `./build/engine/test_engine`.
 
 ## Usage
+
+`./build/examples/end_to_end` runs the whole flow with production parameters. It provisions three users, broadcasts a key and a 40,000-coordinate layout, decrypts as one user, and traces a leaked copy back to its owner. In outline:
 
 ```cpp
 #include "engine.hpp"

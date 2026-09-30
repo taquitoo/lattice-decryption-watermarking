@@ -1,0 +1,82 @@
+// End-to-end use of the engine: provision users, broadcast a key and a layout
+// signal, decrypt as a user, and trace a leaked copy back to its owner.
+#include "engine.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <random>
+#include <vector>
+
+int main() {
+  // Production parameters (N = 2^15, q ~ 2^58, b = 2^10, sigma_w = 0.05 pt)
+  ldw::CryptoEngine engine;
+
+  // --- Broadcaster: keys -----------------------------------------------------
+  auto [pk, msk] = engine.Setup();
+  const char *names[] = {"Alice", "Bob", "Carol"};
+  std::vector<ldw::UserSecretKey> users;
+  for (int j = 0; j < 3; ++j) {
+    users.push_back(engine.UserKeyGen(pk, msk));
+  }
+
+  // --- Broadcaster: encrypt the payload --------------------------------------
+  std::mt19937_64 rng(7);
+
+  // c_key: the 32 bytes of the AES key K, one byte per slot
+  std::vector<double> key(32);
+  for (double &b : key) {
+    b = static_cast<double>(rng() % 256);
+  }
+  auto [cKey, keyRecord] = engine.Encrypt(pk, key);
+
+  // c_sig: layout coordinates, centered on the page (A4 height 842 pt -> +-421)
+  std::uniform_real_distribution<double> coord(-421.0, 421.0);
+  std::vector<double> layout(40000);
+  for (double &c : layout) {
+    c = coord(rng);
+  }
+  auto [cSig, sigRecord] = engine.EncryptSignal(pk, layout);
+  std::printf("layout: %zu coordinates -> %zu ciphertext blocks\n",
+              layout.size(), cSig.blocks.size());
+
+  // --- Client (Alice): decrypt -----------------------------------------------
+  std::vector<int64_t> aliceKey = engine.DecryptKey(users[0], cKey);
+  bool keyOk = std::equal(key.begin(), key.end(), aliceKey.begin());
+  std::printf("Alice recovers K exactly: %s\n", keyOk ? "yes" : "no");
+
+  std::vector<double> aliceLayout = engine.DecryptSignal(users[0], cSig);
+  double sumSq = 0, maxShift = 0;
+  for (size_t i = 0; i < layout.size(); ++i) {
+    double d = aliceLayout[i] - layout[i];
+    sumSq += d * d;
+    maxShift = std::max(maxShift, std::fabs(d));
+  }
+  std::printf("Alice's layout: x[0] = %.4f -> %.4f pt, rms shift %.4f pt, "
+              "max %.4f pt\n",
+              layout[0], aliceLayout[0], std::sqrt(sumSq / layout.size()),
+              maxShift);
+
+  // --- Tracer: Bob leaks his copy ------------------------------------------
+  std::vector<double> leaked = engine.DecryptSignal(users[1], cSig);
+  std::vector<double> residual(layout.size());
+  for (size_t i = 0; i < layout.size(); ++i) {
+    residual[i] = leaked[i] - layout[i]; // Eq 6: subtract the original layout
+  }
+  std::vector<double> scores =
+      engine.TraceScores(residual, sigRecord, users, msk);
+  double tau = ldw::CryptoEngine::AccusationThreshold(
+      layout.size(), users.size(), /*epsilon=*/1e-6, /*cMax=*/3);
+  std::printf("accusation threshold = %.4f\n", tau);
+  for (size_t j = 0; j < users.size(); ++j) {
+    std::printf("  %-5s score %+.4f%s\n", names[j], scores[j],
+                scores[j] > tau ? "  <- accused" : "");
+  }
+
+  // --- Persistence: serialize and reload the public key ----------------------
+  std::string blob = ldw::Serialize(pk);
+  ldw::PublicKey pk2 = engine.DeserializePublicKey(blob);
+  std::printf("public key blob: %.2f MB, reloaded width %zu\n",
+              blob.size() / 1e6, pk2.a.GetCols());
+  return 0;
+}

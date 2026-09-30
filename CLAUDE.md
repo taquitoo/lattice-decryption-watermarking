@@ -19,7 +19,7 @@ Traitor tracing for PDF documents. Decryption with a lattice scheme leaves a per
 OpenFHE must be installed system-wide so that `find_package(OpenFHE)` works.
 
 ```bash
-cmake -S . -B build                        # Release by default; add -DBUILD_ENGINE_TESTS=OFF to skip the test binary
+cmake -S . -B build                        # Release by default; -DBUILD_ENGINE_TESTS=OFF / -DBUILD_EXAMPLES=OFF to skip those
 cmake --build build -j
 ctest --test-dir build --output-on-failure # or run ./build/engine/test_engine directly
 ```
@@ -33,7 +33,9 @@ ctest --test-dir build --output-on-failure # or run ./build/engine/test_engine d
 - config validation (each bad `PKEConfig` field is rejected)
 - `CalibrateScale` (the returned Δ gives σ_w within 10% of 0.05 pt)
 
-One section runs the production defaults (N=2^15). It guards the calibrated Δ (σ_w within 10% of 0.05 pt), the width ℓ = 8, and the no-wrap bound.
+`examples/end_to_end.cpp` (target `end_to_end`, built unless `BUILD_EXAMPLES=OFF`) is a runnable walkthrough at production parameters: keys, `c_key`/`c_sig`, a user decryption, and tracing a leaked copy with `TraceScores`. Keep it compiling when the API changes; it is not run by CTest.
+
+One section of the test runs the production defaults (N=2^15). It guards the calibrated Δ (σ_w within 10% of 0.05 pt), the width ℓ = 8, and the no-wrap bound.
 
 CMake notes:
 - Single-config builds default to `Release`. Without that, our code would compile at -O0; only the prebuilt OpenFHE libraries are optimized.
@@ -48,7 +50,7 @@ Lint/format runs through pre-commit (`pre-commit run --all-files`): clang-format
 
 ## Engine architecture (current code)
 
-`engine/` builds the `crypto_engine` static library from `src/engine.cpp` (the scheme) and `src/serialization.cpp`. Everything is in namespace `ldw`. The namespace is needed because `lbcrypto` has its own `PublicKey` and `Ciphertext`, so never put `using namespace lbcrypto` at global scope next to engine types.
+`engine/` builds the `crypto_engine` static library from `src/engine.cpp` (the scheme) and `src/serialization.cpp`. Everything is in namespace `ldw` (Lattice Decryption Watermarking). The namespace is needed because `lbcrypto` has its own `PublicKey` and `Ciphertext`, so never put `using namespace lbcrypto` at global scope next to engine types.
 
 **The engine is not thread-safe.** OpenFHE fills process-wide caches lazily and without locks, and two engines with different rings hung intermittently when used from two threads. Use engines from one thread at a time. `TODO.md` ("Thread safety") records the full investigation; read it before adding any parallelism.
 

@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+// ldw = Lattice Decryption Watermarking. A dedicated namespace because
+// OpenFHE (lbcrypto) has its own PublicKey and Ciphertext types.
 namespace ldw {
 
 // Engine Configuration Parameters
