@@ -2,24 +2,24 @@
 
 ## High-level tasks
 
-### Python bindings
-Bring back the pybind11 module (`bindings/`, previous setup in commit `d295e92`) and expose the engine to Python: `Setup`, `UserKeyGen`, `Encrypt`/`EncryptSignal`, `DecryptKey`/`DecryptSignal`, `ExpectedWatermark`, `TraceScores`/`AccusationThreshold`, `CalibrateScale`, and `Serialize`/`Deserialize*`, with keys and ciphertexts passed as `bytes`.
-
-### PDF Signal/Syntax split
-Python middleware that uses PyMuPDF/pikepdf to separate a PDF into its Syntax (fonts, streams, strings: must be recovered exactly) and its Signal (transformation matrices and text-positioning coordinates). The coordinates are centered, for example on the page, so they fit within ±`MaxAbsValue()` ≈ ±1267 pt (§5, §8.2).
-
-### Broadcast and client decryption
-Build the payload `C_syn` (AES-256-GCM under K), `c_key` (K encrypted with ApproxPKE) and `c_sig` (the Signal, encrypted with `EncryptSignal`). On the client side, recover K exactly, decrypt the Syntax, decrypt the Signal with the watermark kept, and rebuild a readable PDF (§5, §8.3–8.4).
-
 ### Tracing and evaluation experiments
-Run end-to-end tracing from a leaked PDF (Eqs 6–8), then measure against the §6 bounds: the gap between innocent and guilty users as M grows, quantization attacks (Eq 9) and averaging collusion (Eq 10).
+End-to-end tracing from a leaked PDF works (`ldw trace`). What remains is measuring it against the §6 bounds on real documents: the gap between innocent and guilty users as M grows, quantization attacks (Eq 9) and averaging collusion (Eq 10).
+
+### Rounding to the original grid (open issue, paper and validation)
+Real PDFs often store round coordinates (`72 740 Td`, `0 -13 Td`). The watermark is small (|w| < 0.3 pt), so rounding every coordinate to the nearest point recovers the clean originals exactly and erases the watermark. That is a 1 pt quantization, far below the δ ≈ 54 pt of Eq 9, which assumes the attacker's grid is unrelated to the original values. Possible mitigation: the broadcaster adds a secret, per-value sub-point dither before encryption, so the originals are no longer on any simple grid. Evaluate it, and state the assumption in §6.2.
+
+### Print-and-scan leaks
+Tracing currently assumes a digital leak: the leaked PDF file, re-parsed with the same traversal (DECISIONS.md E1). Recovering coordinates from a printed or rendered copy needs position estimation from images.
 
 ### Paper corrections
 Update PIC.pdf to match what the implementation showed:
-- Eq 13 misses the √(N/2) factor from the slot domain.
-- Eq 7 misses the minus sign from Eq 3.
+- Eq 13 misses the √(N/2) factor from the slot domain, and should use the actual width ℓ + 2 = 8.
+- Eq 7 and Eq 11 miss the minus sign from Eq 3.
 - §8.1 says the modulus is 50 bits; it should say 58.
-- §7.3 should state that the public key and `c0` hold ℓ + 2 = 8 polynomials.
+- §7.3 should state that the public key and `c0` hold ℓ + 2 = 8 polynomials; §8's "ℓ + 1 polynomials" per ciphertext is ℓ + 3 = 9; the "88% reduction" figure becomes about 85%.
+- §8.2 names PyMuPDF for content-stream parsing; the implementation uses pikepdf (DECISIONS.md C4).
+- §8.2 should describe the units normalization (C2), the coarse offsets (C3) and the absolute encoding of text lines (C8).
+- Optionally adopt the concrete accusation threshold (DECISIONS.md A15) in place of Eq 25's unspecified C_B.
 
 ## Precise tasks
 
@@ -31,8 +31,15 @@ Run the lattice estimator (Albrecht et al.) on the three hardness assumptions th
 
 Also state explicitly that colluders can average their keys ((1/c)·Σ s_i = s + g̅, with g̅ ~ σ_g/√c), and that this is exactly the averaging attack the §6.3 bound covers.
 
-### Hostile blob allocations (residual)
-`LoadTagged` now turns impossible declared sizes (`std::bad_alloc`, `std::length_error`) into `std::invalid_argument`. A blob that declares a size that is huge but still allocatable can still cause a memory spike before it fails. This only matters if blobs come from untrusted sources; the fix would be to check declared sizes against the blob's byte length before allocating.
+### Middleware coverage gaps
+- A Form XObject drawn at several scales gets k from its first use only, so its physical σ_w is exact only there (DECISIONS.md C5).
+- `TJ` kerning, annotation appearance streams and path coordinates are not watermarked (C1, C5).
+- Text drawn with `T*`, `'` and `"` after a `TD` moves by the exact leading, so those lines carry only the noise of the operands before them.
+- Test on real-world PDFs from several generators (LaTeX, Word, browsers, scanners with OCR layers).
+
+### Hostile inputs (residual)
+- `LoadTagged` turns impossible declared sizes (`std::bad_alloc`, `std::length_error`) into `std::invalid_argument`. A blob that declares a size that is huge but still allocatable can still cause a memory spike before it fails. The fix would be to check declared sizes against the blob's byte length before allocating.
+- The payload parser checks lengths against the file size, but a malicious PDF inside a valid payload is parsed by pikepdf as-is. This only matters if payloads or leaked PDFs come from untrusted sources.
 
 ### Thread safety (later, together with efficiency work)
 The engine is declared single-threaded (see the note above `CryptoEngine` in `engine.hpp`). What was found, so any future parallelism starts from it:
@@ -44,3 +51,6 @@ The engine is declared single-threaded (see the note above `CryptoEngine` in `en
 
 ### Benchmark and tune OpenMP threading (later, efficiency)
 OpenFHE parallelizes with OpenMP internally, and at N = 2^15 that slows the small operations. At the default of 12 threads, Encrypt takes about 90 ms and Decrypt about 13 ms; with `OMP_NUM_THREADS=1`, about 55 ms and 7 ms. KeyGen gains slightly from threads. Benchmark on a quiet machine (WSL2 timings are noisy), then choose a thread policy, especially for the client, where decryption runs.
+
+### Bindings overhead (later, efficiency)
+Every binding call deserializes its `bytes` arguments (about 2.4 MB per ciphertext block or key), and tracing deserializes the master key and every user key on each call. If that shows up in profiles, expose opaque key and ciphertext handles (DECISIONS.md B2).

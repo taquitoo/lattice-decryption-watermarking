@@ -4,7 +4,7 @@ Traitor tracing for PDF documents, where **the decryption noise is the watermark
 
 A broadcaster encrypts a document once and sends every user the same payload. Each user decrypts with a personal secret key, and the lattice decryption error leaves a unique, invisible spread-spectrum watermark in the document's layout coordinates: shifts of about 0.05 pt. If a copy leaks, correlating its layout against each user's expected watermark identifies who leaked it.
 
-> **Status: research prototype.** The C++ cryptographic engine is complete and tested. The Python bindings and the PDF middleware are not implemented yet (see [TODO.md](TODO.md)). The code has not been audited; do not use it to protect real documents.
+> **Status: research prototype.** The C++ engine, the Python bindings and the PDF middleware work end to end: encrypt a PDF, decrypt a personally watermarked copy, and trace a leaked copy back to its user. Evaluation, security estimates and hardening are still open (see [TODO.md](TODO.md)). The code has not been audited; do not use it to protect real documents.
 
 ## How it works
 
@@ -22,7 +22,9 @@ Default parameters: N = 2^15 (16,384 coordinates per ciphertext), a 58-bit modul
 | `engine/` | C++17 engine (`crypto_engine` static library) and its test |
 | `engine/include/engine.hpp` | Public API |
 | `examples/` | Runnable usage examples |
-| `bindings/`, `middleware/` | Planned: pybind11 module and Python PDF pipeline |
+| `bindings/` | pybind11 module `ldw._native` |
+| `middleware/` | Python package `ldw` (PDF Signal/Syntax split, payload, store, tracing) and the `ldw` CLI |
+| `DECISIONS.md` | Every design decision, its reasons and the alternatives |
 | `TODO.md` | Remaining work |
 | `CLAUDE.md` | Detailed design notes, parameters and implementation gotchas |
 
@@ -41,10 +43,29 @@ ctest --test-dir build --output-on-failure
 ```
 
 - For a debug build, add `-DCMAKE_BUILD_TYPE=Debug` to the configure command.
-- To skip the test or the examples, add `-DBUILD_ENGINE_TESTS=OFF` or `-DBUILD_EXAMPLES=OFF`.
+- To skip the tests, the examples or the Python module, add `-DBUILD_ENGINE_TESTS=OFF`, `-DBUILD_EXAMPLES=OFF` or `-DBUILD_BINDINGS=OFF`.
 - To see every individual check, run `./build/engine/test_engine`.
+- The build writes the Python module into `middleware/ldw/`. CTest also runs the Python tests (`middleware/tests/`, pytest).
 
-## Usage
+The Python side needs Python ≥ 3.10 with `pybind11`, `pikepdf`, `pymupdf`, `cryptography` and `pytest` (the project's `.venv`). Install the `ldw` command with `uv pip install --python .venv/bin/python -e middleware` (or `pip install -e middleware`).
+
+## Usage: the `ldw` command
+
+```bash
+ldw init store                                  # broadcaster: Setup (production parameters)
+ldw add-user store alice -o alice.key           # one key per user
+ldw encrypt store report.pdf -o report.ldw      # the payload every user receives
+ldw decrypt report.ldw --key alice.key -o alice.pdf   # client: Alice's watermarked copy
+ldw trace store leaked.pdf                      # tracer: scores every user, accuses the leaker
+```
+
+- `ldw trace` finds the document by an id embedded in the PDF, or by its structure if the id was stripped. `--c-max 3` also detects coalitions of up to 3 users that averaged their copies.
+- For a different ring size, run `ldw init store --n 16384`, which recalibrates Δ.
+- The store directory holds the master key and every user key unencrypted, so protect it.
+
+The same operations are available from Python: `ldw.Store`, `ldw.encrypt_document`, `ldw.decrypt_document`, `ldw.trace_document`.
+
+## Usage: the C++ engine
 
 `./build/examples/end_to_end` runs the whole flow with production parameters. It provisions three users, broadcasts a key and a 40,000-coordinate layout, decrypts as one user, and traces a leaked copy back to its owner. In outline:
 
@@ -75,7 +96,7 @@ ldw::PublicKey pk2 = engine.DeserializePublicKey(blob);
 ```
 
 Notes:
-- Coordinates must satisfy |x| ≤ `engine.MaxAbsValue()` (about 1267 pt), so center them on the page before encrypting.
+- Coordinates must satisfy |x| ≤ `engine.MaxAbsValue()` (about 1267 pt). The middleware guarantees this with coarse offsets.
 - The default Δ is calibrated for the default parameters. If you change N, the gadget base or σ, set `config.scale = CryptoEngine::CalibrateScale(config)`.
 - The engine is not thread-safe: use it from one thread at a time (OpenFHE's internal caches are not synchronized).
 

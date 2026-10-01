@@ -1,0 +1,142 @@
+"""Signal/Syntax split: which values are Signal, their units, and round trips."""
+
+import pymupdf
+import pytest
+
+from conftest import make_pdf, text_document, word_origins
+from ldw import signal
+
+TEXT = b"BT /F1 10 Tf 3 4 Td (x) Tj ET"
+
+
+def assert_round_trip(pdf_bytes):
+    """Injecting the original Signal back restores every word position."""
+    syntax, manifest, values = signal.split(pdf_bytes)
+    assert all(v == 0 for v in signal.extract(syntax, manifest)) or not values
+    restored = signal.inject(syntax, manifest, values)
+    before, after = word_origins(pdf_bytes), word_origins(restored)
+    assert [w[0] for w in before] == [w[0] for w in after]
+    for (_, x0, y0), (_, x1, y1) in zip(before, after):
+        assert x1 == pytest.approx(x0, abs=1e-4)
+        assert y1 == pytest.approx(y0, abs=1e-4)
+    assert signal.extract(restored, manifest) == pytest.approx(values, abs=1e-5)
+    return values, manifest
+
+
+def test_pymupdf_document():
+    doc = pymupdf.open()
+    for p in range(2):
+        page = doc.new_page()
+        for i in range(5):
+            page.insert_text((72, 72 + 20 * i), f"page {p} line {i}", fontsize=11)
+    values, _ = assert_round_trip(doc.tobytes())
+    assert len(values) == 20
+
+
+def test_syntax_hides_positions():
+    pdf = make_pdf([b"BT /F1 10 Tf 1 0 0 1 200 500 Tm (hello) Tj ET"])
+    syntax, _, values = signal.split(pdf)
+    assert values == [200, 500]
+    ((_, x, _),) = word_origins(syntax)
+    assert x == pytest.approx(0, abs=1e-3)
+
+
+def test_scaled_text_space_is_normalized_to_points():
+    pdf = make_pdf([b"BT /F1 1 Tf 12 0 0 12 100 700 Tm (A) Tj 0 -1.5 Td (B) Tj ET"])
+    values, _ = assert_round_trip(pdf)
+    # Tm e, f in user space (k = 1); Td in 12-pt text space units (k = 12)
+    assert values == pytest.approx([100, 700, 0, -18])
+
+
+def test_text_line_chains_are_absolute():
+    pdf = make_pdf(
+        [b"BT /F1 10 Tf 72 740 Td (a) Tj 0 -13 Td (b) Tj 5 -13 Td (c) Tj ET"]
+    )
+    syntax, manifest, values = signal.split(pdf)
+    # Each Td is encoded as the line's position since BT, not as the step (C8)
+    assert values == pytest.approx([72, 740, 72, 727, 77, 714])
+    # Noise on one line's position does not move the lines after it
+    moved = signal.inject(syntax, manifest, [72, 740, 72.5, 727, 77, 714])
+    xs = [x for _, x, _ in word_origins(moved)]
+    assert xs == pytest.approx([72, 72.5, 77], abs=1e-4)
+
+
+def test_td_leading_stays_in_syntax():
+    pdf = make_pdf([b"BT /F1 10 Tf 72 740 Td (a) Tj 0 -13 TD (b) Tj T* (c) Tj ET"])
+    syntax, _, values = signal.split(pdf)
+    # TD's ty sets the leading T* reuses, so only its tx is Signal
+    assert values == pytest.approx([72, 740, 72])
+    with pymupdf.open(stream=syntax) as doc:
+        assert b"0 -13 TD" in doc[0].read_contents()
+
+
+def test_nested_cm():
+    pdf = make_pdf([b"q 2 0 0 2 10 10 cm q 1 0 0 1 5 5 cm " + TEXT + b" Q Q"])
+    values, _ = assert_round_trip(pdf)
+    assert values == pytest.approx([10, 10, 10, 10, 6, 8])
+
+
+def test_rotation_keeps_unit_length():
+    pdf = make_pdf([b"q 0 1 -1 0 400 100 cm " + TEXT + b" Q"])
+    values, _ = assert_round_trip(pdf)
+    assert values == pytest.approx([400, 100, 3, 4])
+
+
+def test_linear_parts_stay_in_syntax():
+    pdf = make_pdf([b"q 2 0 0 3 10 20 cm Q"])
+    syntax, _, _ = signal.split(pdf)
+    with pymupdf.open(stream=syntax) as doc:
+        assert b"2 0 0 3 0 0 cm" in doc[0].read_contents()
+
+
+def test_form_xobject_processed_once():
+    pdf = make_pdf(
+        [b"q 1 0 0 1 50 50 cm /X1 Do Q /X1 Do", b"/X1 Do"],
+        xobjects={"X1": ([2, 0, 0, 2, 0, 0], TEXT)},
+    )
+    values, _ = assert_round_trip(pdf)
+    # page 1: cm (50, 50), then X1's Td scaled by its /Matrix (k = 2); later
+    # uses of X1 add nothing
+    assert values == pytest.approx([50, 50, 6, 8])
+
+
+def test_multiple_content_streams():
+    pdf = make_pdf([[b"BT /F1 10 Tf 72 700 Td (one) Tj ET", b"q 1 0 0 1 5 5 cm Q"]])
+    values, _ = assert_round_trip(pdf)
+    assert values == pytest.approx([72, 700, 5, 5])
+
+
+def test_user_unit():
+    pdf = make_pdf([TEXT], user_unit=2.0)
+    syntax, _, values = signal.split(pdf)
+    assert values == pytest.approx([6, 8])
+
+
+def test_out_of_range_values_get_coarse_offsets():
+    pdf = make_pdf([b"q 1 0 0 1 3000 -2500 cm Q q 1 0 0 1 1000 -1024 cm Q"])
+    syntax, manifest, values = signal.split(pdf)
+    assert manifest["offsets"] == {"0": 3072.0, "1": -2048.0}
+    assert values == pytest.approx([-72, -452, 1000, -1024])
+    assert all(abs(v) <= signal.OFFSET_STEP for v in values)
+    restored = signal.inject(syntax, manifest, values)
+    with pymupdf.open(stream=restored) as doc:
+        contents = doc[0].read_contents()
+    assert b"1 0 0 1 3000 -2500 cm" in contents
+
+
+def test_document_id_and_count():
+    pdf = text_document(pages=2, lines=3)
+    syntax, manifest, values = signal.split(pdf, doc_id="0123")
+    assert signal.document_id(syntax) == "0123"
+    assert signal.document_id(pdf) is None
+    assert signal.count(syntax) == manifest["count"] == len(values) == 16
+
+
+def test_structure_mismatch_is_rejected():
+    _, manifest, _ = signal.split(text_document(pages=1, lines=3))
+    other = text_document(pages=2, lines=3)
+    with pytest.raises(ValueError, match="structure"):
+        signal.extract(other, manifest)
+    syntax, manifest2, values = signal.split(other)
+    with pytest.raises(ValueError):
+        signal.inject(syntax, manifest2, values[:-1])

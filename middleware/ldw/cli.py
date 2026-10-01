@@ -1,0 +1,127 @@
+"""The `ldw` command line: broadcaster, client and tracer operations."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from . import _native
+from .broadcast import encrypt_document
+from .client import decrypt_document
+from .payload import Payload
+from .store import Store
+from .trace import trace_document
+
+
+def _init(args) -> None:
+    config = {"N": args.n}
+    if args.n != _native.Engine().config["N"] or args.calibrate:
+        print(f"Calibrating the scale for N = {args.n}...", file=sys.stderr)
+        config["scale"] = _native.Engine.calibrate_scale(N=args.n)
+    store = Store.create(args.store, config)
+    print(f"Created store {store.path} with {store.config}")
+
+
+def _add_user(args) -> None:
+    usk = Store(args.store).add_user(args.user_id)
+    if args.output:
+        Path(args.output).write_bytes(usk)
+        print(f"User {args.user_id}: key written to {args.output}")
+    else:
+        print(f"User {args.user_id} added")
+
+
+def _encrypt(args) -> None:
+    source = Path(args.pdf)
+    payload = encrypt_document(Store(args.store), source.read_bytes(), source.name)
+    Path(args.output).write_bytes(payload.to_bytes())
+    print(f"Document {payload.doc_id.hex}: payload written to {args.output}")
+
+
+def _decrypt(args) -> None:
+    payload = Payload.from_bytes(Path(args.payload).read_bytes())
+    pdf = decrypt_document(payload, Path(args.key).read_bytes())
+    Path(args.output).write_bytes(pdf)
+    print(f"Decrypted PDF written to {args.output}")
+
+
+def _trace(args) -> None:
+    result = trace_document(
+        Store(args.store),
+        Path(args.pdf).read_bytes(),
+        doc_id=args.doc_id,
+        epsilon=args.epsilon,
+        c_max=args.c_max,
+    )
+    print(f"Document {result.doc_id}, {result.coordinates} layout values")
+    print(
+        f"Threshold {result.threshold:.4f} (epsilon={args.epsilon}, c_max={args.c_max})"
+    )
+    for user, score in sorted(result.scores.items(), key=lambda x: -x[1]):
+        mark = "  ACCUSED" if user in result.accused else ""
+        print(f"  {user:<20} {score:+.4f}{mark}")
+    if not result.accused:
+        print("No user accused.")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="ldw", description="Traitor tracing for PDFs via lattice decryption"
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("init", help="create a broadcaster store (Setup)")
+    p.add_argument("store")
+    p.add_argument("--n", type=int, default=32768, help="ring dimension N")
+    p.add_argument(
+        "--calibrate",
+        action="store_true",
+        help="recalibrate the scale (automatic for non-default N)",
+    )
+    p.set_defaults(func=_init)
+
+    p = sub.add_parser("add-user", help="generate a user key (UserKeyGen)")
+    p.add_argument("store")
+    p.add_argument("user_id")
+    p.add_argument("-o", "--output", help="also write the key to this file")
+    p.set_defaults(func=_add_user)
+
+    p = sub.add_parser("encrypt", help="encrypt a PDF into a broadcast payload")
+    p.add_argument("store")
+    p.add_argument("pdf")
+    p.add_argument("-o", "--output", required=True)
+    p.set_defaults(func=_encrypt)
+
+    p = sub.add_parser("decrypt", help="decrypt a payload with a user key")
+    p.add_argument("payload")
+    p.add_argument("--key", required=True, help="user key file")
+    p.add_argument("-o", "--output", required=True)
+    p.set_defaults(func=_decrypt)
+
+    p = sub.add_parser("trace", help="find the user(s) behind a leaked PDF")
+    p.add_argument("store")
+    p.add_argument("pdf")
+    p.add_argument("--doc-id", help="stored document id (default: detect)")
+    p.add_argument(
+        "--epsilon",
+        type=float,
+        default=1e-6,
+        help="bound on the probability of accusing an innocent user",
+    )
+    p.add_argument(
+        "--c-max", type=int, default=1, help="largest coalition size to detect"
+    )
+    p.set_defaults(func=_trace)
+
+    args = parser.parse_args(argv)
+    try:
+        args.func(args)
+    except (ValueError, OSError) as e:
+        print(f"ldw: error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

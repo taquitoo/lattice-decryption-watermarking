@@ -19,12 +19,19 @@ Traitor tracing for PDF documents. Decryption with a lattice scheme leaves a per
 OpenFHE must be installed system-wide so that `find_package(OpenFHE)` works.
 
 ```bash
-cmake -S . -B build                        # Release by default; -DBUILD_ENGINE_TESTS=OFF / -DBUILD_EXAMPLES=OFF to skip those
-cmake --build build -j
-ctest --test-dir build --output-on-failure # or run ./build/engine/test_engine directly
+cmake -S . -B build                        # Release by default; -DBUILD_ENGINE_TESTS=OFF / -DBUILD_EXAMPLES=OFF / -DBUILD_BINDINGS=OFF to skip those
+cmake --build build -j                     # also writes middleware/ldw/_native*.so
+ctest --test-dir build --output-on-failure # test_engine (C++) and test_middleware (pytest)
+uv pip install --python .venv/bin/python -e middleware   # once: provides the `ldw` command
 ```
 
-`test_engine` is the only test: a plain executable (exit 0 on success, 1 on any failed check) registered with CTest (60 s timeout), taking about 2 s. Most checks run at N=2048 with Δ=2^40 (σ_w ≈ 0.08):
+The `.venv` is managed by uv (it has no `pip`). Run the Python tests alone with `cd middleware && ../.venv/bin/python -m pytest -q tests` (about 2 s).
+
+Every design decision, with its reasons and the rejected alternatives, is in **`DECISIONS.md`** (referenced as A1, C2, … in code comments). Add or update an entry whenever a decision is made.
+
+CTest runs two tests. `test_middleware` runs pytest on `middleware/tests/` (300 s timeout; N = 2048, Δ = 2^40): the bindings, the Signal traversal (units, chains, XObjects, offsets, round trips checked with PyMuPDF word positions), and end to end (payload round trip and tampering, the Syntax recovered exactly, σ of the absolute shifts, tracing a single leaker, a 2-user averaging coalition and a copy with the doc id stripped, a wrong key, and the CLI).
+
+`test_engine` is a plain executable (exit 0 on success, 1 on any failed check) registered with CTest (60 s timeout), taking about 2 s. Most checks run at N=2048 with Δ=2^40 (σ_w ≈ 0.08):
 - the key path (`DecryptKey` recovers 32 key bytes exactly)
 - the signal path (the residual is non-zero and small)
 - tracing (the residual equals `ExpectedWatermark`; with 6 users, `TraceScores` and `AccusationThreshold` accuse only a single leaker, and exactly the 3 members of an averaging coalition)
@@ -88,23 +95,28 @@ Lint/format runs through pre-commit (`pre-commit run --all-files`): clang-format
 - **`PKEConfig::balanced` must stay `false`:** `GaussSamp` always uses non-balanced gadget digits. With a balanced trapdoor, `<a, g_i>` is about 5e8 instead of 0 (and balanced also adds a column).
 - **Polynomial format:** polynomials are sampled in `COEFFICIENT` format and converted to `EVALUATION` (NTT) for arithmetic. Everything stored in structs is in `EVALUATION`. `Decode` switches to `COEFFICIENT` for centering.
 - **Sign convention:** follow §4 (`b = <a,s> + e0`, decrypt as `c1 - <c0,s_i>`). The CKKS background in §2.4 uses `b = -a·s + e`; do not use it.
-- **Top-level `CMakeLists.txt`:** sets `CMAKE_POSITION_INDEPENDENT_CODE` so the static engine can later be linked into a pybind11 module. `add_subdirectory(bindings)` is commented out. Commit `d295e92` has the earlier pybind11 setup (fetched with FetchContent, module output routed to `middleware/`).
+- **Top-level `CMakeLists.txt`:** sets `CMAKE_POSITION_INDEPENDENT_CODE` so the static engine links into the pybind11 module.
 
-## End-to-end target system (paper §5, §8)
+## Bindings (`bindings/`)
 
-- **Broadcast payload:** every user receives the same payload, with three parts:
-  - `C_syn`: the PDF "Syntax" (fonts, streams, strings, which must be recovered exactly), encrypted with AES-256-GCM under a random key K.
-  - `c_key`: K, encrypted with ApproxPKE.
-  - `c_sig`: the layout "Signal" (transformation matrices and text-positioning coordinates), encrypted with ApproxPKE in D blocks of N/2 slots each.
-- **Client decryption:**
-  - `c_key`: decrypt, then round to recover K exactly (Eq 4).
-  - `c_sig`: decrypt and keep full floating-point precision. That noise is the watermark (Eq 5), so it must not be rounded away.
-- **Python middleware (`middleware/`, not yet written):** PDF parsing and rewriting with PyMuPDF and pikepdf, AES with `cryptography`, and orchestration. It calls the C++ engine through pybind11 (`bindings/`), passing `ldw::Serialize` blobs as `bytes`. It must **center coordinates** (for example, relative to the page center) so that they fit within ±`MaxAbsValue()` ≈ ±1267 pt. These packages are already installed in `.venv`.
-- **Tracing (§6):**
-  - For each block, the leaked noise is `w_leak = P̃_sig - P_sig`.
-  - For each user j, the expected noise is `w_exp,j = −<e1^(d), g_j>/Δ`, and the score is `S_j = Σ_d <w_leak, w_exp,j>` (Eqs 6–8). The engine function is `ExpectedWatermark`.
-  - The broadcaster must therefore keep every `SignalRecord`, every user's key and the master key.
-  - The baseline error `e_sys` does not need to be subtracted.
+- `pybind11_add_module(_native)`, written to `middleware/ldw/` (git-ignored `*.so`). CMake prefers `.venv/bin/python` and finds pybind11 3.x through `python -m pybind11 --cmakedir` (no FetchContent). The old setup is in commit `d295e92`.
+- `ldw._native.Engine(N=, bit_size=, base=, sigma=, scale=)` (keyword-only, defaults = production). Every key, ciphertext and record is `bytes` from `ldw::Serialize`, and each method deserializes its inputs with the hardened loaders (DECISIONS.md B2). Methods: `setup`, `user_keygen`, `encrypt`, `decrypt_key`, `encrypt_signal`, `decrypt_signal`, `expected_watermark`, `trace_scores`; static `accusation_threshold`, `calibrate_scale`; properties `slot_count`, `width`, `max_abs_value`, `config`.
+- `std::invalid_argument` becomes `ValueError`. The GIL stays held (the engine is not thread-safe).
+
+## Middleware (`middleware/ldw/`, paper §5, §8)
+
+- **`signal.py`** (the core): a deterministic traversal of pages and their Form XObjects (each at its first `Do`) that locates the Signal. The Signal is e, f of `cm` and `Tm`, tx, ty of `Td` and tx of `TD`. It tracks only the *linear* parts of the CTM and the text line matrix, because those stay exact in the Syntax.
+  - **Units (C2):** each value is normalized to page points with k = the row norm of the linear map to default user space (× `/UserUnit`).
+  - **Text-line chains (C8):** each `Td` is encoded as the running position since the last `BT`/`Tm`/`cm`/`q`/`Q`, so noise does not accumulate down a block. `inject` writes back differences, and `extract` re-accumulates.
+  - **Range (C3):** |p| > 1024 gets a coarse offset (a multiple of 1024) in the manifest.
+  - `split` (Syntax PDF with zeros, manifest, Signal), `inject`, `extract`, `count`, `document_id`. A mismatched structure raises `ValueError`.
+- **`payload.py`:** a single binary file (magic `LDWP`, version, engine config, doc id, `c_key`, `c_sig`, nonce, `C_syn`). Everything before `C_syn` is AES-GCM associated data. The Syntax container is the manifest JSON plus the Syntax PDF.
+- **`store.py`:** the broadcaster's directory: `config.json`, `public.key`, `master.key` (0600), `users/<id>.key`, and `documents/<doc_id>/{signal.rec, original.bin, manifest.json, meta.json}`.
+- **`broadcast.py`** `encrypt_document`, **`client.py`** `decrypt_document` (a key slot outside 0–255 or a failed GCM check means a wrong key or tampering), **`trace.py`** `trace_document` (finds the document by the embedded `/LDWDocID`, or by matching Signal length).
+- **`cli.py`:** `ldw init | add-user | encrypt | decrypt | trace` (also `python -m ldw`).
+- **Text extraction caveat:** a 0.05 pt shift can flip PyMuPDF's space-insertion heuristic next to superscripts ("M −1/2" vs "M−1/2"); the glyphs are identical. Compare text ignoring whitespace when checking the Syntax on real documents.
+- **Tracing (§6):** `w_leak = P̃_sig − P_sig` over the extracted (absolute, normalized) values; the score is `TraceScores` (A14), and the threshold is `AccusationThreshold(M, n, ε, c_max)`. `e_sys` is not subtracted.
+- **Measured on `PIC.pdf` (29 pages, LaTeX) at production parameters:** 4,532 Signal values (1 block). The payload is 5.2 MB, mostly the 2.4 MB `c_key` and `c_sig` blocks. Each operation takes about 0.2–0.3 s through the CLI. Absolute shifts are σ = 0.050 pt (x) and 0.052 pt (y), max 0.19 pt. The leaker scores 1.000, others score below 0.015, and the threshold is 0.083.
 
 ## Parameters (paper §7, as implemented)
 
@@ -114,7 +126,7 @@ Lint/format runs through pre-commit (`pre-commit run --all-files`): clang-format
   - The default `scale` Δ = 1.136e14 is calibrated empirically: the slot σ at Δ = 1 is 5.67e12 ± 1%.
   - The largest shift over the 16,384 slots of a ciphertext is about 5σ ≈ 0.25–0.29 pt.
   - Recalibrate with `CryptoEngine::CalibrateScale` if N, the gadget base or σ changes.
-- **No-wrap (Eq 14):** |value| ≤ q/2/Δ − 1 ≈ 1267 pt. A3 (1191 pt) fits; larger pages need the middleware's centering.
+- **No-wrap (Eq 14):** |value| ≤ q/2/Δ − 1 ≈ 1267 pt. A3 (1191 pt) fits; the middleware's coarse offsets (DECISIONS.md C3) handle anything larger.
 - **Measured at N = 2^15:**
   - σ_g ≈ 2.7e7.
   - Coefficient-domain user noise ≈ 4.5e10 RMS; with the master key it is about 1.4e3 at N = 2048.
@@ -127,6 +139,8 @@ Lint/format runs through pre-commit (`pre-commit run --all-files`): clang-format
 ## Corrections the paper needs
 
 - **Eq 13** computes Δ from the coefficient-domain noise. The watermark on a coordinate (a slot) is √(N/2) ≈ 128× larger, so Δ must be √(N/2) times Eq 13's value, or the shifts would be about 6.4 pt.
-- **Eq 7** omits the minus sign from Eq 3. The added watermark is `−<e1, g_j>/Δ`, and with Eq 7 as written the traitor's score would come out negative.
+- **Eq 7 (and Eq 11)** omit the minus sign from Eq 3. The added watermark is `−<e1, g_j>/Δ`, and with Eq 7 as written the traitor's score would come out negative.
 - **§8.1** says the modulus is 50-bit, but §7.3 and the code use 58-bit (58 was chosen).
-- **§7.3's "ℓ = 6"** should say that the public key and `c0` actually have ℓ + 2 = 8 polynomials in the OpenFHE MP12 instantiation, and the bandwidth figures should use that.
+- **§7.3's "ℓ = 6"** should say that the public key and `c0` actually have ℓ + 2 = 8 polynomials in the OpenFHE MP12 instantiation, and the bandwidth figures should use that (a ciphertext is ℓ + 3 = 9 polynomials, not §8's ℓ + 1).
+- **§6.2 / Eq 9** assumes the attacker's quantization grid is unrelated to the originals. Rounding integer-valued originals to 1 pt erases the watermark (TODO.md).
+- The full list, including the §8.2 deviations, is in TODO.md ("Paper corrections").

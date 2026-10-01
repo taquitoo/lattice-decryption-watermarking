@@ -1,0 +1,324 @@
+"""Signal/Syntax split of a PDF (paper §5, §8.2; DECISIONS.md C1-C8).
+
+The Signal is the translation part of the layout: e, f of ``cm`` and ``Tm``,
+tx, ty of ``Td`` and tx of ``TD``, in page content streams and the Form
+XObjects they draw. Everything else is the Syntax.
+
+The Signal is defined by a deterministic traversal (pages in order,
+instructions in order, each Form XObject at its first ``Do``), so the same walk
+over the broadcaster's original, the client's Syntax PDF and a leaked copy
+visits the same values in the same order. In the Syntax every Signal operand is
+replaced by 0.
+
+Units (C2): a value v is normalized to page points, p = v * k, where k is the
+length of the row of the linear map from the operand's space to default user
+space that the operand is multiplied by. k depends only on the linear parts of
+matrices, which stay exact in the Syntax, so every party recomputes the same k.
+
+Text lines (C8): ``Td`` / ``TD`` move relative to the previous line, so noise
+on each operand would accumulate down a text block. Instead each one is encoded
+as the line's position relative to the chain's anchor (the last ``BT``, ``Tm``
+or change of CTM): the running sum of k * v along the chain. Decryption adds
+independent noise to every position, and the client writes back differences.
+
+Range (C3): values with |p| > OFFSET_STEP get a coarse offset o, a multiple of
+OFFSET_STEP, kept in the manifest; the Signal carries p - o.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import math
+from dataclasses import dataclass
+from decimal import Decimal
+
+import pikepdf
+
+MANIFEST_FORMAT = 1
+OFFSET_STEP = 1024.0
+# Decimals written for each watermarked operand (DECISIONS.md C7)
+WRITE_DECIMALS = 6
+# Info dictionary key holding the document id (DECISIONS.md D5)
+DOC_ID_KEY = "/LDWDocID"
+
+_IDENTITY = (1.0, 0.0, 0.0, 1.0)
+
+
+def _mul(m: tuple, n: tuple) -> tuple:
+    """Linear part of m x n in PDF's row-vector convention, as (a, b, c, d)."""
+    a, b, c, d = m
+    e, f, g, h = n
+    return (a * e + b * g, a * f + b * h, c * e + d * g, c * f + d * h)
+
+
+def _row_norms(m: tuple) -> tuple[float, float]:
+    """Page-space length of a unit x and a unit y displacement through m."""
+    return math.hypot(m[0], m[1]), math.hypot(m[2], m[3])
+
+
+def _is_number(x) -> bool:
+    return isinstance(x, (int, float, Decimal)) and not isinstance(x, bool)
+
+
+def _linear(operands) -> tuple | None:
+    if len(operands) != 6 or not all(_is_number(x) for x in operands):
+        return None
+    return tuple(float(x) for x in operands[:4])
+
+
+@dataclass
+class _Stream:
+    """A parsed content stream and where to write it back."""
+
+    owner: pikepdf.Object  # page dictionary or Form XObject stream
+    is_page: bool
+    instructions: list  # [operands (list), operator] or inline image objects
+
+
+@dataclass(frozen=True)
+class _Slot:
+    stream: int  # index into the stream list
+    instruction: int
+    operand: int
+    k: float  # operand unit -> page points
+    prev: int | None  # previous slot of the same text-line chain (C8)
+
+
+def _inherited(page: pikepdf.Object, key: str):
+    node = page
+    while node is not None:
+        if key in node:
+            return node[key]
+        node = node.get("/Parent")
+    return None
+
+
+def _walk(pdf: pikepdf.Pdf) -> tuple[list[_Stream], list[_Slot]]:
+    """Parse every page and Form XObject stream and locate the Signal."""
+    streams: list[_Stream] = []
+    slots: list[_Slot] = []
+    visited: set = set()
+
+    def add(stream, instruction, operand, k, prev=None):
+        # k = 0 (a degenerate matrix) leaves the value in the Syntax
+        if k <= 0.0:
+            return None
+        slots.append(_Slot(stream, instruction, operand, k, prev))
+        return len(slots) - 1
+
+    def visit(owner, is_page, parsed, ctm, resources):
+        index = len(streams)
+        instructions = []
+        for item in parsed:
+            if isinstance(item, pikepdf.ContentStreamInlineImage):
+                instructions.append(item)
+            else:
+                instructions.append([list(item.operands), item.operator])
+        streams.append(_Stream(owner, is_page, instructions))
+
+        stack = []
+        tlm = _IDENTITY  # linear part of the text line matrix
+        chain = [None, None]  # last slot of the current x / y line chain
+        for i, item in enumerate(instructions):
+            if not isinstance(item, list):
+                continue
+            operands, operator = item
+            op = str(operator)
+            if op in ("q", "Q", "BT", "ET", "cm", "Tm"):
+                chain = [None, None]
+            if op == "q":
+                stack.append(ctm)
+            elif op == "Q":
+                if stack:
+                    ctm = stack.pop()
+            elif op in ("cm", "Tm"):
+                lin = _linear(operands)
+                if lin is None:
+                    continue
+                kx, ky = _row_norms(ctm)
+                add(index, i, 4, kx)
+                add(index, i, 5, ky)
+                if op == "cm":
+                    ctm = _mul(lin, ctm)
+                else:
+                    tlm = lin
+            elif op == "BT":
+                tlm = _IDENTITY
+            elif op in ("Td", "TD"):
+                if len(operands) != 2 or not all(_is_number(x) for x in operands):
+                    continue
+                kx, ky = _row_norms(_mul(tlm, ctm))
+                last = add(index, i, 0, kx, chain[0])
+                chain[0] = last if last is not None else chain[0]
+                # TD's ty also sets the leading TL reused by every later T*,
+                # so it stays in the Syntax (noise there would repeat)
+                if op == "Td":
+                    last = add(index, i, 1, ky, chain[1])
+                    chain[1] = last if last is not None else chain[1]
+            elif op == "Do" and operands and resources is not None:
+                xobjects = resources.get("/XObject")
+                xobj = xobjects.get(operands[0]) if xobjects is not None else None
+                if (
+                    xobj is None
+                    or not isinstance(xobj, pikepdf.Stream)
+                    or xobj.get("/Subtype") != pikepdf.Name.Form
+                ):
+                    continue
+                key = xobj.objgen if xobj.is_indirect else id(xobj)
+                if key in visited:
+                    continue
+                visited.add(key)
+                matrix = _linear(list(xobj.get("/Matrix", [])))
+                inner = _mul(matrix, ctm) if matrix is not None else ctm
+                visit(
+                    xobj,
+                    False,
+                    pikepdf.parse_content_stream(xobj),
+                    inner,
+                    xobj.get("/Resources", resources),
+                )
+
+    for page in pdf.pages:
+        unit = float(page.obj.get("/UserUnit", 1))
+        visit(
+            page.obj,
+            True,
+            pikepdf.parse_content_stream(page),
+            (unit, 0.0, 0.0, unit),
+            _inherited(page.obj, "/Resources"),
+        )
+    return streams, slots
+
+
+def _operands(streams: list[_Stream], slot: _Slot) -> list:
+    return streams[slot.stream].instructions[slot.instruction][0]
+
+
+def _positions(streams: list[_Stream], slots: list[_Slot]) -> list[float]:
+    """Each slot's value in page points; text-line chains accumulate (C8)."""
+    out: list[float] = []
+    for slot in slots:
+        p = float(_operands(streams, slot)[slot.operand]) * slot.k
+        out.append(p + (out[slot.prev] if slot.prev is not None else 0.0))
+    return out
+
+
+def _write_back(pdf: pikepdf.Pdf, streams: list[_Stream]) -> None:
+    for s in streams:
+        instructions = [
+            tuple(item) if isinstance(item, list) else item for item in s.instructions
+        ]
+        data = pikepdf.unparse_content_stream(instructions)
+        if s.is_page:
+            s.owner.Contents = pdf.make_stream(data)
+        else:
+            s.owner.write(data)
+
+
+def _save(pdf: pikepdf.Pdf) -> bytes:
+    out = io.BytesIO()
+    pdf.save(out, compress_streams=True)
+    return out.getvalue()
+
+
+def _offset(p: float) -> float:
+    return OFFSET_STEP * round(p / OFFSET_STEP) if abs(p) > OFFSET_STEP else 0.0
+
+
+def _format(x: float) -> Decimal:
+    text = f"{x:.{WRITE_DECIMALS}f}".rstrip("0").rstrip(".")
+    return Decimal("0" if text in ("", "-0") else text)
+
+
+def _offsets(manifest: dict, count: int) -> list[float]:
+    if manifest.get("format") != MANIFEST_FORMAT:
+        raise ValueError("unsupported Signal manifest format")
+    if manifest.get("count") != count:
+        raise ValueError(
+            f"document structure does not match: {count} layout values found, "
+            f"{manifest.get('count')} expected"
+        )
+    offsets = [0.0] * count
+    for index, o in manifest.get("offsets", {}).items():
+        offsets[int(index)] = float(o)
+    return offsets
+
+
+def split(pdf_bytes: bytes, doc_id: str | None = None):
+    """Split a PDF into (syntax_pdf, manifest, signal).
+
+    syntax_pdf has every Signal operand replaced by 0 (and the document id in
+    its Info dictionary when given); signal is the list of normalized values
+    p - o, and manifest records their count and the coarse offsets o.
+    """
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        streams, slots = _walk(pdf)
+        signal: list[float] = []
+        offsets: dict[str, float] = {}
+        for n, p in enumerate(_positions(streams, slots)):
+            o = _offset(p)
+            if o:
+                offsets[str(n)] = o
+            signal.append(p - o)
+        for slot in slots:
+            _operands(streams, slot)[slot.operand] = 0
+        _write_back(pdf, streams)
+        if doc_id is not None:
+            pdf.docinfo[DOC_ID_KEY] = doc_id
+        manifest = {"format": MANIFEST_FORMAT, "count": len(slots), "offsets": offsets}
+        return _save(pdf), manifest, signal
+
+
+def inject(syntax_pdf: bytes, manifest: dict, signal: list[float]) -> bytes:
+    """Write decrypted (watermarked) Signal values back into a PDF with the
+    same structure (the Syntax PDF, or another copy of the document)."""
+    with pikepdf.open(io.BytesIO(syntax_pdf)) as pdf:
+        streams, slots = _walk(pdf)
+        offsets = _offsets(manifest, len(slots))
+        if len(signal) != len(slots):
+            raise ValueError(
+                f"{len(signal)} Signal values for {len(slots)} layout slots"
+            )
+        positions = [p + o for p, o in zip(signal, offsets)]
+        for slot, p in zip(slots, positions):
+            if slot.prev is not None:
+                p -= positions[slot.prev]
+            _operands(streams, slot)[slot.operand] = _format(p / slot.k)
+        _write_back(pdf, streams)
+        return _save(pdf)
+
+
+def extract(pdf_bytes: bytes, manifest: dict) -> list[float]:
+    """Read the Signal (p - o per value) back out of a decrypted or leaked PDF."""
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        streams, slots = _walk(pdf)
+        offsets = _offsets(manifest, len(slots))
+        return [p - o for p, o in zip(_positions(streams, slots), offsets)]
+
+
+def count(pdf_bytes: bytes) -> int:
+    """Number of Signal values the traversal finds in a PDF."""
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        return len(_walk(pdf)[1])
+
+
+def document_id(pdf_bytes: bytes) -> str | None:
+    """The document id from the Info dictionary, if present."""
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        value = pdf.docinfo.get(DOC_ID_KEY)
+        return str(value) if value is not None else None
+
+
+def dump_manifest(manifest: dict) -> bytes:
+    return json.dumps(manifest, sort_keys=True).encode()
+
+
+def load_manifest(data: bytes) -> dict:
+    try:
+        manifest = json.loads(data)
+    except (ValueError, UnicodeDecodeError) as e:
+        raise ValueError("malformed Signal manifest") from e
+    if not isinstance(manifest, dict):
+        raise ValueError("malformed Signal manifest")
+    return manifest

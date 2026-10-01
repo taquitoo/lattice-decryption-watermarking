@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ldw"
+version = "0.1.0"
+description = "Traitor tracing for PDFs via approximate lattice decryption (middleware)"
+requires-python = ">=3.10"
+dependencies = ["pikepdf", "pymupdf", "cryptography"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+ldw = "ldw.cli:main"
+
+[tool.setuptools]
+packages = ["ldw"]
+
+[tool.setuptools.package-data]
+# Built by CMake (bindings/), not by pip
+ldw = ["_native*.so"]

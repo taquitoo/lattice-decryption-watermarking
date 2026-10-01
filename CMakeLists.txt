@@ -22,6 +22,7 @@ find_package(OpenMP REQUIRED)
 # Option to enable/disable engine tests
 option(BUILD_ENGINE_TESTS "Build C++ test executable for CryptoEngine" ON)
 option(BUILD_EXAMPLES "Build the usage examples in examples/" ON)
+option(BUILD_BINDINGS "Build the pybind11 module middleware/ldw/_native" ON)
 
 enable_testing()
 
@@ -30,4 +31,6 @@ add_subdirectory(engine)
 if(BUILD_EXAMPLES)
     add_subdirectory(examples)
 endif()
-# add_subdirectory(bindings)
+if(BUILD_BINDINGS)
+    add_subdirectory(bindings)
+endif()
