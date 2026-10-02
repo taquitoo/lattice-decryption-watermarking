@@ -10,4 +10,8 @@ __pycache__/
 *.egg-info/
 
 # Local-only reference: the project paper (see CLAUDE.md)
-PIC.pdf
+docs/PIC.pdf
+dist/
+
+# Personal mounts for the dev container (see docker/compose.override.example.yaml)
+docker/compose.override.yaml

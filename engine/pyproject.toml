@@ -1,0 +1,32 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "pybind11>=2.13"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "ldw-engine"
+version = "0.1.0"
+description = "Approximate lattice PKE whose decryption noise is a traceable watermark (C++/OpenFHE engine)"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+
+[tool.scikit-build]
+cmake.version = ">=3.20"
+cmake.build-type = "Release"
+wheel.packages = ["python/ldw_engine"]
+# Persistent build directory (incremental rebuilds when uv re-installs), under
+# the repo's single build/ directory; the container overrides it with
+# SKBUILD_BUILD_DIR so host and container builds never mix
+build-dir = "../build/wheel/{wheel_tag}"
+
+[tool.uv]
+# Rebuild the package when any C++ or packaging file changes (by default uv
+# only watches pyproject.toml)
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "CMakeLists.txt" },
+    { file = "include/**/*.hpp" },
+    { file = "src/**/*.cpp" },
+    { file = "python/**/*.cpp" },
+    { file = "python/**/*.py" },
+    { env = "LDW_OPENFHE_STATIC" },
+]

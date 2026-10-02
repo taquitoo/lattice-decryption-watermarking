@@ -1,0 +1,27 @@
+# uv workspace root (not a package itself): ties together the two Python
+# packages and the development tools, with a single lockfile (uv.lock).
+#
+#   uv sync --all-packages                     build/install ldw-engine and ldw into the venv
+#   uv run pytest                              run all Python tests
+#   uv run ldw --help                          run the command line tool
+#   uv build --all-packages --wheel -o build/dist   build both wheels
+#
+# DECISIONS.md B1, F4.
+
+[tool.uv.workspace]
+members = ["engine", "middleware"]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pymupdf",   # tests compare text positions with PyMuPDF
+    "pre-commit",
+    "pybind11",  # only for plain-CMake builds with -DLDW_BUILD_PYTHON=ON
+]
+
+[tool.pytest.ini_options]
+testpaths = ["engine/python/tests", "middleware/tests"]
+cache_dir = "build/pytest_cache"   # keep generated files under build/
+
+[tool.ruff]
+cache-dir = "build/ruff_cache"

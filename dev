@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Open the development container, or run one command in it:
+#
+#   ./dev                      interactive shell
+#   ./dev uv run pytest        a single command
+#   ./dev --build              rebuild the image first (after Dockerfile changes)
+#
+# The repo is mounted at the same absolute path as on the host, and the shell
+# starts in the directory you called this from (DECISIONS.md F1). Personal
+# mounts come from docker/compose.override.yaml if it exists (F4).
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export LDW_REPO="$root" LDW_UID="$(id -u)" LDW_GID="$(id -g)"
+
+workdir="$root"
+case "$PWD/" in "$root"/*) workdir="$PWD" ;; esac
+
+compose=(docker compose -f "$root/docker/compose.yaml")
+if [[ -f "$root/docker/compose.override.yaml" ]]; then
+    compose+=(-f "$root/docker/compose.override.yaml")
+fi
+
+if [[ "${1:-}" == "--build" ]]; then
+    shift
+    "${compose[@]}" build dev
+fi
+
+# No terminal attached (scripts, CI): don't ask Docker for one
+tty=()
+[[ -t 0 && -t 1 ]] || tty=(-T)
+
+exec "${compose[@]}" run --rm "${tty[@]}" --workdir "$workdir" dev "$@"

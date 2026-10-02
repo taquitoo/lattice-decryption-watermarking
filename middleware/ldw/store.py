@@ -21,7 +21,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import _native
+from ldw_engine import Engine
 
 _USER_ID = re.compile(r"^[A-Za-z0-9_.-]+$")
 
@@ -46,7 +46,7 @@ class Store:
         root = Path(path)
         if root.exists() and any(root.iterdir()):
             raise ValueError(f"{root} exists and is not empty")
-        engine = _native.Engine(**config)
+        engine = Engine(**config)
         pk, msk = engine.setup()
         root.mkdir(parents=True, exist_ok=True)
         (root / "users").mkdir()
@@ -59,9 +59,9 @@ class Store:
         return store
 
     @property
-    def engine(self) -> _native.Engine:
+    def engine(self) -> Engine:
         if self._engine is None:
-            self._engine = _native.Engine(**self.config)
+            self._engine = Engine(**self.config)
         return self._engine
 
     @property

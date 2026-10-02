@@ -1,0 +1,13 @@
+# Used by BuildKit for docker/Dockerfile (the build context is the repo root).
+# Only sources go into the images; everything here is local or generated.
+.git
+.venv
+build
+dist
+**/__pycache__
+**/*.so
+**/.pytest_cache
+.ruff_cache
+.claude
+docker/compose.override.yaml
+docs/PIC.pdf

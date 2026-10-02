@@ -1,14 +1,16 @@
-"""The pybind11 module: bytes in, bytes out, errors as ValueError."""
+"""ldw_engine: bytes in, bytes out, errors as ValueError."""
 
 import pytest
 
-from conftest import SMALL_CONFIG
-from ldw import _native
+from ldw_engine import Engine
+
+# Small ring for speed, as in the C++ test (sigma_w ~ 0.08 pt)
+SMALL_CONFIG = {"N": 2048, "scale": 2.0**40}
 
 
 @pytest.fixture(scope="module")
 def keys():
-    engine = _native.Engine(**SMALL_CONFIG)
+    engine = Engine(**SMALL_CONFIG)
     pk, msk = engine.setup()
     users = [engine.user_keygen(pk, msk) for _ in range(3)]
     return engine, pk, msk, users
@@ -68,17 +70,17 @@ def test_bad_blobs_raise_value_error(keys):
         engine.decrypt_key(pk, ct)  # a public key where a user key belongs
     with pytest.raises(ValueError):
         engine.decrypt_signal(users[0], ct)  # a Ciphertext, not a SignalCiphertext
-    other = _native.Engine(N=1024, scale=2.0**40)
+    other = Engine(N=1024, scale=2.0**40)
     with pytest.raises(ValueError):
         other.decrypt_key(users[0], ct)  # wrong ring
 
 
 def test_invalid_config_and_values():
     with pytest.raises(ValueError):
-        _native.Engine(N=3000)
+        Engine(N=3000)
     with pytest.raises(ValueError):
-        _native.Engine(base=1000)
-    engine = _native.Engine(**SMALL_CONFIG)
+        Engine(base=1000)
+    engine = Engine(**SMALL_CONFIG)
     pk, _ = engine.setup()
     with pytest.raises(ValueError):
         engine.encrypt(pk, [engine.max_abs_value * 2])

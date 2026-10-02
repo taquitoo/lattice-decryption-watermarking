@@ -54,3 +54,12 @@ OpenFHE parallelizes with OpenMP internally, and at N = 2^15 that slows the smal
 
 ### Bindings overhead (later, efficiency)
 Every binding call deserializes its `bytes` arguments (about 2.4 MB per ciphertext block or key), and tracing deserializes the master key and every user key on each call. If that shows up in profiles, expose opaque key and ciphertext handles (DECISIONS.md B2).
+
+### Engine Python API design pass
+The bindings are now the engine's public Python interface (`ldw_engine`, DECISIONS.md B4), but their shape (bytes in and out, B2) was chosen for the middleware's convenience. Before other code depends on it (e.g. the evaluation experiments), review it: opaque key and ciphertext objects, type stubs (`.pyi`), docstrings for every argument.
+
+### Distribution and environment (later)
+- **Portable wheels:** build manylinux wheels (cibuildwheel, or auditwheel on the `build` stage) so `ldw-engine` installs with pip on any Linux, not only Ubuntu 22.04-compatible systems.
+- **CI:** build the Docker image and run CTest and pytest inside it on every push.
+- **Base image upgrade:** move from Ubuntu 22.04 / Python 3.10 / GCC 11 to 24.04 / 3.12 / GCC 13 as a separate step, re-checking warnings, timings and the calibrated Δ (DECISIONS.md F3).
+- **Editor containers for collaborators:** a `.devcontainer/devcontainer.json` (VS Code, JetBrains) built from the `dev` stage, if someone needs it (F1).

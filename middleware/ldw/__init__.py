@@ -1,7 +1,6 @@
 """Lattice Decryption Watermarking: PDF middleware (paper §5, §8).
 
-Build the native engine first (`cmake --build build`), which writes
-`ldw/_native*.so` next to this file.
+The cryptography comes from the `ldw-engine` package (module `ldw_engine`).
 """
 
 from .broadcast import encrypt_document

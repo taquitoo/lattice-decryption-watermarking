@@ -4,7 +4,7 @@ Traitor tracing for PDF documents, where **the decryption noise is the watermark
 
 A broadcaster encrypts a document once and sends every user the same payload. Each user decrypts with a personal secret key, and the lattice decryption error leaves a unique, invisible spread-spectrum watermark in the document's layout coordinates: shifts of about 0.05 pt. If a copy leaks, correlating its layout against each user's expected watermark identifies who leaked it.
 
-> **Status: research prototype.** The C++ engine, the Python bindings and the PDF middleware work end to end: encrypt a PDF, decrypt a personally watermarked copy, and trace a leaked copy back to its user. Evaluation, security estimates and hardening are still open (see [TODO.md](TODO.md)). The code has not been audited; do not use it to protect real documents.
+> **Status: research prototype.** The C++ engine, the Python bindings and the PDF middleware work end to end: encrypt a PDF, decrypt a personally watermarked copy, and trace a leaked copy back to its user. Evaluation, security estimates and hardening are still open (see [docs/TODO.md](docs/TODO.md)). The code has not been audited; do not use it to protect real documents.
 
 ## How it works
 
@@ -19,37 +19,72 @@ Default parameters: N = 2^15 (16,384 coordinates per ciphertext), a 58-bit modul
 
 | Path | Contents |
 |---|---|
-| `engine/` | C++17 engine (`crypto_engine` static library) and its test |
-| `engine/include/engine.hpp` | Public API |
-| `examples/` | Runnable usage examples |
-| `bindings/` | pybind11 module `ldw._native` |
-| `middleware/` | Python package `ldw` (PDF Signal/Syntax split, payload, store, tracing) and the `ldw` CLI |
-| `DECISIONS.md` | Every design decision, its reasons and the alternatives |
-| `TODO.md` | Remaining work |
+| `engine/` | The engine: C++17 library (`crypto_engine`), its test, examples and Python interface; `engine/CMakeLists.txt` is the only CMake file |
+| `engine/include/engine.hpp` | C++ API |
+| `engine/python/` | Python package `ldw_engine` (pybind11 module), built as the `ldw-engine` wheel |
+| `middleware/` | Python package `ldw`: PDF Signal/Syntax split, payload, store, tracing, and the `ldw` command |
+| `dev` | Opens the development container |
+| `docker/` | The container setup: Dockerfile (OpenFHE build, dev and runtime images), Compose file, editor-mount template |
+| `docs/` | `DECISIONS.md` (every design decision and its alternatives), `TODO.md` (remaining work), and the paper (local only) |
+| `pyproject.toml`, `uv.lock` | uv workspace tying the two Python packages together, with pinned dependencies |
 | `CLAUDE.md` | Detailed design notes, parameters and implementation gotchas |
+| `build/` | All generated output (git-ignored): `host/` and `container/` C++ builds, wheel builds, caches |
 
-## Requirements
+## Working in the repository
 
-- CMake ≥ 3.20 and a C++17 compiler (tested with GCC 11.4)
-- [OpenFHE](https://github.com/openfheorg/openfhe-development) 1.5.x, installed system-wide (`find_package(OpenFHE)`), built with the default 64-bit native backend
-- OpenMP
+### Requirements
 
-## Build and test
+- **Container (recommended):** Docker with Compose. Everything else, including OpenFHE 1.5.1 built from source, is in the image.
+- **Host (optional):** CMake ≥ 3.20, a C++17 compiler (tested with GCC 11.4), OpenMP, [uv](https://docs.astral.sh/uv/), and [OpenFHE](https://github.com/openfheorg/openfhe-development) 1.5.x installed system-wide (`find_package(OpenFHE)`, default 64-bit native backend).
+
+### Enter the development container
 
 ```bash
-cmake -S . -B build          # Release by default
-cmake --build build -j
-ctest --test-dir build --output-on-failure
+./dev                     # shell in the container (the first time builds the image: ~15 min, mostly OpenFHE)
+./dev <command>           # run one command instead, e.g. ./dev uv run pytest
+./dev --build             # rebuild the image after changing docker/Dockerfile
+exit                      # leave; your files, the Python environment and caches are kept
 ```
 
-- For a debug build, add `-DCMAKE_BUILD_TYPE=Debug` to the configure command.
-- To skip the tests, the examples or the Python module, add `-DBUILD_ENGINE_TESTS=OFF`, `-DBUILD_EXAMPLES=OFF` or `-DBUILD_BINDINGS=OFF`.
-- To see every individual check, run `./build/engine/test_engine`.
-- The build writes the Python module into `middleware/ldw/`. CTest also runs the Python tests (`middleware/tests/`, pytest).
+- The repository is mounted at the same path as on your machine, not copied: edit files as usual, inside or outside, and the container sees every change. Files it creates belong to you.
+- The Python environment is always active in the container, and it is synced (and the engine rebuilt if C++ changed) every time you enter.
+- **Your editor configuration:** copy `docker/compose.override.example.yaml` to `docker/compose.override.yaml` (git-ignored) and adjust the mounts (by default `~/.vimrc`, `~/.vim`, `~/.gitconfig`). `./dev` picks it up automatically.
+- **Git** works the same inside and outside. Push from your machine, where your SSH keys are.
 
-The Python side needs Python ≥ 3.10 with `pybind11`, `pikepdf`, `pymupdf`, `cryptography` and `pytest` (the project's `.venv`). Install the `ldw` command with `uv pip install --python .venv/bin/python -e middleware` (or `pip install -e middleware`).
+### Everyday commands
+
+These work inside the container and on the host. The only difference is the C++ build directory: `build/container` inside, `build/host` outside, so the two never mix.
+
+| Task | Command |
+|---|---|
+| Sync the Python environment (rebuilds the engine after C++ edits) | `uv sync --all-packages` |
+| Python tests | `uv run pytest` |
+| The command line tool | `uv run ldw --help` (in the container also just `ldw`) |
+| Python with the packages | `uv run python` → `from ldw_engine import Engine`, `import ldw` |
+| Configure + build the C++ engine, test and examples | `cmake -S engine -B build/container && cmake --build build/container -j` |
+| C++ engine test | `ctest --test-dir build/container --output-on-failure` (or `./build/container/test_engine` for every check) |
+| C++ walkthrough at production parameters | `./build/container/end_to_end` |
+| Format and lint | `uv run pre-commit run --all-files` (once: `uv run pre-commit install`) |
+| Add a Python dependency | `uv add --package ldw <pkg>` (or `--package ldw-engine`, or `--dev`) |
+| Build the two wheels | `uv build --all-packages --wheel -o build/dist` |
+| Clean all generated output | `rm -rf build` |
+
+C++ build options: `-DCMAKE_BUILD_TYPE=Debug`, `-DBUILD_ENGINE_TESTS=OFF`, `-DBUILD_EXAMPLES=OFF`, `-DLDW_BUILD_PYTHON=ON` (also build the Python module).
+
+### The runtime image
+
+To use the tool without the development setup, or to give it to someone:
+
+```bash
+docker build -f docker/Dockerfile --target runtime -t ldw .
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/data ldw trace store leaked.pdf
+```
+
+The image contains only Python and the two wheels (the engine links OpenFHE statically); the current directory is visible as `/data`.
 
 ## Usage: the `ldw` command
+
+In the dev container `ldw` is on the path; on the host use `uv run ldw`, and with the runtime image `docker run … ldw`.
 
 ```bash
 ldw init store                                  # broadcaster: Setup (production parameters)
@@ -63,11 +98,11 @@ ldw trace store leaked.pdf                      # tracer: scores every user, acc
 - For a different ring size, run `ldw init store --n 16384`, which recalibrates Δ.
 - The store directory holds the master key and every user key unencrypted, so protect it.
 
-The same operations are available from Python: `ldw.Store`, `ldw.encrypt_document`, `ldw.decrypt_document`, `ldw.trace_document`.
+The same operations are available from Python: `ldw.Store`, `ldw.encrypt_document`, `ldw.decrypt_document`, `ldw.trace_document`. The engine alone is `ldw_engine.Engine`, for code that doesn't handle PDFs.
 
 ## Usage: the C++ engine
 
-`./build/examples/end_to_end` runs the whole flow with production parameters. It provisions three users, broadcasts a key and a 40,000-coordinate layout, decrypts as one user, and traces a leaked copy back to its owner. In outline:
+`end_to_end` (built from `engine/examples/end_to_end.cpp`) runs the whole flow with production parameters. It provisions three users, broadcasts a key and a 40,000-coordinate layout, decrypts as one user, and traces a leaked copy back to its owner. In outline:
 
 ```cpp
 #include "engine.hpp"
@@ -100,14 +135,10 @@ Notes:
 - The default Δ is calibrated for the default parameters. If you change N, the gadget base or σ, set `config.scale = CryptoEngine::CalibrateScale(config)`.
 - The engine is not thread-safe: use it from one thread at a time (OpenFHE's internal caches are not synchronized).
 
-## Development
+## Development notes
 
-Formatting and linting run through [pre-commit](https://pre-commit.com/): clang-format for C++, ruff for Python.
-
-```bash
-pre-commit install
-pre-commit run --all-files
-```
+- Formatting and linting run through [pre-commit](https://pre-commit.com/): clang-format for C++, ruff for Python, plus whitespace and YAML checks.
+- Every design decision is recorded in [docs/DECISIONS.md](docs/DECISIONS.md); remaining work is in [docs/TODO.md](docs/TODO.md).
 
 ## License
 

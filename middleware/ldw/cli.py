@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import _native
+from ldw_engine import Engine
 from .broadcast import encrypt_document
 from .client import decrypt_document
 from .payload import Payload
@@ -16,9 +16,9 @@ from .trace import trace_document
 
 def _init(args) -> None:
     config = {"N": args.n}
-    if args.n != _native.Engine().config["N"] or args.calibrate:
+    if args.n != Engine().config["N"] or args.calibrate:
         print(f"Calibrating the scale for N = {args.n}...", file=sys.stderr)
-        config["scale"] = _native.Engine.calibrate_scale(N=args.n)
+        config["scale"] = Engine.calibrate_scale(N=args.n)
     store = Store.create(args.store, config)
     print(f"Created store {store.path} with {store.config}")
 

@@ -1,4 +1,4 @@
-// pybind11 module ldw._native: the CryptoEngine for the Python middleware.
+// pybind11 module ldw_engine._native: the CryptoEngine for Python.
 //
 // Every key, ciphertext and record crosses the boundary as `bytes` produced by
 // ldw::Serialize, and each method deserializes its inputs with the engine's

@@ -1,0 +1,12 @@
+# Personal additions to the dev container. Copy this file to
+# docker/compose.override.yaml (git-ignored); ./dev adds it automatically.
+# Mount only what exists on your machine.
+services:
+  dev:
+    volumes:
+      # Vim with your own configuration, plugins (vim-plug), colours and undo
+      # history; fzf.vim's binary lives inside ~/.vim/plugged/fzf/bin
+      - ~/.vimrc:/home/dev/.vimrc
+      - ~/.vim:/home/dev/.vim
+      # Your git identity for commits made inside the container
+      - ~/.gitconfig:/home/dev/.gitconfig:ro

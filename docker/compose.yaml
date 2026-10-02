@@ -1,0 +1,36 @@
+# The development container (DECISIONS.md F1). Use it through ../dev, which
+# sets LDW_REPO, LDW_UID and LDW_GID and adds compose.override.yaml if present:
+#
+#   ./dev                  shell in the container
+#   ./dev <command>        one command in it
+#
+# Personal mounts (editor config, git identity) go in compose.override.yaml
+# next to this file (git-ignored): see compose.override.example.yaml.
+name: ldw
+
+services:
+  dev:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: dev
+      args:
+        UID: ${LDW_UID:-1000}
+        GID: ${LDW_GID:-1000}
+    image: ldw-dev
+    volumes:
+      # Same absolute path as on the host, so paths in compiler errors,
+      # compile_commands.json and editor files match inside and out
+      - ..:${LDW_REPO:-/workspace}
+      - ldw-venv:/opt/venv
+      - ldw-cache:/home/dev/.cache
+    working_dir: ${LDW_REPO:-/workspace}
+    environment:
+      - TERM
+      - COLORTERM
+    stdin_open: true
+    tty: true
+
+volumes:
+  ldw-venv:
+  ldw-cache:

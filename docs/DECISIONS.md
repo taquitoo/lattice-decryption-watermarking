@@ -1,6 +1,6 @@
 # Design decisions
 
-Every design decision in the project, why it was taken, and the alternatives that were considered. Section and equation numbers refer to the paper (`PIC.pdf`). When a decision changes, edit its entry (and note the change) rather than adding a contradicting one.
+Every design decision in the project, why it was taken, and the alternatives that were considered. Section and equation numbers refer to the paper (`docs/PIC.pdf`). When a decision changes, edit its entry (and note the change) rather than adding a contradicting one.
 
 Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Entries marked *(implementer's choice)* were made during implementation without a dedicated discussion; they are open to revision.
 
@@ -117,10 +117,10 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 
 ## B. Python bindings
 
-### B1. pybind11 module built by the project's CMake
-- **Decision:** `bindings/` builds a pybind11 module `ldw._native`, written into `middleware/ldw/`. pybind11 is found from the project virtualenv (`.venv`, pybind11 3.x) rather than fetched.
-- **Why:** pybind11 is already installed in `.venv`; one `cmake --build` builds engine, tests and module together.
-- **Alternatives:** FetchContent of pybind11 (the first setup, `d295e92`: needs network at configure time). scikit-build-core packaging (cleaner wheels, but much more setup for a prototype). nanobind (less familiar, no gain here).
+### B1. Two Python packages built with scikit-build-core in a uv workspace *(revised 2026-10-02)*
+- **Decision:** The Python side is two packages. `ldw-engine` (module `ldw_engine`) is built from `engine/` by **scikit-build-core**, which runs the engine's own CMake and puts the pybind11 module into the wheel. `ldw` (the middleware) is a pure-Python package (hatchling) that depends on it. A root `pyproject.toml` declares a **uv workspace** with both members, the dev tools and one lockfile (`uv.lock`); `uv sync --all-packages` builds and installs everything, `uv run …` uses the venv without activation.
+- **Why:** A real build: `pip`/`uv` install or build wheels directly, with no "run CMake first" step and no `PYTHONPATH` tricks. Two packages let other Python code (evaluation experiments, notebooks) use the engine without the PDF stack. The lockfile pins every dependency for reproducibility. `engine/pyproject.toml` lists the C++ sources as uv cache keys, so `uv sync` rebuilds the engine after C++ edits.
+- **Alternatives:** The first version (until `5ffa54e`): `bindings/` built by the project's CMake, writing `_native*.so` into `middleware/ldw/`, with pybind11 from `.venv`; simple, but not installable and dependent on an activated venv. Before that, FetchContent of pybind11 (`d295e92`; needs network at configure time). meson-python (would mean rewriting the CMake build). A setuptools `build_ext` calling CMake (more hand-written, fragile code). py-build-cmake (less mature). One package containing engine and middleware (simpler packaging, but experiments would pull in the PDF dependencies). nanobind instead of pybind11 (no gain here).
 
 ### B2. Bytes in, bytes out *(implementer's choice, from TODO.md)*
 - **Decision:** Every key, ciphertext and record crosses into Python as `bytes` produced by `ldw::Serialize`; each binding method deserializes its inputs.
@@ -131,6 +131,12 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Decision:** Binding calls do not release the GIL.
 - **Why:** The engine is not thread-safe (A19); holding the GIL serializes all calls for free.
 - **Alternatives:** Releasing the GIL for long calls (needs A19 solved first).
+
+### B4. The bindings live in the engine (`engine/python/`) *(2026-10-02)*
+- **Decision:** The pybind11 module and its tests are part of the engine: `engine/python/` (module source, CMake, the `ldw_engine` package, tests). The engine's CMake builds it when `LDW_BUILD_PYTHON` is on (always in wheel builds).
+- **Why:** The bindings are the engine's Python interface, not part of the PDF pipeline. Keeping them with the engine makes it a complete component (C++ and Python APIs, built, tested and versioned together); a change to `engine.hpp` and the binding code that must follow sit in the same place; the middleware becomes pure Python.
+- **Cost:** The engine's build gains an optional Python/pybind11 dependency, and the bytes-based binding API (B2) is now a public API, which deserves a design pass later (TODO.md).
+- **Alternatives:** `middleware/bindings/` (next to the only current consumer, one wheel; but the engine has no Python interface of its own). Top-level `bindings/` (the original layout). Inside the Python package directory (mixes C++ into it).
 
 ---
 
@@ -228,7 +234,37 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 
 ---
 
-## F. Open decisions (to be taken)
+## F. Environment and distribution *(2026-10-02)*
+
+### F1. A multi-stage container: OpenFHE, dev, build, runtime
+- **Decision:** One `Dockerfile` with four stages. `openfhe` compiles OpenFHE 1.5.1 from source into `/opt/openfhe`. `dev` is the development environment: compilers, CMake, Ninja, Python, uv, vim, ripgrep, with the venv at `/opt/venv` always active. `build` makes the two wheels. `runtime` is a slim image (Python, libgomp, the wheels) whose entry point is `ldw`. `docker/compose.yaml` and the root `./dev` script drive it: the repo is mounted at the same absolute path as on the host, the container runs as the host user's UID/GID, and the venv and caches persist in named volumes.
+- **Why:** The hardest dependency (OpenFHE built with MATHBACKEND=4, 64-bit, OpenMP) existed only on one machine; the Dockerfile reproduces it exactly, for co-authors, reviewers, CI and anyone reproducing the paper's experiments. The same path inside and out keeps compiler messages, `compile_commands.json` and editor files valid on both sides; the same UID keeps files in the repo owned by the user. The runtime image hands the tool out with nothing else to install.
+- **Alternatives:** Only a dev image (no way to distribute the tool). Only a runtime image (development stays tied to the host's hand-built OpenFHE). A VS Code/JetBrains devcontainer (not used by the current developer; possible later, TODO.md). Mounting at `/workspace` (paths would differ between host and container).
+
+### F2. OpenFHE linked statically into the engine module
+- **Decision:** The image builds OpenFHE's static libraries (position-independent) next to the shared ones, and the engine links them when `LDW_OPENFHE_STATIC` is on (set in the dev image). On a host with only shared OpenFHE, the default stays shared.
+- **Why:** The `ldw-engine` wheel becomes self-contained: it needs only libgomp and the C/C++ runtimes, so the runtime image needs no OpenFHE at all, and the wheel works anywhere with the same Python and a compatible glibc.
+- **Alternatives:** Shared linking (the wheel then works only where OpenFHE is installed). Vendoring the shared libraries with auditwheel (needed later for manylinux wheels, TODO.md).
+
+### F3. Ubuntu 22.04, Python 3.10, GCC 11 as the base
+- **Decision:** All stages use `ubuntu:22.04` with its Python 3.10 and GCC 11.4, uv pinned to 0.9.26.
+- **Why:** Identical to the machine the project was developed and measured on, so the migration changes nothing else.
+- **Alternatives:** Ubuntu 24.04 with Python 3.12 and GCC 13 (newer, but possible new warnings or behaviour to chase during the migration; a separate step later, TODO.md).
+
+### F4. Personal editor setup outside the shared configuration
+- **Decision:** The dev image contains vim; each developer's own configuration is mounted through `docker/compose.override.yaml` (git-ignored, added automatically by `./dev`), documented by the committed `docker/compose.override.example.yaml` (`~/.vimrc`, `~/.vim`, `~/.gitconfig`). A committed `.syntastic_cpp_config` gives syntastic the container's include paths.
+- **Why:** The developer works in vim with their own configuration, while the committed setup stays portable and never depends on anyone's dotfiles.
+- **Alternatives:** Editing on the host with clangd against the host's OpenFHE (not portable). Baking an editor configuration into the image (imposes one person's setup on everyone).
+
+### F5. Repository layout: one CMake file, `docker/`, `docs/`, one `build/` *(2026-10-02)*
+- **Decision:** `engine/CMakeLists.txt` is the only CMake file (library, test, examples in `engine/examples/`, Python module); the C++ build is `cmake -S engine -B build/<host|container>`. All container files live in `docker/` (the Dockerfile with its own `Dockerfile.dockerignore`, `compose.yaml`, the entrypoint, the override template), with `./dev` as the single entry point at the root. `DECISIONS.md`, `TODO.md` and the paper live in `docs/`. Every generated file goes under the git-ignored `build/` (C++ builds, host wheel builds, pytest and ruff caches).
+- **Why:** A tidy root that shows only what a newcomer needs (README, LICENSE, CLAUDE.md, the uv workspace files, `dev`, and five directories). CMake is still required, because scikit-build-core drives CMake rather than replacing it, but nothing needed four files: the root and examples CMakeLists existed only to add the examples, which belong to the engine. One `build/` makes cleaning `rm -rf build`.
+- **What stays at the root, and why:** `pyproject.toml` and `uv.lock` (uv finds the workspace there), `README.md`, `LICENSE`, `CLAUDE.md` (expected there by people and tools), `.syntastic_cpp_config` (syntastic searches the edited file's parent directories), and the git/pre-commit dotfiles.
+- **Alternatives:** Keeping a root `CMakeLists.txt` for a `cmake -S .` build (one more file for no gain). Container files at the root (six files of clutter). A separate build directory per tool (three ignored directories in different places).
+
+---
+
+## Open decisions (to be taken)
 - How to resist rounding to the original grid: when original coordinates are integers (common), rounding every coordinate to 1 pt removes the whole watermark, far below the δ of Eq 9. A secret sub-point dither added by the broadcaster is one candidate (see `TODO.md`).
 - Untrusted-input limits for payloads and blobs (see `TODO.md`, "Hostile blob allocations").
 - Thread policy and parallelism (A19, A21).

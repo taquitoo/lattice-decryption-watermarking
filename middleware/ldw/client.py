@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from . import _native, signal
+from ldw_engine import Engine
+
+from . import signal
 from .payload import KEY_BYTES, Payload, open_syntax
 
 
 def decrypt_document(payload: Payload, user_key: bytes) -> bytes:
     """Recover K exactly (Eq 4), decrypt the Syntax, and inject the Signal
     decrypted with its watermark kept (Eq 5)."""
-    engine = _native.Engine(**payload.config)
+    engine = Engine(**payload.config)
 
     slots = engine.decrypt_key(user_key, payload.c_key)[:KEY_BYTES]
     if any(not 0 <= b <= 255 for b in slots):

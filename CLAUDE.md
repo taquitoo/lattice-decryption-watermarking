@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Traitor tracing for PDF documents. Decryption with a lattice scheme leaves a personal spread-spectrum watermark in the document's layout coordinates. Each user holds a personalized secret key `s_i = s + g_i`, where `g_i` lies in the nullspace of the public key. Decrypting with it gives the plaintext plus the user-specific noise `-<e1, g_i>/Δ`, and that noise is the watermark. The core is written in C++17 on top of **OpenFHE**, using its `DCRTPoly` ring arithmetic and the MP12 trapdoor utilities in `lattice/trapdoor.h`.
 
-**`PIC.pdf` is the spec** ("Natively Embedding Spread-Spectrum Watermarks via Approximate Lattice Decryption"). It is git-ignored and kept only in the local checkout, so it may be missing from a fresh clone. Section and equation numbers in code comments refer to it. It is 29 pages: read it with the Read tool's `pages` parameter, or extract the text with `.venv/bin/python -c "import pymupdf; print(''.join(p.get_text() for p in pymupdf.open('PIC.pdf')))"`. Where to find what:
+**`docs/PIC.pdf` is the spec** ("Natively Embedding Spread-Spectrum Watermarks via Approximate Lattice Decryption"). It is git-ignored and kept only in the local checkout, so it may be missing from a fresh clone. Section and equation numbers in code comments refer to it. It is 29 pages: read it with the Read tool's `pages` parameter, or extract the text with `uv run python -c "import pymupdf; print(''.join(p.get_text() for p in pymupdf.open('docs/PIC.pdf')))"`. Where to find what:
 - §4: the Approximate PKE scheme (Setup, UserKeyGen, Encrypt, Decrypt; Eqs 1–3)
 - §5: Signal/Syntax split and the broadcast payload
 - §6: tracing and collusion bounds
@@ -16,20 +16,28 @@ Traitor tracing for PDF documents. Decryption with a lattice scheme leaves a per
 
 ## Build & test
 
-OpenFHE must be installed system-wide so that `find_package(OpenFHE)` works.
+Two environments work and give identical results (stores and payloads are interchangeable):
+
+- **The dev container (the reference, DECISIONS.md F1):** `./dev` opens a shell in it (`./dev <cmd>` runs one command; `./dev --build` rebuilds the image after Dockerfile changes). It has OpenFHE 1.5.1 built from source in `/opt/openfhe` (static and shared), the venv at `/opt/venv` always active, vim, and runs as the host user with the repo mounted at the same absolute path. The entrypoint runs `uv sync --all-packages` on every start (rebuilding `ldw-engine` after C++ edits). Personal mounts (vim config, gitconfig) live in the git-ignored `docker/compose.override.yaml` (template: `docker/compose.override.example.yaml`), which `./dev` adds automatically. All container files are in `docker/` (`Dockerfile`, its `Dockerfile.dockerignore`, `compose.yaml`, `dev-entrypoint.sh`); the build context is always the repo root. The runtime image: `docker build -f docker/Dockerfile --target runtime -t ldw .`, then `docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/data ldw <command>`.
+- **The host:** OpenFHE must be installed system-wide (`find_package(OpenFHE)`); the engine then links it shared.
+
+The same commands work in both. All generated output goes under the git-ignored `build/`: C++ builds in `build/host` (host) or `build/container` (container), so the CMake caches never mix; host wheel builds in `build/wheel/` (the container uses `~/.cache/ldw-engine-build` via `SKBUILD_BUILD_DIR`); pytest and ruff caches too.
 
 ```bash
-cmake -S . -B build                        # Release by default; -DBUILD_ENGINE_TESTS=OFF / -DBUILD_EXAMPLES=OFF / -DBUILD_BINDINGS=OFF to skip those
-cmake --build build -j                     # also writes middleware/ldw/_native*.so
-ctest --test-dir build --output-on-failure # test_engine (C++) and test_middleware (pytest)
-uv pip install --python .venv/bin/python -e middleware   # once: provides the `ldw` command
+uv sync --all-packages                     # build ldw-engine (scikit-build-core) + install ldw and dev tools
+uv run pytest                              # all Python tests: engine/python/tests + middleware/tests
+uv run ldw --help                          # the command line tool
+cmake -S engine -B build/host && cmake --build build/host -j   # C++: engine, test_engine, end_to_end (Release by default)
+ctest --test-dir build/host --output-on-failure                # test_engine
 ```
 
-The `.venv` is managed by uv (it has no `pip`). Run the Python tests alone with `cd middleware && ../.venv/bin/python -m pytest -q tests` (about 2 s).
+- The `.venv` (host) is managed by uv (it has no `pip`); `uv run` uses it without activation. Inside the container `uv` uses `/opt/venv` (`UV_PROJECT_ENVIRONMENT`), never the host's `.venv`.
+- `uv.lock` pins every Python dependency. Add one with `uv add --package ldw <pkg>` (or `--package ldw-engine`, or `--dev`).
+- CMake options: `BUILD_ENGINE_TESTS` (default ON, OFF in wheel builds), `BUILD_EXAMPLES`, `LDW_BUILD_PYTHON` (build the module in a plain CMake build; Python and pybind11 come from the active venv or the repo's `.venv`), `LDW_OPENFHE_STATIC` (default from the environment variable of the same name; ON in the container).
 
-Every design decision, with its reasons and the rejected alternatives, is in **`DECISIONS.md`** (referenced as A1, C2, … in code comments). Add or update an entry whenever a decision is made.
+Every design decision, with its reasons and the rejected alternatives, is in **`docs/DECISIONS.md`** (referenced as A1, C2, … in code comments). Add or update an entry whenever a decision is made.
 
-CTest runs two tests. `test_middleware` runs pytest on `middleware/tests/` (300 s timeout; N = 2048, Δ = 2^40): the bindings, the Signal traversal (units, chains, XObjects, offsets, round trips checked with PyMuPDF word positions), and end to end (payload round trip and tampering, the Syntax recovered exactly, σ of the absolute shifts, tracing a single leaker, a 2-user averaging coalition and a copy with the doc id stripped, a wrong key, and the CLI).
+The Python tests (pytest, N = 2048, Δ = 2^40, about 5 s) cover the bindings (`engine/python/tests/`), the Signal traversal (units, chains, XObjects, offsets, round trips checked with PyMuPDF word positions), and end to end (payload round trip and tampering, the Syntax recovered exactly, σ of the absolute shifts, tracing a single leaker, a 2-user averaging coalition and a copy with the doc id stripped, a wrong key, and the CLI).
 
 `test_engine` is a plain executable (exit 0 on success, 1 on any failed check) registered with CTest (60 s timeout), taking about 2 s. Most checks run at N=2048 with Δ=2^40 (σ_w ≈ 0.08):
 - the key path (`DecryptKey` recovers 32 key bytes exactly)
@@ -40,7 +48,7 @@ CTest runs two tests. `test_middleware` runs pytest on `middleware/tests/` (300 
 - config validation (each bad `PKEConfig` field is rejected)
 - `CalibrateScale` (the returned Δ gives σ_w within 10% of 0.05 pt)
 
-`examples/end_to_end.cpp` (target `end_to_end`, built unless `BUILD_EXAMPLES=OFF`) is a runnable walkthrough at production parameters: keys, `c_key`/`c_sig`, a user decryption, and tracing a leaked copy with `TraceScores`. Keep it compiling when the API changes; it is not run by CTest.
+`engine/examples/end_to_end.cpp` (target `end_to_end`, built unless `BUILD_EXAMPLES=OFF`) is a runnable walkthrough at production parameters: keys, `c_key`/`c_sig`, a user decryption, and tracing a leaked copy with `TraceScores`. Keep it compiling when the API changes; it is not run by CTest.
 
 One section of the test runs the production defaults (N=2^15). It guards the calibrated Δ (σ_w within 10% of 0.05 pt), the width ℓ = 8, and the no-wrap bound.
 
@@ -48,18 +56,19 @@ CMake notes:
 - Single-config builds default to `Release`. Without that, our code would compile at -O0; only the prebuilt OpenFHE libraries are optimized.
 - Our targets build with `-Wall -Wextra`, and OpenFHE's headers are `SYSTEM` includes so they don't add warnings.
 - `compile_commands.json` is exported.
-- The engine target links the imported targets `OPENFHEpke` and `OPENFHEcore` (binfhe comes transitively) plus `OpenMP::OpenMP_CXX`.
+- `engine/CMakeLists.txt` is the project's only CMake file: library, test, examples and the Python module (scikit-build-core builds it directly for the wheel).
+- The engine target links the imported targets `OPENFHEpke` and `OPENFHEcore`, or their `_static` variants with `LDW_OPENFHE_STATIC` (binfhe comes transitively), plus `OpenMP::OpenMP_CXX`.
 - It defines `MATHBACKEND=${OpenFHE_BACKEND}` to match the installed OpenFHE.
 - OpenFHE's imported targets don't carry include dirs, so the engine target lists them explicitly.
 - OpenFHE's config sets `OpenFHE_*` variables (mixed case); `OPENFHE_*` is empty.
 
-Lint/format runs through pre-commit (`pre-commit run --all-files`): clang-format for C/C++, ruff and ruff-format for Python, plus whitespace and YAML checks. The Python virtualenv is `.venv/`.
+Lint/format runs through pre-commit (`uv run pre-commit run --all-files`; it only sees files git knows about): clang-format for C/C++, ruff and ruff-format for Python, plus whitespace and YAML checks.
 
 ## Engine architecture (current code)
 
 `engine/` builds the `crypto_engine` static library from `src/engine.cpp` (the scheme) and `src/serialization.cpp`. Everything is in namespace `ldw` (Lattice Decryption Watermarking). The namespace is needed because `lbcrypto` has its own `PublicKey` and `Ciphertext`, so never put `using namespace lbcrypto` at global scope next to engine types.
 
-**The engine is not thread-safe.** OpenFHE fills process-wide caches lazily and without locks, and two engines with different rings hung intermittently when used from two threads. Use engines from one thread at a time. `TODO.md` ("Thread safety") records the full investigation; read it before adding any parallelism.
+**The engine is not thread-safe.** OpenFHE fills process-wide caches lazily and without locks, and two engines with different rings hung intermittently when used from two threads. Use engines from one thread at a time. `docs/TODO.md` ("Thread safety") records the full investigation; read it before adding any parallelism.
 
 - **Keys:**
   - `Setup()` returns `{PublicKey, MasterSecretKey}`. `TrapdoorGen` produces `a` (1×ℓ) and the trapdoor `T`, `s` (ℓ×1) comes from the narrow Gaussian, and `b = <a,s> + e0`.
@@ -95,13 +104,16 @@ Lint/format runs through pre-commit (`pre-commit run --all-files`): clang-format
 - **`PKEConfig::balanced` must stay `false`:** `GaussSamp` always uses non-balanced gadget digits. With a balanced trapdoor, `<a, g_i>` is about 5e8 instead of 0 (and balanced also adds a column).
 - **Polynomial format:** polynomials are sampled in `COEFFICIENT` format and converted to `EVALUATION` (NTT) for arithmetic. Everything stored in structs is in `EVALUATION`. `Decode` switches to `COEFFICIENT` for centering.
 - **Sign convention:** follow §4 (`b = <a,s> + e0`, decrypt as `c1 - <c0,s_i>`). The CKKS background in §2.4 uses `b = -a·s + e`; do not use it.
-- **Top-level `CMakeLists.txt`:** sets `CMAKE_POSITION_INDEPENDENT_CODE` so the static engine links into the pybind11 module.
+- **PIC:** `CMAKE_POSITION_INDEPENDENT_CODE` is on so the static engine links into the pybind11 module; the container's static OpenFHE is built PIC for the same reason.
 
-## Bindings (`bindings/`)
+## Python packages (`engine/python/`, `middleware/`; DECISIONS.md B1, B4)
 
-- `pybind11_add_module(_native)`, written to `middleware/ldw/` (git-ignored `*.so`). CMake prefers `.venv/bin/python` and finds pybind11 3.x through `python -m pybind11 --cmakedir` (no FetchContent). The old setup is in commit `d295e92`.
-- `ldw._native.Engine(N=, bit_size=, base=, sigma=, scale=)` (keyword-only, defaults = production). Every key, ciphertext and record is `bytes` from `ldw::Serialize`, and each method deserializes its inputs with the hardened loaders (DECISIONS.md B2). Methods: `setup`, `user_keygen`, `encrypt`, `decrypt_key`, `encrypt_signal`, `decrypt_signal`, `expected_watermark`, `trace_scores`; static `accusation_threshold`, `calibrate_scale`; properties `slot_count`, `width`, `max_abs_value`, `config`.
+- A uv workspace (root `pyproject.toml`, members `engine` and `middleware`, one `uv.lock`) with two packages:
+  - **`ldw-engine`** (`engine/pyproject.toml`, scikit-build-core): the engine's CMake builds the pybind11 module `ldw_engine._native` (`engine/python/module.cpp`, `engine/python/CMakeLists.txt`) and installs it into the `ldw_engine` package (`engine/python/ldw_engine/`). `[tool.uv] cache-keys` lists the C++ sources, so `uv sync` rebuilds after C++ edits; the scikit-build build dir is `engine/build/<wheel tag>` on the host and `~/.cache/ldw-engine-build` in the container (`SKBUILD_BUILD_DIR`).
+  - **`ldw`** (`middleware/pyproject.toml`, hatchling, pure Python): depends on `ldw-engine`, pikepdf, cryptography; console script `ldw`. PyMuPDF is only a dev (test) dependency.
+- `ldw_engine.Engine(N=, bit_size=, base=, sigma=, scale=)` (keyword-only, defaults = production). Every key, ciphertext and record is `bytes` from `ldw::Serialize`, and each method deserializes its inputs with the hardened loaders (DECISIONS.md B2). Methods: `setup`, `user_keygen`, `encrypt`, `decrypt_key`, `encrypt_signal`, `decrypt_signal`, `expected_watermark`, `trace_scores`; static `accusation_threshold`, `calibrate_scale`; properties `slot_count`, `width`, `max_abs_value`, `config`.
 - `std::invalid_argument` becomes `ValueError`. The GIL stays held (the engine is not thread-safe).
+- `uv build --all-packages --wheel` makes both wheels; in the container the engine wheel links OpenFHE statically and needs only libgomp (DECISIONS.md F2).
 
 ## Middleware (`middleware/ldw/`, paper §5, §8)
 
