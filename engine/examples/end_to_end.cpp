@@ -3,10 +3,35 @@
 #include "engine.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cerrno>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <random>
+#include <stdexcept>
+#include <sys/random.h>
 #include <vector>
+
+// The AES-256 key K must come from a cryptographic source: the kernel CSPRNG,
+// as the middleware's os.urandom (broadcast.py). getrandom blocks only until
+// the pool is initialized at boot and may return fewer bytes or fail with
+// EINTR, so loop until the key is full.
+static std::array<uint8_t, 32> RandomKey() {
+  std::array<uint8_t, 32> k{};
+  size_t got = 0;
+  while (got < k.size()) {
+    ssize_t r = getrandom(k.data() + got, k.size() - got, 0);
+    if (r < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      throw std::runtime_error("getrandom failed");
+    }
+    got += static_cast<size_t>(r);
+  }
+  return k;
+}
 
 int main() {
   // Production parameters (N = 2^15, q ~ 2^58, b = 2^10, sigma_w = 0.05 pt)
@@ -21,16 +46,14 @@ int main() {
   }
 
   // --- Broadcaster: encrypt the payload --------------------------------------
-  std::mt19937_64 rng(7);
-
   // c_key: the 32 bytes of the AES key K, one byte per slot
-  std::vector<double> key(32);
-  for (double &b : key) {
-    b = static_cast<double>(rng() % 256);
-  }
+  std::array<uint8_t, 32> k = RandomKey();
+  std::vector<double> key(k.begin(), k.end());
   auto [cKey, keyRecord] = engine.Encrypt(pk, key);
 
-  // c_sig: layout coordinates, centered on the page (A4 height 842 pt -> +-421)
+  // c_sig: synthetic layout coordinates, centered on the page (A4 height
+  // 842 pt -> +-421). Seeded for reproducible output; never use it for keys.
+  std::mt19937_64 rng(7);
   std::uniform_real_distribution<double> coord(-421.0, 421.0);
   std::vector<double> layout(40000);
   for (double &c : layout) {
