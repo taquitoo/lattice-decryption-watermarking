@@ -2,14 +2,21 @@
 
 ## High-level tasks
 
-### Decide the dither default (open decision)
-The grid dither (DECISIONS.md C9) keeps the watermark from A = 1 pt but moves every copy by 0.29 pt RMS (EVALUATION.md X5). With `AccusationThreshold` it does not get the leaker accused at ordinary document sizes (0.5× the threshold at M ≈ 5,000; the per-trace bound of "Rigorous accusation threshold" would catch it from A = 1 pt). Choose the default: off (current), always 1 pt, or automatic for documents whose coordinates lie on a grid, once the threshold question is settled. Then state the assumption in §6.2.
+### Resist rounding to round originals without visible cost (research)
+Documents with integer coordinates lose their watermark when a copy is rounded back to whole units. The dither (DECISIONS.md C9) keeps a trace but is visible, so it is off by default, and with `AccusationThreshold` that trace stays below the threshold at ordinary document sizes (EVALUATION.md X5). A rigid per-block offset is invisible but is undone by an attacker who snaps blocks back to the grid (X6). The underlying problem: any coordinate whose original the attacker can predict (grids, alignment, constant leading) can be restored invisibly. Directions to evaluate:
+- **Measure the exposure** on real documents from several generators: the fraction of Signal values that are predictable (integers, shared x of line starts, constant leading). LaTeX output (PIC.pdf) has 0.04% integers; Word and browser output may be mostly integers.
+- **Watermark only unpredictable values**, or weight the score by predictability, so tracing relies on what an attacker cannot restore; this shrinks M.
+- **A smaller dither aimed at the structure**: e.g. only on values that sit exactly on a grid, or only in y (leading) or x (indentation); quantify visibility with renders.
+- **Re-typeset instead of perturbing**: the broadcaster derives a slightly different but regular layout (e.g. scaled leading, shifted margins by a secret fraction of a point, applied consistently) so the published regular grid differs from the original one; check whether an attacker can still infer the true grid (e.g. from fonts' natural metrics).
+- **More Signal**: `TJ` kerning and word spacing (C1) add coordinates, but they are also integers in most files.
+- **A threshold that adapts to the leak** ("Rigorous accusation threshold") would turn the dither's sub-threshold trace into an accusation (X5).
+- **State the limitation in the paper** (PAPER_CORRECTIONS.md, item 15) whichever way this goes.
 
 ### Print-and-scan leaks
 Tracing currently assumes a digital leak: the leaked PDF file, re-parsed with the same traversal (DECISIONS.md E1). Recovering coordinates from a printed or rendered copy needs position estimation from images.
 
 ### Apply the paper corrections
-`docs/PAPER_CORRECTIONS.md` lists 26 corrections to `PIC.pdf` with replacement text (LaTeX) and evidence. Apply them to the paper's source (the PDF in `docs/` is not edited), and settle the dither default first (item 15 states the assumption either way).
+`docs/PAPER_CORRECTIONS.md` lists 26 corrections to `PIC.pdf` with replacement text (LaTeX) and evidence. Apply them to the paper's source (the PDF in `docs/` is not edited); item 15 states the dither's limitation.
 
 ## Precise tasks
 
@@ -104,3 +111,6 @@ The lattice estimator was run on the scheme's hardness assumptions at production
 
 ### Paper corrections drafted (2026-10-07, `docs/paper-corrections`)
 Everything the implementation and the evaluation showed about the paper is in `docs/PAPER_CORRECTIONS.md`: 26 items in paper order, each with the quoted passage, replacement text in LaTeX, the reason and the evidence (DECISIONS entries, tests, EVALUATION.md). It supersedes the earlier list in this file, which it covers in full: Eq 13 (now with the closed form N√(ℓ/2)σ_err σ_g/σ_w, matching the calibrated Δ within 0.3%), the signs of Eqs 7 and 11, the 58-bit modulus, ℓ + 2 = 8 and the 85% figure, pikepdf and the middleware normalizations (C2, C3, C8), key leakage (IND-CPA^D), and the concrete accusation threshold. New items from steps 1–6: Δ applied twice in Eq 1, a not uniform (a₀ = 1), the payload signature, the rounding invariant, C_B made concrete by `AccusationThreshold` (C_B = √2, a calibration, with c_max declared in advance; the per-trace bound proposed as the rigorous fix), Eq 9 against a fixed threshold (δ* ∝ M^(1/4), ≈ 1.2 pt, not 54), the aligned-grid attack and the dither, two-domain tracing, the corrected modulus budget (≈ 2^52 baseline, +5.7 bits), the M = 16,384 misstatement, and the concrete security estimate. Applying them to the paper's source remains open ("Apply the paper corrections").
+
+### Dither default decided (2026-10-07, `docs/review-followup`)
+The user reviewed a rendered comparison (A = 1 pt: line starts 0.30 pt RMS / 0.64 pt max, line gaps change by 0.41 pt RMS) and kept the dither **off by default**; DECISIONS.md C9 records it. To check whether an invisible alternative exists, experiment X6 (`evaluation/experiments.py`, `invisible_offsets`) compared a rigid per-block offset with the per-value dither against naive rounding and against an attacker who snaps each block back to the grid: the invisible variant loses its trace against the snapping attacker (with `AccusationThreshold`, neither variant reaches the threshold at M = 4,000). The open question moved to "Resist rounding to round originals without visible cost". Two-domain tracing (E3) was kept by the user, pending further review.

@@ -44,6 +44,7 @@ FULL = {
     },
     "X4": {"users": 20},
     "X5": {"users": 20, "amplitudes": [0, 0.25, 0.5, 0.75, 1, 1.5, 2], "records": 3},
+    "X6": {"blocks": 80, "per_block": 50, "users": 20},
 }
 QUICK = {
     "X1": {"Ms": [64, 1024], "innocents": 5, "records": 1},
@@ -51,6 +52,7 @@ QUICK = {
     "X3": {"Ms": [1024], "cs": [1, 2, 4], "innocents": 5, "records": 1},
     "X4": {"users": 4},
     "X5": {"users": 4, "amplitudes": [0, 1], "records": 1},
+    "X6": {"blocks": 8, "per_block": 50, "users": 4},
 }
 
 
@@ -84,6 +86,8 @@ def main() -> None:
         shutil.rmtree(store, ignore_errors=True)
         save("X5" + suffix, experiments.dither(store, **sizes["X5"]))
         shutil.rmtree(store, ignore_errors=True)
+    if "X6" in args.only:
+        save("X6" + suffix, experiments.invisible_offsets(pop, **sizes["X6"]))
     log(f"total {time.time() - start:.0f} s")
 
 

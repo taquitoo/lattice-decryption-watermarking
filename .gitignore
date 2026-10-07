@@ -9,7 +9,6 @@ __pycache__/
 .pytest_cache/
 *.egg-info/
 
-# Local-only reference: the project paper (see CLAUDE.md)
 dist/
 
 # Personal mounts for the dev container (see docker/compose.override.example.yaml)

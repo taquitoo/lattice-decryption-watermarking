@@ -348,7 +348,11 @@ leaker accused under the threshold of Section~6.3.
   - Without the dither, both rounding attacks remove the watermark.
   - From A = 0.75–1 pt, the watermark survives, but the leaker reaches only 0.35–0.55× the threshold.
   - With the per-trace bound of item 12 it was caught, with margins of 1.9–2.9×.
-- DECISIONS.md C9: the default width is an open decision, and the paper should state the assumption whichever is chosen.
+- The dither is off by default in the implementation because its shift is visible (DECISIONS.md C9). The paper should therefore also state the limitation.
+  - Rounding is one instance of an attacker *predicting* the original layout (grids, alignment, constant leading) and snapping the copy onto the prediction.
+  - An invisible offset, such as a rigid shift per text block, is undone the same way. EVALUATION.md X6: a trace at 0.35× the threshold after naive rounding, none after snapping blocks back to the grid.
+  - The watermark survives only on coordinates the attacker cannot predict to within its size.
+  - Suggested addition after the paragraph above: "Consequently, the scheme's robustness to quantization holds for layouts whose coordinates are not predictable to within $\sigma_w$; for strictly gridded layouts it requires a visible dither."
 
 ## 16. §6.1, new paragraph: tracing in two domains [Gap]
 

@@ -26,7 +26,7 @@ Default parameters: N = 2^15 (16,384 coordinates per ciphertext), a 58-bit modul
 | `dev` | Opens the development container |
 | `docker/` | The container setup: Dockerfile (OpenFHE build, dev and runtime images), Compose file, editor-mount template |
 | `evaluation/` | Experiments measuring tracing against the paper's §6 bounds at production parameters ([report](docs/EVALUATION.md)) |
-| `docs/` | `DECISIONS.md` (every design decision and its alternatives), `TODO.md` (remaining work), `EVALUATION.md` (measured tracing results and security estimate), `PAPER_CORRECTIONS.md` (what the paper must change), and the paper (local only) |
+| `docs/` | `DECISIONS.md` (every design decision and its alternatives), `TODO.md` (remaining work), `EVALUATION.md` (measured tracing results and security estimate), `PAPER_CORRECTIONS.md` (what the paper must change), and the paper (`PIC.pdf`) |
 | `pyproject.toml`, `uv.lock` | uv workspace tying the two Python packages together, with pinned dependencies |
 | `CLAUDE.md` | Detailed design notes, parameters and implementation gotchas |
 | `build/` | All generated output (git-ignored): `host/` and `container/` C++ builds, wheel builds, caches |
@@ -96,7 +96,7 @@ ldw trace store leaked.pdf                      # tracer: scores every user, acc
 ```
 
 - `ldw trace` finds the document by an id embedded in the PDF, or by its structure if the id was stripped. The probability of accusing any innocent user is at most `--epsilon` (default 1e-6) for a single leaker; `--c-max 3` also detects coalitions of up to 3 users that averaged their copies (with a smaller `--c-max` than the real coalition, innocent users can be accused).
-- If a document's coordinates are round numbers (many generators write `72 740 Td`), rounding a copy back to whole points removes the watermark. `ldw encrypt --dither 1` keeps the watermark in that case by adding a secret offset of up to ±0.5 pt to every coordinate, at a visible cost; with the current threshold the leaker is then accused only in long documents (see [docs/EVALUATION.md](docs/EVALUATION.md), X5).
+- If a document's coordinates are round numbers (many generators write `72 740 Td`), rounding a copy back to whole points removes the watermark. `ldw encrypt --dither 1` keeps the watermark in that case by adding a secret offset of up to ±0.5 pt to every coordinate, but the shift is visible on close inspection, so it is off by default, and with the current threshold the leaker is then accused only in long documents (see [docs/EVALUATION.md](docs/EVALUATION.md), X5–X6).
 - For a different ring size, run `ldw init store --n 16384`, which recalibrates Δ.
 - Every payload is signed by the broadcaster, and `ldw decrypt` refuses a payload whose signature doesn't match the broadcaster key in the user's credential.
 - The store directory holds the master key, the signing key and every user key unencrypted, so protect it.

@@ -5,6 +5,7 @@ X2  quantization and noise (Eq 9): the leaker's score against the threshold
 X3  averaging coalitions (Eq 10): which members are caught as c grows
 X4  real PDF (PIC.pdf): attacks applied to the decrypted file itself
 X5  grid dither: an integer-coordinate PDF rounded back to its grid
+X6  invisible offsets: rigid per-block shifts against a grid-snapping attacker
 
 Every trace accuses with AccusationThreshold (A15) and records how many
 innocent users it accused.
@@ -14,7 +15,9 @@ Each function returns a JSON-serializable dict; run.py saves it.
 
 from __future__ import annotations
 
+import cmath
 import io
+import math
 import random
 import statistics
 
@@ -446,3 +449,66 @@ def dither(store_path, users: int, amplitudes: list[float], records: int) -> dic
                 + f"; shift rms {rows[-1]['shift_rms']:.3f} max {rows[-1]['shift_max']:.3f}"
             )
     return {"users": users, "M": len(clean), "rows": rows}
+
+
+def _circular_offset(values: list[float]) -> float:
+    """The common fractional offset of values that sit near a unit grid
+    shifted by an unknown amount (circular mean of the fractional parts)."""
+    z = sum(cmath.exp(2j * math.pi * v) for v in values) / len(values)
+    return cmath.phase(z) / (2 * math.pi)
+
+
+def invisible_offsets(pop: Population, blocks: int, per_block: int, users: int) -> dict:
+    """X6: can an offset that keeps every block's internal alignment (hence
+    invisible) protect integer coordinates against rounding?
+
+    Layout: `blocks` text blocks of `per_block` integer coordinates. Offsets:
+    none; per value d ~ U(-0.5, 0.5) (C9, visible); one d ~ U(-0.5, 0.5) per
+    block (a rigid, invisible shift of the block). Attacks: round every value
+    to the integer grid; snap each block back onto the grid after estimating
+    its common offset (equally invisible to readers).
+    """
+    engine = pop.engine
+    keys = pop.ensure(users)
+    rng = random.Random(6)
+    M = blocks * per_block
+    clean = [float(rng.randint(50, 750)) for _ in range(M)]
+    rows = []
+    for variant in ("none", "per value", "per block (rigid)"):
+        if variant == "none":
+            d = [0.0] * M
+        elif variant == "per value":
+            d = [rng.uniform(-0.5, 0.5) for _ in range(M)]
+        else:
+            shifts = [rng.uniform(-0.5, 0.5) for _ in range(blocks)]
+            d = [shifts[i // per_block] for i in range(M)]
+        original = [x + y for x, y in zip(clean, d)]
+        ct, record = engine.encrypt_signal(pop.public_key, original)
+        copy = engine.decrypt_signal(keys[0], ct)
+        snapped = []
+        for b in range(blocks):
+            part = copy[b * per_block : (b + 1) * per_block]
+            o = _circular_offset(part)
+            snapped += [float(round(v - o)) for v in part]
+        attacks = {
+            "round to grid": [float(round(v)) for v in copy],
+            "snap blocks": snapped,
+        }
+        row = {
+            "variant": variant,
+            "shift_rms": math.sqrt(sum((a - b) ** 2 for a, b in zip(copy, clean)) / M),
+        }
+        for name, attacked in attacks.items():
+            w = residual(attacked, original)
+            if not any(abs(x) > 1e-12 for x in w):
+                row[name] = None  # erased: the copy equals the original
+                continue
+            t = trace(pop, w, record, keys)
+            row[name] = t["scores"][0] / t["threshold"]
+            row[name + " innocent max"] = max(t["scores"][1:]) / t["threshold"]
+            row[name + " false accusations"] = sum(
+                s > t["threshold"] for s in t["scores"][1:]
+            )
+        rows.append(row)
+        log(f"X6 {variant}: {row}")
+    return {"M": M, "blocks": blocks, "users": users, "rows": rows}
