@@ -11,6 +11,12 @@ Real PDFs often store round coordinates (`72 740 Td`, `0 -13 Td`). The watermark
 ### Print-and-scan leaks
 Tracing currently assumes a digital leak: the leaked PDF file, re-parsed with the same traversal (DECISIONS.md E1). Recovering coordinates from a printed or rendered copy needs position estimation from images.
 
+### Key leakage from approximate decryptions (IND-CPA^D, open issue)
+A leaked PDF is an approximate decryption of the public `c_sig`. Re-encoding its coordinates gives `c1 − <c0, s_i>`, which is a linear equation in `s_i` mod q (Li–Micciancio 2021; Guo et al. 2024). `e1` cancels out of that equation, so the watermark itself hides nothing. Only the real parts of the slots are published, which gives about one equation per Signal value. Recovering the 8N = 262,144 unknowns would take roughly 58 PIC-sized leaks from one user.
+- **Passive (honest ciphertexts):** the key is safe only because `WRITE_DECIMALS = 6` (DECISIONS.md C7). Rounding to d decimals leaves about 2.6e11·10⁻ᵈ ≈ 2^18 of error per coefficient, so recovering the key becomes Module-LWE/LWR in dimension 2^18 with q = 2^58. At d ≥ 12, or with the raw doubles from `decrypt_signal`, the error is below 1 and the system solves exactly. Record this as a security invariant: extend C7, bound d ≤ 9, add a test, and warn in the docs never to publish the raw doubles.
+- **Active (chosen ciphertexts):** the GCM tag is keyed with K, which every recipient knows, so any user can re-tag a payload with a crafted `c_sig`. If `public.key` is distributed, anyone can build fresh payloads. If the victim decrypts one crafted payload (about 16 blocks, e.g. c0 = t·eₖ and t·X·eₖ) and the PDF reaches the attacker, `s_i` is recovered exactly. The attacker can then decrypt all of user i's future documents and frame user i. Fix: the broadcaster signs the whole payload (Ed25519), and `client.decrypt_document` verifies the signature before any lattice decryption. This needs a payload version bump and a DECISIONS entry.
+- **Paper:** §4–§6 should address IND-CPA^D, covering both the passive argument and the need for authenticated ciphertexts.
+
 ### Paper corrections
 Update PIC.pdf to match what the implementation showed:
 - Eq 13 misses the √(N/2) factor from the slot domain, and should use the actual width ℓ + 2 = 8.
@@ -19,9 +25,17 @@ Update PIC.pdf to match what the implementation showed:
 - §7.3 should state that the public key and `c0` hold ℓ + 2 = 8 polynomials; §8's "ℓ + 1 polynomials" per ciphertext is ℓ + 3 = 9; the "88% reduction" figure becomes about 85%.
 - §8.2 names PyMuPDF for content-stream parsing; the implementation uses pikepdf (DECISIONS.md C4).
 - §8.2 should describe the units normalization (C2), the coarse offsets (C3) and the absolute encoding of text lines (C8).
-- Optionally adopt the concrete accusation threshold (DECISIONS.md A15) in place of Eq 25's unspecified C_B.
+- Address key leakage from published approximate decryptions (see "Key leakage from approximate decryptions").
+- Optionally adopt the concrete accusation threshold (DECISIONS.md A15) in place of Eq 25's unspecified C_B, once it is rigorous (see "Rigorous accusation threshold").
 
 ## Precise tasks
+
+### Rigorous accusation threshold (A15 is a calibration, not a proof)
+`AccusationThreshold` assumes innocent scores are N(0, c/M). Unconditionally, a score is a sum of products of Gaussians, which has heavier tails; that is why the paper uses Bernstein. Measured at N = 2048 (400 users, 8 fresh records each, M = 1024 and 200), the tails look Gaussian (kurtosis 3.0, max |z| 3.7 over 3,200 scores), but the spread is √(1.12/M) rather than √(1/M), in every record. The cause: given `e1`, the slot variance of w_j is proportional to Σ_c |σ(e1_c)_k|², a chi-square with 2ℓ = 16 degrees of freedom, which inflates the variance by 1 + 2/(2ℓ) ≈ 1.125. ℓ = 8 at production too. The effective z is therefore about 6% lower than claimed, and the false-accusation bound ε is off by up to a factor of (2n/ε)^0.11 (≈ 3× for n = 100, ε = 0.01). The slack in the Chernoff tail probably still covers that in practice, but nothing proves it.
+Fix (better than Bernstein): condition on what the tracer knows. Given `e1` (the record) and w_leak, an innocent score is linear in g_j: S_j = <Lᵀ w_leak, g_j> / ‖w_leak‖², where L is the known map g ↦ −Re σ(<e1, g>)/Δ. Up to GaussSamp's statistical distance, g_j is a discrete Gaussian of parameter s on the full-rank coset lattice, which is sub-Gaussian with parameter s (MP12). So P(|S_j| ≥ t) ≤ 2·exp(−π t² ‖w_leak‖⁴ / (s² ‖Lᵀ w_leak‖²)) holds exactly. That gives a per-trace threshold that the engine can compute with one adjoint multiply per component.
+- Add the computation, e.g. `TraceThreshold(leakedResidual, signalRecord, n, ε)`. Keep `AccusationThreshold` as the a-priori estimate (with the 1.125 factor, or 1 + 1/ℓ), and update A15.
+- Test it: across many records, the empirical innocent tail stays below the bound.
+- Paper: Eq 25 can then become this explicit bound, with no unspecified C_B.
 
 ### Security-level estimate
 Run the lattice estimator (Albrecht et al.) on the three hardness assumptions the scheme relies on, and record the results in CLAUDE.md and the paper:
