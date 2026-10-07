@@ -11,12 +11,6 @@ Real PDFs often store round coordinates (`72 740 Td`, `0 -13 Td`). The watermark
 ### Print-and-scan leaks
 Tracing currently assumes a digital leak: the leaked PDF file, re-parsed with the same traversal (DECISIONS.md E1). Recovering coordinates from a printed or rendered copy needs position estimation from images.
 
-### Key leakage from approximate decryptions (IND-CPA^D, open issue)
-A leaked PDF is an approximate decryption of the public `c_sig`. Re-encoding its coordinates gives `c1 − <c0, s_i>`, which is a linear equation in `s_i` mod q (Li–Micciancio 2021; Guo et al. 2024). `e1` cancels out of that equation, so the watermark itself hides nothing. Only the real parts of the slots are published, which gives about one equation per Signal value. Recovering the 8N = 262,144 unknowns would take roughly 58 PIC-sized leaks from one user.
-- **Passive (honest ciphertexts):** the key is safe only because `WRITE_DECIMALS = 6` (DECISIONS.md C7). Rounding to d decimals leaves about 2.6e11·10⁻ᵈ ≈ 2^18 of error per coefficient, so recovering the key becomes Module-LWE/LWR in dimension 2^18 with q = 2^58. At d ≥ 12, or with the raw doubles from `decrypt_signal`, the error is below 1 and the system solves exactly. Record this as a security invariant: extend C7, bound d ≤ 9, add a test, and warn in the docs never to publish the raw doubles.
-- **Active (chosen ciphertexts):** the GCM tag is keyed with K, which every recipient knows, so any user can re-tag a payload with a crafted `c_sig`. If `public.key` is distributed, anyone can build fresh payloads. If the victim decrypts one crafted payload (about 16 blocks, e.g. c0 = t·eₖ and t·X·eₖ) and the PDF reaches the attacker, `s_i` is recovered exactly. The attacker can then decrypt all of user i's future documents and frame user i. Fix: the broadcaster signs the whole payload (Ed25519), and `client.decrypt_document` verifies the signature before any lattice decryption. This needs a payload version bump and a DECISIONS entry.
-- **Paper:** §4–§6 should address IND-CPA^D, covering both the passive argument and the need for authenticated ciphertexts.
-
 ### Paper corrections
 Update PIC.pdf to match what the implementation showed:
 - Eq 13 misses the √(N/2) factor from the slot domain, and should use the actual width ℓ + 2 = 8.
@@ -25,7 +19,7 @@ Update PIC.pdf to match what the implementation showed:
 - §7.3 should state that the public key and `c0` hold ℓ + 2 = 8 polynomials; §8's "ℓ + 1 polynomials" per ciphertext is ℓ + 3 = 9; the "88% reduction" figure becomes about 85%.
 - §8.2 names PyMuPDF for content-stream parsing; the implementation uses pikepdf (DECISIONS.md C4).
 - §8.2 should describe the units normalization (C2), the coarse offsets (C3) and the absolute encoding of text lines (C8).
-- Address key leakage from published approximate decryptions (see "Key leakage from approximate decryptions").
+- Address key leakage from published approximate decryptions (IND-CPA^D; see "Completed": the key-leakage entry). §4–§6 should give the passive argument (published coordinates are linear equations in `s_i` whose only noise is the written rounding, DECISIONS.md C7) and state that ciphertexts must be authenticated by the broadcaster, not only by a key every recipient knows (D8).
 - Optionally adopt the concrete accusation threshold (DECISIONS.md A15) in place of Eq 25's unspecified C_B, once it is rigorous (see "Rigorous accusation threshold").
 
 ## Precise tasks
@@ -77,3 +71,12 @@ The bindings are now the engine's public Python interface (`ldw_engine`, DECISIO
 - **CI:** build the Docker image and run CTest and pytest inside it on every push.
 - **Base image upgrade:** move from Ubuntu 22.04 / Python 3.10 / GCC 11 to 24.04 / 3.12 / GCC 13 as a separate step, re-checking warnings, timings and the calibrated Δ (DECISIONS.md F3).
 - **Editor containers for collaborators:** a `.devcontainer/devcontainer.json` (VS Code, JetBrains) built from the `dev` stage, if someone needs it (F1).
+
+## Completed
+
+Each entry: what was done, how, and where (branch; DECISIONS entries; tests).
+
+### Key leakage from approximate decryptions: payload signatures and a rounding invariant (2026-10-07, `feature/payload-signing`)
+A leaked PDF is an approximate decryption of the public `c_sig`. Re-encoding its coordinates gives `c1 − <c0, s_i>`, linear equations in `s_i` mod q (Li–Micciancio 2021; Guo et al. 2024), and `e1` cancels out of them. Two attacks followed, and both are closed:
+- **Active (chosen ciphertexts), fixed by signing (DECISIONS.md D8, D9).** The GCM tag is keyed with K, which every recipient knows, so a recipient could re-tag a payload around a crafted `c_sig`; one decryption of it, leaked, revealed `s_i` exactly. Now the store holds an Ed25519 signing key (`signing.key`), `encrypt_document` signs every byte of the payload (format version 2: a signature section after `C_syn`), and `decrypt_document` verifies the signature before any lattice decryption. The client gets the verification key from its credential file (`ldw/credential.py`, magic `LDWK`), which bundles it with the user key, so it never comes from the payload. Version 1 payloads and stores without `signing.key` are rejected. Tests: a recipient's forgery that passes the GCM check but fails the signature, a forgery signed with another key, a v1 payload, the credential round trip and malformed credentials, a flipped bit in the signature.
+- **Passive (honest ciphertexts), fixed by a precision invariant (C7, revised).** The rounding of the written coordinates is the only noise in those equations. The client used to write 6 decimals of the operand unit, so the step in points depended on k and dropped to 10⁻⁹ pt in spaces scaled down 1000×. Now every value is written with a step in [10⁻⁶, 10⁻⁵) pt (`signal.WRITE_STEP`, `signal._decimals`); values with k < 10⁻⁶ stay in the Syntax. That leaves about 2^18 of error per coefficient, i.e. Module-LWE/LWR in dimension 2^18 with q = 2^58. A test checks the step for k = 0.01, 1 and 12 and that it stays above `MIN_SAFE_STEP` = 10⁻⁹ pt. The engine header and the `decrypt_signal` docstring warn never to publish the raw doubles.

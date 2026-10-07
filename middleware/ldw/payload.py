@@ -1,4 +1,4 @@
-"""Broadcast payload file format (paper §5.1; DECISIONS.md D1-D4).
+"""Broadcast payload file format (paper §5.1; DECISIONS.md D1-D4, D8).
 
 Layout (all integers little-endian):
 
@@ -9,8 +9,14 @@ Layout (all integers little-endian):
     u64 len | c_sig      (ldw::SignalCiphertext blob: the layout Signal)
     u64 len | nonce      (12-byte AES-GCM nonce)
     u64 len | C_syn      (AES-256-GCM(K, syntax container), AAD = all bytes above)
+    u64 len | signature  (Ed25519 by the broadcaster over all bytes above)
 
 The syntax container is: u32 len | manifest JSON | Syntax PDF.
+
+The signature, not the GCM tag, is what authenticates the payload: every
+recipient knows K, so any of them could re-tag a payload around a crafted
+c_sig, and decrypting a crafted c_sig and leaking the result reveals the user
+key (DECISIONS.md D8). Clients must call `verify` before any decryption.
 """
 
 from __future__ import annotations
@@ -19,13 +25,18 @@ import struct
 import uuid
 from dataclasses import dataclass
 
-from cryptography.exceptions import InvalidTag
+from cryptography.exceptions import InvalidSignature, InvalidTag
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 MAGIC = b"LDWP"
-VERSION = 1
+VERSION = 2
 KEY_BYTES = 32
 NONCE_BYTES = 12
+SIGNATURE_BYTES = 64
 
 _HEADER = struct.Struct("<4sHIIqdd16s")
 _LENGTH = struct.Struct("<Q")
@@ -40,6 +51,7 @@ class Payload:
     c_sig: bytes
     nonce: bytes
     c_syn: bytes
+    signature: bytes = b""
 
     def associated_data(self) -> bytes:
         """Everything before C_syn, bound into the AES-GCM tag."""
@@ -60,8 +72,30 @@ class Payload:
             out += [_LENGTH.pack(len(section)), section]
         return b"".join(out)
 
-    def to_bytes(self) -> bytes:
+    def signed_bytes(self) -> bytes:
+        """Everything before the signature."""
         return self.associated_data() + _LENGTH.pack(len(self.c_syn)) + self.c_syn
+
+    def sign(self, signing_key: bytes) -> None:
+        """Sign with the broadcaster's raw 32-byte Ed25519 private key."""
+        key = Ed25519PrivateKey.from_private_bytes(signing_key)
+        self.signature = key.sign(self.signed_bytes())
+
+    def verify(self, broadcaster_key: bytes) -> None:
+        """Check the signature against the broadcaster's raw 32-byte Ed25519
+        public key; raises ValueError if the payload was not signed by it."""
+        try:
+            Ed25519PublicKey.from_public_bytes(broadcaster_key).verify(
+                self.signature, self.signed_bytes()
+            )
+        except (InvalidSignature, ValueError) as e:
+            raise ValueError(
+                "payload signature check failed: not from this broadcaster, "
+                "or tampered"
+            ) from e
+
+    def to_bytes(self) -> bytes:
+        return self.signed_bytes() + _LENGTH.pack(len(self.signature)) + self.signature
 
     @classmethod
     def from_bytes(cls, data: bytes) -> Payload:
@@ -74,7 +108,7 @@ class Payload:
             raise ValueError(f"unsupported payload version {version}")
         pos = _HEADER.size
         sections = []
-        for name in ("c_key", "c_sig", "nonce", "C_syn"):
+        for name in ("c_key", "c_sig", "nonce", "C_syn", "signature"):
             if pos + _LENGTH.size > len(data):
                 raise ValueError(f"truncated payload (at {name})")
             (length,) = _LENGTH.unpack_from(data, pos)

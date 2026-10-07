@@ -27,7 +27,7 @@ def _add_user(args) -> None:
     usk = Store(args.store).add_user(args.user_id)
     if args.output:
         Path(args.output).write_bytes(usk)
-        print(f"User {args.user_id}: key written to {args.output}")
+        print(f"User {args.user_id}: credential written to {args.output}")
     else:
         print(f"User {args.user_id} added")
 
@@ -84,7 +84,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("add-user", help="generate a user key (UserKeyGen)")
     p.add_argument("store")
     p.add_argument("user_id")
-    p.add_argument("-o", "--output", help="also write the key to this file")
+    p.add_argument(
+        "-o",
+        "--output",
+        help="also write the user's credential (key file) to this file",
+    )
     p.set_defaults(func=_add_user)
 
     p = sub.add_parser("encrypt", help="encrypt a PDF into a broadcast payload")
@@ -95,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("decrypt", help="decrypt a payload with a user key")
     p.add_argument("payload")
-    p.add_argument("--key", required=True, help="user key file")
+    p.add_argument("--key", required=True, help="user credential (key file)")
     p.add_argument("-o", "--output", required=True)
     p.set_defaults(func=_decrypt)
 

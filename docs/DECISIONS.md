@@ -174,10 +174,10 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Why:** No index tables needed: the structure itself is the index. The Syntax reveals nothing about the replaced values.
 - **Alternatives:** Storing explicit (object, offset) positions in the manifest (fragile across rewrites). Keeping original values in the Syntax (would hand users clean coordinates and defeat the watermark).
 
-### C7. Written precision: 6 decimals of the operand unit *(implementer's choice)*
-- **Decision:** The client writes each watermarked value with 6 decimals.
-- **Why:** Rounding error ≤ 5e-7 operand units, far below σ_w for any realistic k; keeps files compact.
-- **Alternatives:** Full double precision (longer streams, no benefit).
+### C7. Written precision: a fixed rounding step in page points, a security invariant *(revised 2026-10-07)*
+- **Decision:** The client writes each watermarked value with the most decimals d whose step in page points, k·10⁻ᵈ, is still at least `WRITE_STEP` = 10⁻⁶ pt, so every step lies in [10⁻⁶, 10⁻⁵) pt whatever the operand unit k (C2). Values with k < 10⁻⁶ stay in the Syntax, like k = 0. A test checks the step for k = 0.01, 1 and 12, and that `WRITE_STEP` ≥ `MIN_SAFE_STEP` = 10⁻⁹ pt.
+- **Why:** The rounding is not only about file size. A published copy is an approximate decryption of the public `c_sig`: re-encoding its coordinates gives `c1 − <c0, s_i>` up to the rounding, i.e. linear equations in `s_i` mod q (IND-CPA^D, Li–Micciancio 2021). `e1` cancels out of them, so the watermark hides nothing; the rounding is the only noise. With a step of 10⁻⁶ pt it is about 2^18 per coefficient, and recovering the key is Module-LWE/LWR in dimension 8N = 2^18 with q = 2^58. Below ~10⁻⁹ pt (d ≥ 12 at k = 1, or the raw doubles from `decrypt_signal`) the error is under 1 and about 58 PIC-sized leaks from one user solve for `s_i` exactly. The previous rule (always 6 decimals of the operand unit) gave steps of k·10⁻⁶ pt, so a space scaled down 1000× already reached 10⁻⁹ pt. The binding and header comments warn never to publish the raw doubles.
+- **Alternatives:** Fixed 6 decimals of the operand unit (the first version: the step in points depended on k). Coarser steps (e.g. 10⁻³ pt: still far below σ_w and even safer, but the visible precision gain is nil and 10⁻⁶ already has a 1000× margin). Full double precision (breaks the invariant).
 
 ### C8. Text lines encoded as absolute positions
 - **Decision:** `Td` / `TD` operands are relative to the previous line. Each one is encoded as the line's position relative to its chain's anchor: the running sum of k·v since the last `BT`, `Tm`, `cm`, `q` or `Q`. The client decrypts these positions and writes back their differences; the tracer re-accumulates the leaked operands.
@@ -189,7 +189,7 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 ## D. Payload, keys and storage
 
 ### D1. Single binary payload file, header bound as associated data
-- **Decision:** Magic `LDWP`, format version, engine config, document id, then length-prefixed `c_key`, `c_sig` and the AES-GCM nonce, then `C_syn`. Everything before `C_syn` is AES-GCM associated data.
+- **Decision:** Magic `LDWP`, format version, engine config, document id, then length-prefixed `c_key`, `c_sig` and the AES-GCM nonce, then `C_syn`, then the broadcaster's signature (D8, since version 2). Everything before `C_syn` is AES-GCM associated data.
 - **Why:** Compact (no base64 on ~2.4 MB blocks); tampering with any header field or lattice ciphertext makes AES-GCM fail.
 - **Alternatives:** ZIP archive with named members (inspectable, a bit more overhead). JSON + base64 (~33% larger).
 
@@ -214,7 +214,7 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Alternatives:** Requiring `--doc-id` always (inconvenient). Hashing the Syntax (fragile if the leaker re-saves the PDF).
 
 ### D6. Broadcaster store directory
-- **Decision:** `config.json`, `public.key`, `master.key` (mode 0600), `users/<id>.key`, `documents/<doc_id>/{signal.rec, original.bin, meta.json}`.
+- **Decision:** `config.json`, `public.key`, `master.key` (mode 0600), `signing.key` (0600, D8), `users/<id>.key` (each user's credential, D9), `documents/<doc_id>/{signal.rec, original.bin, manifest.json, meta.json}`.
 - **Why:** Everything tracing needs (A13) in one place, plain files.
 - **Alternatives:** A database (overkill for a prototype). Blobs are not encrypted at rest; protecting the store is the operator's job.
 
@@ -222,6 +222,16 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Decision:** `middleware/` is a Python package `ldw` with a CLI: `init`, `add-user`, `encrypt`, `decrypt`, `trace`.
 - **Why:** A usable end-to-end product for experiments and demos.
 - **Alternatives:** Library only, with example scripts.
+
+### D8. The broadcaster signs every payload (Ed25519); clients verify before decrypting *(2026-10-07)*
+- **Decision:** Payload version 2 ends with an Ed25519 signature by the broadcaster over every byte before it. The store keeps the private key in `signing.key` (0600). `decrypt_document` verifies the signature before any lattice decryption and rejects version 1 (unsigned) payloads. A store without `signing.key` (created before this change) is rejected with a message to create a new one.
+- **Why:** Chosen-ciphertext key recovery. The AES-GCM tag is keyed with K, which every recipient learns, so any recipient can re-tag a payload around a crafted `c_sig` (and if `public.key` is distributed, anyone can build fresh payloads). If the victim decrypts one crafted payload (about 16 blocks, e.g. c0 = t·eₖ and t·X·eₖ) and that PDF reaches the attacker, the published coordinates reveal `s_i` exactly; the attacker can then read all of user i's future documents and frame user i. GCM authenticates the Syntax against outsiders; only an asymmetric signature authenticates the broadcaster against insiders. A test builds exactly that forgery: it passes the GCM check and fails the signature.
+- **Alternatives:** A MAC with a per-user key (needs a second per-user secret, and the broadcaster must make one tag per user, breaking the single broadcast payload). Signing only `c_sig` (the header and `c_key` would stay malleable; signing everything costs the same). Accepting unsigned v1 payloads for compatibility (would keep the attack open; the prototype has no deployed payloads). A post-quantum signature (ML-DSA): the attack needs a forgery *now*, against a key the broadcaster can rotate, so classical Ed25519 suffices; revisit if payloads must stay unforgeable long-term. `cryptography` already provides Ed25519, so there is no new dependency.
+
+### D9. The user's key file is a credential: user key + broadcaster verification key *(2026-10-07)*
+- **Decision:** `ldw add-user -o` writes, and `ldw decrypt --key` reads, a credential file: magic `LDWK`, version, the broadcaster's raw Ed25519 public key (32 bytes), and the engine `UserSecretKey` blob. The store keeps each user's credential in `users/<id>.key`; `Store.users()` returns the bare engine keys (for tracing), `Store.credentials()` the files.
+- **Why:** The client must get the verification key from somewhere other than the payload (an attacker would just replace it). Bundling it with the secret key means one file per user, as before, and a client cannot hold a key without the means to check payloads: the check cannot be skipped by forgetting a flag.
+- **Alternatives:** A separate `broadcaster.pub` file and a `--broadcaster` flag (keeps the user key file as the raw engine blob, but one more file to distribute, and an optional flag invites skipping the check). Embedding the verification key in the payload (useless: the forger substitutes their own).
 
 ---
 

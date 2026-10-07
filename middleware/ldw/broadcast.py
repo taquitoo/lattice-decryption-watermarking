@@ -1,4 +1,6 @@
-"""Broadcaster: encrypt a PDF into the O(1) broadcast payload (paper §5.1, §8.2-8.3)."""
+"""Broadcaster: encrypt a PDF into the O(1) broadcast payload (paper §5.1, §8.2-8.3).
+
+The payload is signed with the store's Ed25519 key (DECISIONS.md D8)."""
 
 from __future__ import annotations
 
@@ -36,5 +38,6 @@ def encrypt_document(store: Store, pdf_bytes: bytes, name: str = "") -> Payload:
         syntax_pdf,
         payload.associated_data(),
     )
+    payload.sign(store.signing_key)
     store.add_document(doc_id.hex, record, values, manifest, name)
     return payload

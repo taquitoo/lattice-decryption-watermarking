@@ -88,7 +88,7 @@ In the dev container `ldw` is on the path; on the host use `uv run ldw`, and wit
 
 ```bash
 ldw init store                                  # broadcaster: Setup (production parameters)
-ldw add-user store alice -o alice.key           # one key per user
+ldw add-user store alice -o alice.key           # one credential per user (key + broadcaster's signature key)
 ldw encrypt store report.pdf -o report.ldw      # the payload every user receives
 ldw decrypt report.ldw --key alice.key -o alice.pdf   # client: Alice's watermarked copy
 ldw trace store leaked.pdf                      # tracer: scores every user, accuses the leaker
@@ -96,7 +96,8 @@ ldw trace store leaked.pdf                      # tracer: scores every user, acc
 
 - `ldw trace` finds the document by an id embedded in the PDF, or by its structure if the id was stripped. `--c-max 3` also detects coalitions of up to 3 users that averaged their copies.
 - For a different ring size, run `ldw init store --n 16384`, which recalibrates Δ.
-- The store directory holds the master key and every user key unencrypted, so protect it.
+- Every payload is signed by the broadcaster, and `ldw decrypt` refuses a payload whose signature doesn't match the broadcaster key in the user's credential.
+- The store directory holds the master key, the signing key and every user key unencrypted, so protect it.
 
 The same operations are available from Python: `ldw.Store`, `ldw.encrypt_document`, `ldw.decrypt_document`, `ldw.trace_document`. The engine alone is `ldw_engine.Engine`, for code that doesn't handle PDFs.
 

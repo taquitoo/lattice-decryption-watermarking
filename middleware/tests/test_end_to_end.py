@@ -1,6 +1,7 @@
 """Broadcast, client decryption and tracing (paper §5, §6, §8)."""
 
 import io
+import os
 import statistics
 
 import pikepdf
@@ -9,6 +10,7 @@ import pytest
 
 from conftest import SMALL_CONFIG, USERS, text_document, word_origins
 from ldw import (
+    Credential,
     Payload,
     Store,
     decrypt_document,
@@ -17,6 +19,7 @@ from ldw import (
     trace_document,
 )
 from ldw.cli import main
+from ldw.payload import KEY_BYTES, open_syntax, seal_syntax
 
 
 @pytest.fixture(scope="module")
@@ -33,8 +36,10 @@ def payload(store, document):
 def copies(store, payload):
     """Each user's decrypted copy, decrypted from the serialized payload."""
     blob = payload.to_bytes()
-    users = store.users()
-    return {u: decrypt_document(Payload.from_bytes(blob), users[u]) for u in USERS}
+    credentials = store.credentials()
+    return {
+        u: decrypt_document(Payload.from_bytes(blob), credentials[u]) for u in USERS
+    }
 
 
 def test_payload_round_trip(payload):
@@ -105,19 +110,78 @@ def test_trace_without_embedded_id(store, payload, copies):
     assert result.accused == ["carol"]
 
 
-def test_wrong_key_is_rejected(tmp_path, payload):
+def test_wrong_key_is_rejected(store, tmp_path, payload):
     other = Store.create(tmp_path / "other", SMALL_CONFIG)
-    with pytest.raises(ValueError):
+    # A key from another broadcaster: the signature check fails first
+    with pytest.raises(ValueError, match="signature"):
         decrypt_document(payload, other.add_user("mallory"))
+    # The right broadcaster key with another store's user key: K is garbage
+    foreign = Credential(
+        store.broadcaster_key, Credential.from_bytes(other.add_user("eve")).user_key
+    )
+    with pytest.raises(ValueError, match="key decryption failed"):
+        decrypt_document(payload, foreign.to_bytes())
 
 
-@pytest.mark.parametrize("where", ["header", "c_sig", "c_syn"])
+def test_recipient_cannot_forge_a_payload(store, payload):
+    """A recipient knows K and can re-tag C_syn around a crafted c_sig, which
+    passes AES-GCM; only the broadcaster's signature stops it (D8)."""
+    engine = store.engine
+    alice = store.users()["alice"]
+    key = bytes(engine.decrypt_key(alice, payload.c_key)[:KEY_BYTES])
+    crafted, _ = engine.encrypt_signal(store.public_key, [1.0] * 10)
+    forged = Payload(
+        payload.config,
+        payload.doc_id,
+        payload.c_key,
+        crafted,
+        payload.nonce,
+        b"",
+        payload.signature,
+    )
+    manifest, syntax = open_syntax(key, payload)
+    forged.c_syn = seal_syntax(
+        key, forged.nonce, manifest, syntax, forged.associated_data()
+    )
+    open_syntax(key, forged)  # the GCM tag alone accepts the forgery
+    with pytest.raises(ValueError, match="signature"):
+        decrypt_document(forged, store.credentials()["bob"])
+    # Signing with any key but the broadcaster's does not help
+    forged.sign(os.urandom(32))
+    with pytest.raises(ValueError, match="signature"):
+        decrypt_document(forged, store.credentials()["bob"])
+
+
+def test_unsigned_payload_versions_are_rejected(payload):
+    blob = bytearray(payload.to_bytes())
+    blob[4:6] = (1).to_bytes(2, "little")
+    with pytest.raises(ValueError, match="version"):
+        Payload.from_bytes(bytes(blob))
+
+
+def test_credential_round_trip(store):
+    blob = store.credentials()["alice"]
+    cred = Credential.from_bytes(blob)
+    assert cred.broadcaster_key == store.broadcaster_key
+    assert cred.user_key == store.users()["alice"]
+    assert cred.to_bytes() == blob
+    for bad in (blob[:-1], blob + b"x", b"LDWP" + blob[4:], store.users()["alice"]):
+        with pytest.raises(ValueError):
+            Credential.from_bytes(bad)
+
+
+@pytest.mark.parametrize("where", ["header", "c_sig", "c_syn", "signature"])
 def test_tampering_is_detected(store, payload, where):
     blob = bytearray(payload.to_bytes())
-    index = {"header": 30, "c_sig": len(blob) // 2, "c_syn": len(blob) - 5}[where]
+    index = {
+        "header": 30,
+        "c_sig": len(blob) // 2,
+        "c_syn": len(blob) - 100,
+        "signature": len(blob) - 5,
+    }[where]
     blob[index] ^= 0x01
     with pytest.raises(ValueError):
-        decrypt_document(Payload.from_bytes(bytes(blob)), store.users()["alice"])
+        decrypt_document(Payload.from_bytes(bytes(blob)), store.credentials()["alice"])
 
 
 def test_cli(tmp_path, capsys):

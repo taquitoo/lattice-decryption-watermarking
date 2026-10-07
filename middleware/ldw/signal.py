@@ -37,8 +37,16 @@ import pikepdf
 
 MANIFEST_FORMAT = 1
 OFFSET_STEP = 1024.0
-# Decimals written for each watermarked operand (DECISIONS.md C7)
-WRITE_DECIMALS = 6
+# Rounding step of each written watermarked value, in page points (DECISIONS.md
+# C7). A security invariant, not only a size choice: a published copy is an
+# approximate decryption of the public c_sig, and its coordinates are linear
+# equations in the user key whose only noise is this rounding. Steps below
+# ~1e-9 pt make the key recoverable from enough leaks (TODO.md, "Key leakage").
+# Each value is written with the most decimals whose step k * 10^-d is still
+# >= WRITE_STEP, so steps lie in [WRITE_STEP, 10 * WRITE_STEP).
+WRITE_STEP = 1e-6
+# Lower bound the step must never go below (tested)
+MIN_SAFE_STEP = 1e-9
 # Info dictionary key holding the document id (DECISIONS.md D5)
 DOC_ID_KEY = "/LDWDocID"
 
@@ -101,8 +109,9 @@ def _walk(pdf: pikepdf.Pdf) -> tuple[list[_Stream], list[_Slot]]:
     visited: set = set()
 
     def add(stream, instruction, operand, k, prev=None):
-        # k = 0 (a degenerate matrix) leaves the value in the Syntax
-        if k <= 0.0:
+        # k = 0 (a degenerate matrix), or a space so small that no decimal
+        # step would reach WRITE_STEP (C7), leaves the value in the Syntax
+        if k < WRITE_STEP:
             return None
         slots.append(_Slot(stream, instruction, operand, k, prev))
         return len(slots) - 1
@@ -226,8 +235,14 @@ def _offset(p: float) -> float:
     return OFFSET_STEP * round(p / OFFSET_STEP) if abs(p) > OFFSET_STEP else 0.0
 
 
-def _format(x: float) -> Decimal:
-    text = f"{x:.{WRITE_DECIMALS}f}".rstrip("0").rstrip(".")
+def _decimals(k: float) -> int:
+    """Decimals for an operand with unit k >= WRITE_STEP: the step k * 10^-d is
+    the smallest one >= WRITE_STEP (C7)."""
+    return math.floor(math.log10(k / WRITE_STEP) + 1e-9)
+
+
+def _format(x: float, decimals: int) -> Decimal:
+    text = f"{x:.{decimals}f}".rstrip("0").rstrip(".")
     return Decimal("0" if text in ("", "-0") else text)
 
 
@@ -284,7 +299,9 @@ def inject(syntax_pdf: bytes, manifest: dict, signal: list[float]) -> bytes:
         for slot, p in zip(slots, positions):
             if slot.prev is not None:
                 p -= positions[slot.prev]
-            _operands(streams, slot)[slot.operand] = _format(p / slot.k)
+            _operands(streams, slot)[slot.operand] = _format(
+                p / slot.k, _decimals(slot.k)
+            )
         _write_back(pdf, streams)
         return _save(pdf)
 

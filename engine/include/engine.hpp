@@ -149,7 +149,10 @@ public:
   std::vector<int64_t> DecryptKey(const UserSecretKey &usk,
                                   const Ciphertext &ct) const;
   // Signal path (Eq 5): no rounding, so the result is m + w_i where w_i is the
-  // user's watermark. Use for layout coordinates.
+  // user's watermark. Use for layout coordinates. Never publish the raw
+  // doubles: re-encoded, they give c1 - <c0, s_i> almost exactly, i.e. linear
+  // equations in s_i. Round them to a step of at least ~1e-9 (the middleware
+  // uses 1e-6 pt, DECISIONS.md C7) before they leave the client.
   std::vector<double> DecryptSignal(const UserSecretKey &usk,
                                     const Ciphertext &ct) const;
 

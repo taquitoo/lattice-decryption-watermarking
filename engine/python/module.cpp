@@ -152,7 +152,10 @@ PYBIND11_MODULE(_native, m) {
            "(signal_ciphertext, signal_record).")
       .def("decrypt_signal", &PyEngine::DecryptSignal, py::arg("usk"),
            py::arg("ct"),
-           "Signal path (Eq 5): the values plus the user's watermark.")
+           "Signal path (Eq 5): the values plus the user's watermark. Never "
+           "publish these raw doubles: they are linear equations in the user "
+           "key with almost no noise. Round them first, as the middleware "
+           "does (DECISIONS.md C7).")
       .def("expected_watermark", &PyEngine::ExpectedWatermark,
            py::arg("record"), py::arg("usk"), py::arg("msk"),
            "The watermark -<e1, g_j>/Delta that user j's key adds to a "

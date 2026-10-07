@@ -1,5 +1,8 @@
 """Signal/Syntax split: which values are Signal, their units, and round trips."""
 
+import io
+
+import pikepdf
 import pymupdf
 import pytest
 
@@ -140,3 +143,35 @@ def test_structure_mismatch_is_rejected():
     syntax, manifest2, values = signal.split(other)
     with pytest.raises(ValueError):
         signal.inject(syntax, manifest2, values[:-1])
+
+
+def test_written_precision_is_a_fixed_step_in_points():
+    """Every written value is rounded to a step in [WRITE_STEP, 10 WRITE_STEP)
+    page points, whatever its operand unit k (C7). The rounding is the only
+    noise in the linear equations a leaked copy gives in the user key, so the
+    step must never fall below MIN_SAFE_STEP (TODO.md, "Key leakage")."""
+    pdf = make_pdf(
+        [
+            b"q 0.01 0 0 0.01 0 0 cm BT /F1 1000 Tf 7200 70000 Td (a) Tj ET Q "
+            b"BT /F1 10 Tf 72 700 Td (b) Tj ET "
+            b"BT /F1 1 Tf 12 0 0 12 100 600 Tm (c) Tj 0 -1.5 Td (d) Tj ET"
+        ]
+    )
+    syntax, manifest, values = signal.split(pdf)
+    noisy = [v + 0.123456789123 * (i + 1) for i, v in enumerate(values)]
+    marked = signal.inject(syntax, manifest, noisy)
+
+    with pikepdf.open(io.BytesIO(marked)) as doc:
+        streams, slots = signal._walk(doc)
+        units = sorted({slot.k for slot in slots})
+        assert units == pytest.approx([0.01, 1, 12])
+        for slot in slots:
+            written = signal._operands(streams, slot)[slot.operand]
+            decimals = -written.as_tuple().exponent
+            assert decimals <= signal._decimals(slot.k)
+            step = slot.k * 10.0 ** -signal._decimals(slot.k)
+            assert signal.WRITE_STEP * (1 - 1e-9) <= step < 10 * signal.WRITE_STEP
+    assert signal.WRITE_STEP >= signal.MIN_SAFE_STEP
+    assert signal.extract(marked, manifest) == pytest.approx(
+        noisy, abs=20 * signal.WRITE_STEP
+    )

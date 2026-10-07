@@ -2,7 +2,9 @@
 
     STORE/config.json                      engine parameters
     STORE/public.key, STORE/master.key     Setup output (master key mode 0600)
-    STORE/users/<id>.key                   every user's secret key
+    STORE/signing.key                      Ed25519 payload signing key (0600, D8)
+    STORE/users/<id>.key                   every user's credential (D9): the user
+                                           secret key + the signature check key
     STORE/documents/<doc_id>/signal.rec    SignalRecord (e1 per block)
     STORE/documents/<doc_id>/original.bin  original Signal, little-endian f64
     STORE/documents/<doc_id>/manifest.json Signal manifest (count, offsets)
@@ -21,7 +23,11 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from ldw_engine import Engine
+
+from .credential import Credential
 
 _USER_ID = re.compile(r"^[A-Za-z0-9_.-]+$")
 
@@ -37,6 +43,11 @@ class Store:
         self.path = Path(path)
         if not (self.path / "config.json").is_file():
             raise ValueError(f"{self.path} is not an ldw store (no config.json)")
+        if not (self.path / "signing.key").is_file():
+            raise ValueError(
+                f"{self.path} has no signing.key: it predates signed payloads "
+                "(DECISIONS.md D8); create a new store"
+            )
         self.config = json.loads((self.path / "config.json").read_text())
         self._engine = None
 
@@ -54,6 +65,14 @@ class Store:
         (root / "config.json").write_text(json.dumps(engine.config, indent=2) + "\n")
         (root / "public.key").write_bytes(pk)
         _write_private(root / "master.key", msk)
+        _write_private(
+            root / "signing.key",
+            Ed25519PrivateKey.generate().private_bytes(
+                serialization.Encoding.Raw,
+                serialization.PrivateFormat.Raw,
+                serialization.NoEncryption(),
+            ),
+        )
         store = cls(root)
         store._engine = engine
         return store
@@ -72,22 +91,43 @@ class Store:
     def master_key(self) -> bytes:
         return (self.path / "master.key").read_bytes()
 
+    @property
+    def signing_key(self) -> bytes:
+        """Raw Ed25519 private key that signs every payload (D8)."""
+        return (self.path / "signing.key").read_bytes()
+
+    @property
+    def broadcaster_key(self) -> bytes:
+        """Raw Ed25519 public key that clients check payloads against."""
+        key = Ed25519PrivateKey.from_private_bytes(self.signing_key)
+        return key.public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw
+        )
+
     # Users
 
     def add_user(self, user_id: str) -> bytes:
+        """Generate a user key; returns the user's credential file (D9)."""
         if not _USER_ID.match(user_id):
             raise ValueError(f"invalid user id {user_id!r} (use letters, digits, _.-)")
         path = self.path / "users" / f"{user_id}.key"
         if path.exists():
             raise ValueError(f"user {user_id!r} already exists")
         usk = self.engine.user_keygen(self.public_key, self.master_key)
-        _write_private(path, usk)
-        return usk
+        credential = Credential(self.broadcaster_key, usk).to_bytes()
+        _write_private(path, credential)
+        return credential
 
-    def users(self) -> dict[str, bytes]:
-        """All user keys by id, sorted by id."""
+    def credentials(self) -> dict[str, bytes]:
+        """Every user's credential file by id, sorted by id."""
         return {
             p.stem: p.read_bytes() for p in sorted((self.path / "users").glob("*.key"))
+        }
+
+    def users(self) -> dict[str, bytes]:
+        """Every user's secret key (engine blob) by id, sorted by id."""
+        return {
+            u: Credential.from_bytes(c).user_key for u, c in self.credentials().items()
         }
 
     # Documents
