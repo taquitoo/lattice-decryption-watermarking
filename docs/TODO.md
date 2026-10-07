@@ -63,6 +63,13 @@ OpenFHE parallelizes with OpenMP internally, and at N = 2^15 that slows the smal
 ### Bindings overhead (later, efficiency)
 Tracing no longer holds every user key at once (see "Completed": streaming user keys); peak memory is about batch_size × 2 MB. What remains for very large stores: the key files on disk are still n × 2 MB (≈ 20 GB for 10,000 users), and every trace reads all of them. A compact key storage is possible future work, e.g. storing each user's GaussSamp seed instead of s_i and re-deriving keys on demand (needs a deterministic, seedable sampler) or compressing the offsets g_i (small coefficients, far below q). Do not cache all loaded keys in `Store`: that would make the n × 2 MB peak permanent.
 
+### Non-frameability and verifiable accusations (later, non-priority)
+Tracing evidence rests on secrets only the broadcaster holds (the master key, every user's key, the encryption records), so the broadcaster could fabricate a "leaked" copy carrying any user's watermark: an accused user cannot prove innocence, and a third party must trust the broadcaster. Possible directions:
+- **Signed receipts:** users sign an acknowledgement of each payload they receive (proves access, not leaking).
+- **Verifiable tracing:** the broadcaster commits to (or escrows with a third party) the records and user offsets before any leak, and signs tracing results, so a judge can check the evidence was not made up afterwards.
+- **Real non-frameability:** users contribute a secret part of their key the broadcaster never learns (asymmetric traitor tracing). This conflicts with trapdoor-sampled offsets g_i (the broadcaster samples them); joint generation is open research here.
+- **Paper:** state the limitation (the scheme is symmetric: the tracer could frame users).
+
 ### Distribution and environment (later)
 - **Portable wheels:** build manylinux wheels (cibuildwheel, or auditwheel on the `build` stage) so `ldw-engine` installs with pip on any Linux, not only Ubuntu 22.04-compatible systems.
 - **CI:** build the Docker image and run CTest and pytest inside it on every push.
