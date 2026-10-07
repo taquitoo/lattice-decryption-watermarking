@@ -99,7 +99,20 @@ ldw trace store leaked.pdf                      # tracer: scores every user, acc
 - Every payload is signed by the broadcaster, and `ldw decrypt` refuses a payload whose signature doesn't match the broadcaster key in the user's credential.
 - The store directory holds the master key, the signing key and every user key unencrypted, so protect it.
 
-The same operations are available from Python: `ldw.Store`, `ldw.encrypt_document`, `ldw.decrypt_document`, `ldw.trace_document`. The engine alone is `ldw_engine.Engine`, for code that doesn't handle PDFs.
+The same operations are available from Python: `ldw.Store`, `ldw.encrypt_document`, `ldw.decrypt_document`, `ldw.trace_document`. The engine alone is `ldw_engine.Engine`, for code that doesn't handle PDFs:
+
+```python
+from ldw_engine import Engine
+
+engine = Engine()                                   # production parameters
+pk, msk = engine.setup()                            # PublicKey, MasterKey objects
+alice = engine.user_keygen(pk, msk)
+ct, record = engine.encrypt_signal(pk, layout)      # SignalCiphertext, SignalRecord
+marked = engine.decrypt_signal(alice, ct)           # layout + Alice's watermark
+blob = alice.to_bytes()                             # to disk; engine.load_user_key(blob) reloads it
+```
+
+Every method is documented (`help(Engine.trace_scores)`), and the package ships type stubs.
 
 ## Usage: the C++ engine
 

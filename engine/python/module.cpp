@@ -1,9 +1,12 @@
 // pybind11 module ldw_engine._native: the CryptoEngine for Python.
 //
-// Every key, ciphertext and record crosses the boundary as `bytes` produced by
-// ldw::Serialize, and each method deserializes its inputs with the engine's
-// hardened loaders, so nothing from Python reaches the scheme unchecked and no
-// OpenFHE type leaks into Python. std::invalid_argument surfaces as ValueError.
+// Keys, ciphertexts and records are opaque Python objects wrapping the C++
+// structs (DECISIONS.md B2): engine methods take and return them, so nothing
+// is re-parsed between calls. Each has to_bytes() (ldw::Serialize) and comes
+// back with the matching Engine.load_* method, which runs the engine's
+// hardened loader. Objects remember the ring they belong to, and every method
+// rejects an object from a different ring. std::invalid_argument surfaces as
+// ValueError.
 //
 // The GIL stays held: the engine is not thread-safe (see engine.hpp).
 
@@ -12,6 +15,7 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -32,73 +36,136 @@ ldw::PKEConfig MakeConfig(uint32_t N, uint32_t bitSize, int64_t base,
   return config;
 }
 
+// The ring an object lives on: ring dimension and modulus
+struct Ring {
+  uint32_t N;
+  uint64_t q;
+  bool operator==(const Ring &o) const { return N == o.N && q == o.q; }
+};
+
+Ring RingOf(const lbcrypto::DCRTPoly &poly) {
+  return {poly.GetRingDimension(),
+          poly.GetParams()->GetModulus().ConvertToInt<uint64_t>()};
+}
+
+// An engine object as Python sees it: the C++ value plus its ring
+template <typename T> struct Handle {
+  T value;
+  Ring ring;
+};
+
+using PublicKey = Handle<ldw::PublicKey>;
+using MasterKey = Handle<ldw::MasterSecretKey>;
+using UserKey = Handle<ldw::UserSecretKey>;
+using Ciphertext = Handle<ldw::Ciphertext>;
+using SignalCiphertext = Handle<ldw::SignalCiphertext>;
+using SignalRecord = Handle<ldw::SignalRecord>;
+
 py::bytes Bytes(const std::string &blob) { return py::bytes(blob); }
 
-// Python-facing wrapper over ldw::CryptoEngine with bytes-only key and
-// ciphertext arguments
+template <typename T> py::bytes ToBytes(const Handle<T> &h) {
+  return Bytes(ldw::Serialize(h.value));
+}
+
+std::string RingText(const Ring &r) {
+  std::ostringstream os;
+  os << "N = " << r.N << ", q = " << r.q;
+  return os.str();
+}
+
+// Python-facing wrapper over ldw::CryptoEngine
 class PyEngine {
 public:
-  explicit PyEngine(const ldw::PKEConfig &config) : m_engine(config) {}
+  explicit PyEngine(const ldw::PKEConfig &config)
+      : m_engine(config),
+        m_ring{
+            config.N,
+            m_engine.GetRingParams()->GetModulus().ConvertToInt<uint64_t>()} {}
+
+  template <typename T>
+  const T &Use(const Handle<T> &h, const char *what) const {
+    if (!(h.ring == m_ring)) {
+      throw std::invalid_argument(
+          std::string(what) + " belongs to a ring (" + RingText(h.ring) +
+          ") other than this engine's (" + RingText(m_ring) + ")");
+    }
+    return h.value;
+  }
+
+  template <typename T> Handle<T> Wrap(T value) const {
+    return {std::move(value), m_ring};
+  }
 
   py::tuple Setup() {
     auto [pk, msk] = m_engine.Setup();
-    return py::make_tuple(Bytes(ldw::Serialize(pk)),
-                          Bytes(ldw::Serialize(msk)));
+    return py::make_tuple(Wrap(std::move(pk)), Wrap(std::move(msk)));
   }
 
-  py::bytes UserKeyGen(const std::string &pk, const std::string &msk) {
-    return Bytes(ldw::Serialize(
-        m_engine.UserKeyGen(m_engine.DeserializePublicKey(pk),
-                            m_engine.DeserializeMasterSecretKey(msk))));
+  UserKey UserKeyGen(const PublicKey &pk, const MasterKey &msk) {
+    return Wrap(
+        m_engine.UserKeyGen(Use(pk, "public_key"), Use(msk, "master_key")));
   }
 
-  py::tuple Encrypt(const std::string &pk, const std::vector<double> &values) {
-    auto [ct, record] =
-        m_engine.Encrypt(m_engine.DeserializePublicKey(pk), values);
-    return py::make_tuple(Bytes(ldw::Serialize(ct)),
-                          Bytes(ldw::Serialize(record)));
+  Ciphertext Encrypt(const PublicKey &pk, const std::vector<double> &values) {
+    // The single-block record is not needed by any caller: tracing works on
+    // SignalRecords, and the key ciphertext is never traced
+    return Wrap(m_engine.Encrypt(Use(pk, "public_key"), values).first);
   }
 
-  std::vector<int64_t> DecryptKey(const std::string &usk,
-                                  const std::string &ct) const {
-    return m_engine.DecryptKey(m_engine.DeserializeUserSecretKey(usk),
-                               m_engine.DeserializeCiphertext(ct));
+  std::vector<int64_t> DecryptKey(const UserKey &usk,
+                                  const Ciphertext &ct) const {
+    return m_engine.DecryptKey(Use(usk, "user_key"), Use(ct, "ciphertext"));
   }
 
-  py::tuple EncryptSignal(const std::string &pk,
+  py::tuple EncryptSignal(const PublicKey &pk,
                           const std::vector<double> &values) {
-    auto [ct, record] =
-        m_engine.EncryptSignal(m_engine.DeserializePublicKey(pk), values);
-    return py::make_tuple(Bytes(ldw::Serialize(ct)),
-                          Bytes(ldw::Serialize(record)));
+    auto [ct, record] = m_engine.EncryptSignal(Use(pk, "public_key"), values);
+    return py::make_tuple(Wrap(std::move(ct)), Wrap(std::move(record)));
   }
 
-  std::vector<double> DecryptSignal(const std::string &usk,
-                                    const std::string &ct) const {
-    return m_engine.DecryptSignal(m_engine.DeserializeUserSecretKey(usk),
-                                  m_engine.DeserializeSignalCiphertext(ct));
+  std::vector<double> DecryptSignal(const UserKey &usk,
+                                    const SignalCiphertext &ct) const {
+    return m_engine.DecryptSignal(Use(usk, "user_key"), Use(ct, "ciphertext"));
   }
 
-  std::vector<double> ExpectedWatermark(const std::string &record,
-                                        const std::string &usk,
-                                        const std::string &msk) const {
-    return m_engine.ExpectedWatermark(m_engine.DeserializeSignalRecord(record),
-                                      m_engine.DeserializeUserSecretKey(usk),
-                                      m_engine.DeserializeMasterSecretKey(msk));
+  std::vector<double> ExpectedWatermark(const SignalRecord &record,
+                                        const UserKey &usk,
+                                        const MasterKey &msk) const {
+    return m_engine.ExpectedWatermark(
+        Use(record, "record"), Use(usk, "user_key"), Use(msk, "master_key"));
   }
 
-  std::vector<double> TraceScores(const std::vector<double> &leakedResidual,
-                                  const std::string &record,
-                                  const std::vector<py::bytes> &users,
-                                  const std::string &msk) const {
+  std::vector<double> TraceScores(const std::vector<double> &residual,
+                                  const SignalRecord &record,
+                                  const std::vector<UserKey> &users,
+                                  const MasterKey &msk) const {
     std::vector<ldw::UserSecretKey> keys;
     keys.reserve(users.size());
-    for (const py::bytes &usk : users) {
-      keys.push_back(m_engine.DeserializeUserSecretKey(std::string(usk)));
+    for (const UserKey &usk : users) {
+      keys.push_back(Use(usk, "user_keys"));
     }
-    return m_engine.TraceScores(leakedResidual,
-                                m_engine.DeserializeSignalRecord(record), keys,
-                                m_engine.DeserializeMasterSecretKey(msk));
+    return m_engine.TraceScores(residual, Use(record, "record"), keys,
+                                Use(msk, "master_key"));
+  }
+
+  // Hardened loaders (DECISIONS.md A17)
+  PublicKey LoadPublicKey(const std::string &b) const {
+    return Wrap(m_engine.DeserializePublicKey(b));
+  }
+  MasterKey LoadMasterKey(const std::string &b) const {
+    return Wrap(m_engine.DeserializeMasterSecretKey(b));
+  }
+  UserKey LoadUserKey(const std::string &b) const {
+    return Wrap(m_engine.DeserializeUserSecretKey(b));
+  }
+  Ciphertext LoadCiphertext(const std::string &b) const {
+    return Wrap(m_engine.DeserializeCiphertext(b));
+  }
+  SignalCiphertext LoadSignalCiphertext(const std::string &b) const {
+    return Wrap(m_engine.DeserializeSignalCiphertext(b));
+  }
+  SignalRecord LoadSignalRecord(const std::string &b) const {
+    return Wrap(m_engine.DeserializeSignalRecord(b));
   }
 
   py::dict Config() const {
@@ -116,17 +183,68 @@ public:
 
 private:
   ldw::CryptoEngine m_engine;
+  Ring m_ring;
 };
+
+// Registers an opaque object type: no Python constructor, to_bytes(), and a
+// repr naming the ring
+template <typename T>
+py::class_<Handle<T>> Opaque(py::module_ &m, const char *name,
+                             const char *doc) {
+  py::class_<Handle<T>> cls(m, name, doc);
+  cls.def("to_bytes", &ToBytes<T>,
+          "Serialize to bytes (type tag, format version, binary archive). "
+          "Load them back with the matching Engine.load_* method. The bytes "
+          "are not encrypted: protecting secret keys and records is the "
+          "caller's job.")
+      .def("__repr__", [name](const Handle<T> &h) {
+        return std::string("<ldw_engine.") + name + " " + RingText(h.ring) +
+               ">";
+      });
+  return cls;
+}
 
 } // namespace
 
 PYBIND11_MODULE(_native, m) {
-  m.doc() = "Lattice Decryption Watermarking engine (C++/OpenFHE). Keys, "
-            "ciphertexts and records are bytes from the engine's serializer.";
+  m.doc() = "Lattice Decryption Watermarking engine (C++/OpenFHE).";
 
   const ldw::PKEConfig defaults;
 
-  py::class_<PyEngine>(m, "Engine")
+  Opaque<ldw::PublicKey>(m, "PublicKey",
+                         "The broadcaster's public key (a, b). Distributable.");
+  Opaque<ldw::MasterSecretKey>(
+      m, "MasterKey",
+      "The broadcaster's master secret: s and the MP12 trapdoor. Needed to "
+      "issue user keys and to trace; never leaves the broadcaster.");
+  Opaque<ldw::UserSecretKey>(
+      m, "UserKey",
+      "A user's secret key s_i = s + g_i; its offset g_i is the user's "
+      "watermark identity.");
+  Opaque<ldw::Ciphertext>(
+      m, "Ciphertext",
+      "One ciphertext block (up to N/2 values), as used for the AES key K.");
+  Opaque<ldw::SignalCiphertext>(
+      m, "SignalCiphertext",
+      "Any number of values in blocks of N/2 slots (the layout Signal).")
+      .def_property_readonly(
+          "length", [](const SignalCiphertext &h) { return h.value.length; },
+          "Number of values encrypted.")
+      .def_property_readonly(
+          "blocks",
+          [](const SignalCiphertext &h) { return h.value.blocks.size(); },
+          "Number of ciphertext blocks.");
+  Opaque<ldw::SignalRecord>(
+      m, "SignalRecord",
+      "The broadcaster's tracing data for a SignalCiphertext (e1 per block). "
+      "Never sent to users.")
+      .def_property_readonly(
+          "length", [](const SignalRecord &h) { return h.value.length; },
+          "Number of values in the matching SignalCiphertext.");
+
+  py::class_<PyEngine>(m, "Engine",
+                       "The lattice engine for one parameter set. Not "
+                       "thread-safe: use it from one thread at a time.")
       .def(py::init([](uint32_t N, uint32_t bitSize, int64_t base, double sigma,
                        double scale) {
              return PyEngine(MakeConfig(N, bitSize, base, sigma, scale));
@@ -135,39 +253,126 @@ PYBIND11_MODULE(_native, m) {
            py::arg("bit_size") = defaults.bitSize,
            py::arg("base") = defaults.base, py::arg("sigma") = defaults.sigma,
            py::arg("scale") = defaults.scale,
-           "Engine for the given parameters (defaults: production, N = "
-           "2^15). Raises ValueError for an invalid configuration.")
+           "Create an engine.\n\n"
+           "Args:\n"
+           "    N: ring dimension, a power of two; N/2 values per block.\n"
+           "    bit_size: bits of the single-limb modulus q.\n"
+           "    base: gadget base, a power of two.\n"
+           "    sigma: standard deviation of the narrow error distribution.\n"
+           "    scale: the plaintext scale Delta; recalibrate with "
+           "calibrate_scale when N, base or sigma change.\n\n"
+           "Raises:\n"
+           "    ValueError: an invalid or unsupported configuration.")
       .def("setup", &PyEngine::Setup,
-           "Broadcaster keys: returns (public_key, master_key) as bytes.")
-      .def("user_keygen", &PyEngine::UserKeyGen, py::arg("pk"), py::arg("msk"),
-           "A new user secret key s_i = s + g_i, as bytes.")
-      .def("encrypt", &PyEngine::Encrypt, py::arg("pk"), py::arg("values"),
-           "Encrypt up to N/2 values in one ciphertext: returns "
-           "(ciphertext, record).")
-      .def("decrypt_key", &PyEngine::DecryptKey, py::arg("usk"), py::arg("ct"),
-           "Key path (Eq 4): decrypt and round each of the N/2 slots.")
-      .def("encrypt_signal", &PyEngine::EncryptSignal, py::arg("pk"),
+           "Generate the broadcaster's keys.\n\n"
+           "Returns:\n"
+           "    (PublicKey, MasterKey)")
+      .def("user_keygen", &PyEngine::UserKeyGen, py::arg("public_key"),
+           py::arg("master_key"),
+           "Issue a new user key s_i = s + g_i, with <a, g_i> = 0.\n\n"
+           "Args:\n"
+           "    public_key: the broadcaster's PublicKey.\n"
+           "    master_key: the matching MasterKey.\n\n"
+           "Returns:\n"
+           "    UserKey")
+      .def("encrypt", &PyEngine::Encrypt, py::arg("public_key"),
            py::arg("values"),
-           "Encrypt any number of values in blocks of N/2: returns "
-           "(signal_ciphertext, signal_record).")
-      .def("decrypt_signal", &PyEngine::DecryptSignal, py::arg("usk"),
-           py::arg("ct"),
-           "Signal path (Eq 5): the values plus the user's watermark. Never "
-           "publish these raw doubles: they are linear equations in the user "
-           "key with almost no noise. Round them first, as the middleware "
-           "does (DECISIONS.md C7).")
+           "Encrypt up to N/2 values in one block (Eq 1), e.g. the bytes of "
+           "the AES key K.\n\n"
+           "Args:\n"
+           "    public_key: the broadcaster's PublicKey.\n"
+           "    values: at most slot_count floats, each |value| <= "
+           "max_abs_value; zero-padded.\n\n"
+           "Returns:\n"
+           "    Ciphertext\n\n"
+           "Raises:\n"
+           "    ValueError: too many values, or one outside the no-wrap "
+           "range.")
+      .def("decrypt_key", &PyEngine::DecryptKey, py::arg("user_key"),
+           py::arg("ciphertext"),
+           "Key path (Eq 4): decrypt and round every slot.\n\n"
+           "Args:\n"
+           "    user_key: the user's UserKey.\n"
+           "    ciphertext: a Ciphertext from encrypt.\n\n"
+           "Returns:\n"
+           "    list[int] of slot_count values (the padding decrypts to 0).")
+      .def("encrypt_signal", &PyEngine::EncryptSignal, py::arg("public_key"),
+           py::arg("values"),
+           "Encrypt any number of values in blocks of N/2 (the layout "
+           "Signal).\n\n"
+           "Args:\n"
+           "    public_key: the broadcaster's PublicKey.\n"
+           "    values: floats, each |value| <= max_abs_value.\n\n"
+           "Returns:\n"
+           "    (SignalCiphertext, SignalRecord): the record stays with the "
+           "broadcaster for tracing.")
+      .def("decrypt_signal", &PyEngine::DecryptSignal, py::arg("user_key"),
+           py::arg("ciphertext"),
+           "Signal path (Eq 5): the values plus the user's watermark.\n\n"
+           "Never publish these raw doubles: they are linear equations in "
+           "the user key with almost no noise. Round them first, as the "
+           "middleware does (DECISIONS.md C7).\n\n"
+           "Args:\n"
+           "    user_key: the user's UserKey.\n"
+           "    ciphertext: a SignalCiphertext.\n\n"
+           "Returns:\n"
+           "    list[float] of ciphertext.length values.")
       .def("expected_watermark", &PyEngine::ExpectedWatermark,
-           py::arg("record"), py::arg("usk"), py::arg("msk"),
-           "The watermark -<e1, g_j>/Delta that user j's key adds to a "
-           "signal (Eq 7, with the sign of Eq 3).")
+           py::arg("record"), py::arg("user_key"), py::arg("master_key"),
+           "The watermark -<e1, g_j>/Delta that a user's key adds to a "
+           "signal (Eq 7, with the sign of Eq 3).\n\n"
+           "Args:\n"
+           "    record: the SignalRecord of the signal.\n"
+           "    user_key: user j's UserKey.\n"
+           "    master_key: the MasterKey (gives g_j = s_j - s).\n\n"
+           "Returns:\n"
+           "    list[float] of record.length values.")
       .def("trace_scores", &PyEngine::TraceScores, py::arg("residual"),
-           py::arg("record"), py::arg("users"), py::arg("msk"),
-           "Normalized scores <w_leak, w_exp,j> / <w_leak, w_leak> per user "
-           "(Eqs 6-8): ~1 for a leaker, ~0 for innocent users.")
-      .def_static("accusation_threshold",
-                  &ldw::CryptoEngine::AccusationThreshold, py::arg("M"),
-                  py::arg("n"), py::arg("epsilon"), py::arg("c_max"),
-                  "Score threshold above which a user is accused.")
+           py::arg("record"), py::arg("user_keys"), py::arg("master_key"),
+           "Normalized scores S_j = <w_leak, w_exp,j> / <w_leak, w_leak> "
+           "(Eqs 6-8, DECISIONS.md A14): about 1 for a leaker and for each "
+           "member of an averaging coalition, about 0 for innocent users.\n\n"
+           "Args:\n"
+           "    residual: w_leak, the leaked values minus the originals "
+           "(record.length floats).\n"
+           "    record: the SignalRecord of the leaked signal.\n"
+           "    user_keys: the UserKeys to score.\n"
+           "    master_key: the MasterKey.\n\n"
+           "Returns:\n"
+           "    list[float], one score per user key.")
+      .def_static(
+          "accusation_threshold", &ldw::CryptoEngine::AccusationThreshold,
+          py::arg("M"), py::arg("n"), py::arg("epsilon"), py::arg("c_max"),
+          "Score above which trace_scores accuses a user: "
+          "sqrt(2 ln(2n / epsilon)) * sqrt(c_max / M), a Gaussian tail with "
+          "a union bound over n users (DECISIONS.md A15).\n\n"
+          "Args:\n"
+          "    M: number of values in the signal.\n"
+          "    n: number of users scored.\n"
+          "    epsilon: target probability of accusing any innocent user, in "
+          "(0, 1).\n"
+          "    c_max: largest coalition size that averages its copies.\n\n"
+          "Raises:\n"
+          "    ValueError: M, n or c_max is 0, or epsilon is outside (0, 1).")
+      .def("load_public_key", &PyEngine::LoadPublicKey, py::arg("data"),
+           "Load a PublicKey from to_bytes() output; ValueError if it is "
+           "malformed, of another type, or from another ring.")
+      .def("load_master_key", &PyEngine::LoadMasterKey, py::arg("data"),
+           "Load a MasterKey from to_bytes() output (checked like "
+           "load_public_key).")
+      .def("load_user_key", &PyEngine::LoadUserKey, py::arg("data"),
+           "Load a UserKey from to_bytes() output (checked like "
+           "load_public_key).")
+      .def("load_ciphertext", &PyEngine::LoadCiphertext, py::arg("data"),
+           "Load a Ciphertext from to_bytes() output (checked like "
+           "load_public_key).")
+      .def("load_signal_ciphertext", &PyEngine::LoadSignalCiphertext,
+           py::arg("data"),
+           "Load a SignalCiphertext from to_bytes() output (checked like "
+           "load_public_key).")
+      .def("load_signal_record", &PyEngine::LoadSignalRecord, py::arg("data"),
+           "Load a SignalRecord from to_bytes() output (checked like "
+           "load_public_key).")
       .def_static(
           "calibrate_scale",
           [](uint32_t N, uint32_t bitSize, int64_t base, double sigma,
@@ -179,14 +384,19 @@ PYBIND11_MODULE(_native, m) {
           py::arg("bit_size") = defaults.bitSize,
           py::arg("base") = defaults.base, py::arg("sigma") = defaults.sigma,
           py::arg("target_sigma") = 0.05,
-          "The scale Delta giving a watermark of target_sigma per value.")
+          "The scale Delta that gives a watermark of target_sigma per value "
+          "for these parameters (one Setup, UserKeyGen and Encrypt at "
+          "Delta = 1; about 1-2 s at N = 2^15).")
       .def_property_readonly(
-          "slot_count", [](const PyEngine &e) { return e.Get().SlotCount(); })
-      .def_property_readonly("width",
-                             [](const PyEngine &e) { return e.Get().Width(); })
+          "slot_count", [](const PyEngine &e) { return e.Get().SlotCount(); },
+          "Values per ciphertext block (N/2).")
+      .def_property_readonly(
+          "width", [](const PyEngine &e) { return e.Get().Width(); },
+          "Width l of a, c0, s, s_i and e1 (gadget digits + 2).")
       .def_property_readonly(
           "max_abs_value",
-          [](const PyEngine &e) { return e.Get().MaxAbsValue(); })
+          [](const PyEngine &e) { return e.Get().MaxAbsValue(); },
+          "Largest |value| encrypt accepts (the no-wrap bound, Eq 14).")
       .def_property_readonly("config", &PyEngine::Config,
                              "The engine parameters as a dict.");
 }

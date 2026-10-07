@@ -27,10 +27,17 @@ def encrypt_document(store: Store, pdf_bytes: bytes, name: str = "") -> Payload:
         raise ValueError("the document has no layout coordinates to watermark")
 
     key = os.urandom(KEY_BYTES)
-    c_key, _ = engine.encrypt(pk, [float(b) for b in key])
+    c_key = engine.encrypt(pk, [float(b) for b in key])
     c_sig, record = engine.encrypt_signal(pk, values)
 
-    payload = Payload(engine.config, doc_id, c_key, c_sig, os.urandom(NONCE_BYTES), b"")
+    payload = Payload(
+        engine.config,
+        doc_id,
+        c_key.to_bytes(),
+        c_sig.to_bytes(),
+        os.urandom(NONCE_BYTES),
+        b"",
+    )
     payload.c_syn = seal_syntax(
         key,
         payload.nonce,

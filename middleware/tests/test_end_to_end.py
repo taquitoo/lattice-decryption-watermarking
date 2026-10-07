@@ -118,7 +118,7 @@ def test_wrong_key_is_rejected(store, tmp_path, payload):
     # The right broadcaster key with another store's user key: K is garbage
     foreign = Credential(
         store.broadcaster_key, Credential.from_bytes(other.add_user("eve")).user_key
-    )
+    )  # same ring, different master key
     with pytest.raises(ValueError, match="key decryption failed"):
         decrypt_document(payload, foreign.to_bytes())
 
@@ -128,13 +128,14 @@ def test_recipient_cannot_forge_a_payload(store, payload):
     passes AES-GCM; only the broadcaster's signature stops it (D8)."""
     engine = store.engine
     alice = store.users()["alice"]
-    key = bytes(engine.decrypt_key(alice, payload.c_key)[:KEY_BYTES])
+    c_key = engine.load_ciphertext(payload.c_key)
+    key = bytes(engine.decrypt_key(alice, c_key)[:KEY_BYTES])
     crafted, _ = engine.encrypt_signal(store.public_key, [1.0] * 10)
     forged = Payload(
         payload.config,
         payload.doc_id,
         payload.c_key,
-        crafted,
+        crafted.to_bytes(),
         payload.nonce,
         b"",
         payload.signature,
@@ -163,9 +164,9 @@ def test_credential_round_trip(store):
     blob = store.credentials()["alice"]
     cred = Credential.from_bytes(blob)
     assert cred.broadcaster_key == store.broadcaster_key
-    assert cred.user_key == store.users()["alice"]
+    assert cred.user_key == store.users()["alice"].to_bytes()
     assert cred.to_bytes() == blob
-    for bad in (blob[:-1], blob + b"x", b"LDWP" + blob[4:], store.users()["alice"]):
+    for bad in (blob[:-1], blob + b"x", b"LDWP" + blob[4:], cred.user_key):
         with pytest.raises(ValueError):
             Credential.from_bytes(bad)
 

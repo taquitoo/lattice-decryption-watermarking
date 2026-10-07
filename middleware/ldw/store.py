@@ -25,7 +25,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from ldw_engine import Engine
+from ldw_engine import Engine, MasterKey, PublicKey, SignalRecord, UserKey
 
 from .credential import Credential
 
@@ -50,6 +50,8 @@ class Store:
             )
         self.config = json.loads((self.path / "config.json").read_text())
         self._engine = None
+        self._public_key = None
+        self._master_key = None
 
     @classmethod
     def create(cls, path: str | os.PathLike, config: dict) -> Store:
@@ -63,8 +65,8 @@ class Store:
         (root / "users").mkdir()
         (root / "documents").mkdir()
         (root / "config.json").write_text(json.dumps(engine.config, indent=2) + "\n")
-        (root / "public.key").write_bytes(pk)
-        _write_private(root / "master.key", msk)
+        (root / "public.key").write_bytes(pk.to_bytes())
+        _write_private(root / "master.key", msk.to_bytes())
         _write_private(
             root / "signing.key",
             Ed25519PrivateKey.generate().private_bytes(
@@ -84,12 +86,18 @@ class Store:
         return self._engine
 
     @property
-    def public_key(self) -> bytes:
-        return (self.path / "public.key").read_bytes()
+    def public_key(self) -> PublicKey:
+        if self._public_key is None:
+            data = (self.path / "public.key").read_bytes()
+            self._public_key = self.engine.load_public_key(data)
+        return self._public_key
 
     @property
-    def master_key(self) -> bytes:
-        return (self.path / "master.key").read_bytes()
+    def master_key(self) -> MasterKey:
+        if self._master_key is None:
+            data = (self.path / "master.key").read_bytes()
+            self._master_key = self.engine.load_master_key(data)
+        return self._master_key
 
     @property
     def signing_key(self) -> bytes:
@@ -114,7 +122,7 @@ class Store:
         if path.exists():
             raise ValueError(f"user {user_id!r} already exists")
         usk = self.engine.user_keygen(self.public_key, self.master_key)
-        credential = Credential(self.broadcaster_key, usk).to_bytes()
+        credential = Credential(self.broadcaster_key, usk.to_bytes()).to_bytes()
         _write_private(path, credential)
         return credential
 
@@ -124,10 +132,11 @@ class Store:
             p.stem: p.read_bytes() for p in sorted((self.path / "users").glob("*.key"))
         }
 
-    def users(self) -> dict[str, bytes]:
-        """Every user's secret key (engine blob) by id, sorted by id."""
+    def users(self) -> dict[str, UserKey]:
+        """Every user's secret key by id, sorted by id."""
         return {
-            u: Credential.from_bytes(c).user_key for u, c in self.credentials().items()
+            u: self.engine.load_user_key(Credential.from_bytes(c).user_key)
+            for u, c in self.credentials().items()
         }
 
     # Documents
@@ -142,14 +151,14 @@ class Store:
     def add_document(
         self,
         doc_id: str,
-        record: bytes,
+        record: SignalRecord,
         original: list[float],
         manifest: dict,
         name: str,
     ) -> None:
         d = self._doc_dir(doc_id)
         d.mkdir()
-        _write_private(d / "signal.rec", record)
+        _write_private(d / "signal.rec", record.to_bytes())
         _write_private(d / "original.bin", struct.pack(f"<{len(original)}d", *original))
         (d / "manifest.json").write_text(json.dumps(manifest))
         meta = {
@@ -167,7 +176,7 @@ class Store:
             if (d / "meta.json").is_file()
         }
 
-    def document(self, doc_id: str) -> tuple[bytes, list[float], dict]:
+    def document(self, doc_id: str) -> tuple[SignalRecord, list[float], dict]:
         """(signal record, original Signal, manifest) of a stored document."""
         d = self._doc_dir(doc_id)
         if not (d / "meta.json").is_file():
@@ -175,4 +184,5 @@ class Store:
         raw = (d / "original.bin").read_bytes()
         original = list(struct.unpack(f"<{len(raw) // 8}d", raw))
         manifest = json.loads((d / "manifest.json").read_text())
-        return (d / "signal.rec").read_bytes(), original, manifest
+        record = self.engine.load_signal_record((d / "signal.rec").read_bytes())
+        return record, original, manifest

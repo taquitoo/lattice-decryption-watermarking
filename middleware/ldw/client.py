@@ -20,12 +20,16 @@ def decrypt_document(payload: Payload, credential: bytes) -> bytes:
     cred = Credential.from_bytes(credential)
     payload.verify(cred.broadcaster_key)
     engine = Engine(**payload.config)
+    user_key = engine.load_user_key(cred.user_key)
 
-    slots = engine.decrypt_key(cred.user_key, payload.c_key)[:KEY_BYTES]
+    c_key = engine.load_ciphertext(payload.c_key)
+    slots = engine.decrypt_key(user_key, c_key)[:KEY_BYTES]
     if any(not 0 <= b <= 255 for b in slots):
         raise ValueError("key decryption failed: wrong user key or corrupted payload")
     key = bytes(slots)
 
     manifest_json, syntax_pdf = open_syntax(key, payload)
-    values = engine.decrypt_signal(cred.user_key, payload.c_sig)
+    values = engine.decrypt_signal(
+        user_key, engine.load_signal_ciphertext(payload.c_sig)
+    )
     return signal.inject(syntax_pdf, signal.load_manifest(manifest_json), values)

@@ -28,5 +28,6 @@ cache-keys = [
     { file = "src/**/*.cpp" },
     { file = "python/**/*.cpp" },
     { file = "python/**/*.py" },
+    { file = "python/**/*.pyi" },
     { env = "LDW_OPENFHE_STATIC" },
 ]

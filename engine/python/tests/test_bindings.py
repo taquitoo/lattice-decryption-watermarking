@@ -1,8 +1,16 @@
-"""ldw_engine: bytes in, bytes out, errors as ValueError."""
+"""ldw_engine: opaque objects with bytes I/O, errors as ValueError."""
 
 import pytest
 
-from ldw_engine import Engine
+from ldw_engine import (
+    Ciphertext,
+    Engine,
+    MasterKey,
+    PublicKey,
+    SignalCiphertext,
+    SignalRecord,
+    UserKey,
+)
 
 # Small ring for speed, as in the C++ test (sigma_w ~ 0.08 pt)
 SMALL_CONFIG = {"N": 2048, "scale": 2.0**40}
@@ -16,6 +24,14 @@ def keys():
     return engine, pk, msk, users
 
 
+@pytest.fixture(scope="module")
+def signal(keys):
+    engine, pk, _, _ = keys
+    values = [float(i % 500) - 250.5 for i in range(2500)]  # 3 blocks
+    ct, record = engine.encrypt_signal(pk, values)
+    return values, ct, record
+
+
 def test_config_and_properties(keys):
     engine = keys[0]
     assert engine.config["N"] == 2048
@@ -25,23 +41,57 @@ def test_config_and_properties(keys):
     assert engine.max_abs_value > 1000
 
 
-def test_blobs_are_bytes(keys):
+def test_objects_have_types_and_no_constructor(keys, signal):
     _, pk, msk, users = keys
-    assert all(isinstance(b, bytes) for b in [pk, msk, *users])
+    _, ct, record = signal
+    assert isinstance(pk, PublicKey) and isinstance(msk, MasterKey)
+    assert all(isinstance(u, UserKey) for u in users)
+    assert isinstance(ct, SignalCiphertext) and isinstance(record, SignalRecord)
+    assert (ct.length, ct.blocks, record.length) == (2500, 3, 2500)
+    assert "N = 2048" in repr(pk)
+    with pytest.raises(TypeError):
+        PublicKey()
+
+
+def test_bytes_round_trip(keys, signal):
+    engine, pk, msk, users = keys
+    _, ct, record = signal
+    single = engine.encrypt(pk, [1.0, 2.0])
+    assert isinstance(single, Ciphertext)
+    loaders = [
+        (pk, engine.load_public_key),
+        (msk, engine.load_master_key),
+        (users[0], engine.load_user_key),
+        (single, engine.load_ciphertext),
+        (ct, engine.load_signal_ciphertext),
+        (record, engine.load_signal_record),
+    ]
+    for obj, load in loaders:
+        blob = obj.to_bytes()
+        assert isinstance(blob, bytes)
+        again = load(blob)
+        assert type(again) is type(obj)
+        assert again.to_bytes() == blob
+    # A reloaded key still works in a second engine
+    other = Engine(**SMALL_CONFIG)
+    usk = other.load_user_key(users[0].to_bytes())
+    assert other.decrypt_key(usk, other.load_ciphertext(single.to_bytes()))[:2] == [
+        1,
+        2,
+    ]
 
 
 def test_key_path_is_exact(keys):
     engine, pk, _, users = keys
     values = list(range(256))
-    ct, _ = engine.encrypt(pk, [float(v) for v in values])
+    ct = engine.encrypt(pk, [float(v) for v in values])
     for usk in users:
         assert engine.decrypt_key(usk, ct)[:256] == values
 
 
-def test_signal_path_matches_expected_watermark(keys):
-    engine, pk, msk, users = keys
-    values = [float(i % 500) - 250.5 for i in range(2500)]  # 3 blocks
-    ct, record = engine.encrypt_signal(pk, values)
+def test_signal_path_matches_expected_watermark(keys, signal):
+    engine, _, msk, users = keys
+    values, ct, record = signal
     for usk in users:
         decrypted = engine.decrypt_signal(usk, ct)
         assert len(decrypted) == len(values)
@@ -57,22 +107,33 @@ def test_trace_scores(keys):
     ct, record = engine.encrypt_signal(pk, values)
     leaked = engine.decrypt_signal(users[1], ct)
     scores = engine.trace_scores(leaked, record, users, msk)
-    tau = engine.accusation_threshold(len(values), len(users), 1e-6, 1)
+    tau = Engine.accusation_threshold(len(values), len(users), 1e-6, 1)
     assert [s > tau for s in scores] == [False, True, False]
+    assert engine.accusation_threshold(len(values), len(users), 1e-6, 1) == tau
+    with pytest.raises(ValueError):
+        Engine.accusation_threshold(len(values), len(users), 1e-6, 0)
 
 
-def test_bad_blobs_raise_value_error(keys):
+def test_bad_blobs_and_objects_raise(keys, signal):
     engine, pk, msk, users = keys
-    ct, _ = engine.encrypt(pk, [1.0])
+    _, ct, record = signal
     with pytest.raises(ValueError):
-        engine.decrypt_key(users[0], b"junk")
+        engine.load_user_key(b"junk")
     with pytest.raises(ValueError):
-        engine.decrypt_key(pk, ct)  # a public key where a user key belongs
+        engine.load_user_key(pk.to_bytes())  # a public key where a user key belongs
     with pytest.raises(ValueError):
-        engine.decrypt_signal(users[0], ct)  # a Ciphertext, not a SignalCiphertext
+        engine.load_ciphertext(ct.to_bytes())  # a SignalCiphertext, not a Ciphertext
+    # Objects of the wrong type are rejected by pybind11
+    with pytest.raises(TypeError):
+        engine.decrypt_signal(pk, ct)
+    # Objects and blobs from another ring are rejected
     other = Engine(N=1024, scale=2.0**40)
+    with pytest.raises(ValueError, match="ring"):
+        other.decrypt_signal(users[0], ct)
+    with pytest.raises(ValueError, match="ring"):
+        other.trace_scores([0.1] * record.length, record, users, msk)
     with pytest.raises(ValueError):
-        other.decrypt_key(users[0], ct)  # wrong ring
+        other.load_user_key(users[0].to_bytes())
 
 
 def test_invalid_config_and_values():
@@ -84,3 +145,25 @@ def test_invalid_config_and_values():
     pk, _ = engine.setup()
     with pytest.raises(ValueError):
         engine.encrypt(pk, [engine.max_abs_value * 2])
+
+
+def test_type_stubs_match_the_module():
+    """_native.pyi declares exactly the public members of each class."""
+    import ast
+    from pathlib import Path
+
+    import ldw_engine
+    import ldw_engine._native as native
+
+    # Next to the package's __init__.py (in an editable install the compiled
+    # module lives elsewhere)
+    stub = Path(ldw_engine.__file__).with_name("_native.pyi")
+    tree = ast.parse(stub.read_text())
+    classes = [c for c in tree.body if isinstance(c, ast.ClassDef)]
+    assert {c.name for c in classes} == {
+        name for name in dir(native) if isinstance(getattr(native, name), type)
+    }
+    for cls in classes:
+        declared = {f.name for f in cls.body if isinstance(f, ast.FunctionDef)}
+        runtime = {k for k in vars(getattr(native, cls.name)) if not k.startswith("_")}
+        assert declared - {"__init__"} == runtime, cls.name
