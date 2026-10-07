@@ -168,11 +168,33 @@ The threshold assumes an innocent spread of √(c/M); √(1.125 c/M) is measured
 - **The run cannot tell these apart.** With the measured spread, its 22,263 innocent scores were expected to produce about 2·10⁻⁵ false accusations in total, and 0 were observed. A calibration at ε = 10⁻² and 10⁻³ over many more scores would show whether the threshold holds.
 - **c_max matters much more than the 6%.** A wrong c_max turns the bound into tens of percent of innocent users accused (X3).
 
+## Security estimate
+
+The scheme's hardness assumptions at production parameters, with the lattice estimator (Albrecht et al., commit `53da598`) in the official SageMath image; script `evaluation/security_estimate.py` (DECISIONS.md A22). q = 288230376147582977 ≈ 2^58, σ = 3.19, ℓ = 8.
+
+| assumption | LWE instance | at production | margin: dimension where the rough estimate first falls below… |
+|---|---|---|---|
+| public key (Module-LWE in s) | n = 7N = 229,376 (a₀ = 1 folds s₀ into the error), m = N, σ_s = 3.19, σ_e = 4.51 | out of range (∞) | N/2^7 = 256: still 216 bits; N/2^8: 25 bits |
+| encryption (Ring-LWE in u) | n = N = 32,768, m = 9N | out of range | N/8 = 4,096: 239 bits; N/16 = 2,048: 93 bits |
+| MP12 trapdoor (Ring-LWE in rᵢ, eᵢ) | n = N, m = N | out of range | N/8: 239 bits; N/16: 93 bits |
+| key from published copies, 10⁻⁶ pt rounding (C7) | n = m = 8N = 262,144, σ_s = 2.72e7, σ_e = 2^18 | out of range | 8N/2^8 = 1,024: 192 bits; 8N/2^9: 80 bits |
+| the same at the 10⁻⁹ pt floor | σ_e = 2^8 | out of range | 8N/2^7 = 2,048: 253 bits; 8N/2^8: 103 bits |
+
+- "Out of range" means the estimator finds no attack with a block size below the lattice dimension (it returns ∞). To quantify the margin, each instance was re-estimated with its dimensions halved until the cost became finite.
+- **The binding constraint is encryption and the trapdoor**, as in any RLWE scheme with q ≈ 2^58: the Homomorphic Encryption Standard allows log q ≈ 54–109 at N = 2,048–4,096 for 128 bits, matching the 93 / 239-bit pair. N = 2^15 is 8× more than 128-bit security needs at this modulus; N was chosen for packing (16,384 coordinates per ciphertext) and the 64-bit modulus, not for security.
+- **Leaked copies do not endanger the key** while the written rounding stays at or above the 10⁻⁹ pt floor (`signal.MIN_SAFE_STEP`): both leak instances are far out of range. The model is generous to the attacker (as many equations as unknowns, all published exactly up to rounding, rounding treated as Gaussian noise). Below an error of about 1 per coefficient (steps under ~4 × 10⁻¹² pt, or the raw doubles of `decrypt_signal`), the equations solve by linear algebra, which no estimate covers.
+- **Colluders can average their keys**: (1/c) Σ s_i = s + ḡ with ḡ of standard deviation σ_g/√c, a valid key whose decryptions carry exactly the averaged watermark. This is the averaging attack of §6.3, traced as in E3, not a new one.
+
 ## Reproducing
 
 ```bash
 uv run python evaluation/run.py       # ~13 min at production parameters
 uv run python evaluation/figures.py   # regenerates docs/evaluation/*.png
+# security estimate (SageMath in Docker; see evaluation/security_estimate.py)
+git clone https://github.com/malb/lattice-estimator build/lattice-estimator
+git -C build/lattice-estimator checkout 53da5982597709ba0fdf94ea37a84d822310fd84
+docker run --rm -v "$PWD":/repo:ro sagemath/sagemath:latest \
+    "sage -python /repo/evaluation/security_estimate.py" > build/evaluation/security.log
 ```
 
 The results land in `build/evaluation/*.json`: one record per trace, including the predictions next to each measurement and the false accusations.

@@ -113,6 +113,11 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Why:** Correctness and a working product first.
 - **Alternatives:** Tuning now on WSL2, whose timings are too noisy to be conclusive anyway.
 
+### A22. Security estimated with the lattice estimator, margins by dimension halving *(2026-10-07)*
+- **Decision:** `evaluation/security_estimate.py` runs the lattice estimator (pinned commit `53da598`) in the official SageMath Docker image on five instances: the public key (MLWE in s, rank 7 since OpenFHE's a₀ = 1), encryption (RLWE in u, 9 samples), the MP12 trapdoor (RLWE in rᵢ), and key recovery from published copies at the 10⁻⁶ pt rounding and at the 10⁻⁹ pt floor (LWE in s_i with Gaussian-modelled rounding error). It reports the rough estimate and, because every instance is beyond the estimator's range at production size, the dimension at which each would drop below 128 bits. Results in EVALUATION.md ("Security estimate").
+- **Why:** The TODO asked for concrete security levels; the estimator is the community's reference. At N = 2^15 and q ≈ 2^58 every attack needs a block size above the lattice dimension, so a single number would read "∞"; the halving margin (≥ 3 halvings of N for encryption and the trapdoor, 7 for the public key, 8 for leak-based key recovery) is the informative quantity. SageMath runs in Docker so nothing is installed on the host or in the dev image.
+- **Alternatives:** Adding SageMath to the dev image (several GB for a script run rarely). The HE Standard tables only (they cover encryption, not the public key's shape or the leak model). Estimating with fewer samples or a sparse-secret model (the scheme's secrets are Gaussian, not sparse).
+
 ---
 
 ## B. Python bindings
@@ -281,7 +286,7 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 ### F5. Repository layout: one CMake file, `docker/`, `docs/`, one `build/` *(2026-10-02)*
 - **Decision:** `engine/CMakeLists.txt` is the only CMake file (library, test, examples in `engine/examples/`, Python module); the C++ build is `cmake -S engine -B build/<host|container>`. All container files live in `docker/` (the Dockerfile with its own `Dockerfile.dockerignore`, `compose.yaml`, the entrypoint, the override template), with `./dev` as the single entry point at the root. `DECISIONS.md`, `TODO.md` and the paper live in `docs/`. Every generated file goes under the git-ignored `build/` (C++ builds, host wheel builds, pytest and ruff caches).
 - **Why:** A tidy root that shows only what a newcomer needs (README, LICENSE, CLAUDE.md, the uv workspace files, `dev`, and five directories). CMake is still required, because scikit-build-core drives CMake rather than replacing it, but nothing needed four files: the root and examples CMakeLists existed only to add the examples, which belong to the engine. One `build/` makes cleaning `rm -rf build`.
-- **`evaluation/` (2026-10-07):** the experiment scripts (G1) are a sixth top-level directory: they are neither part of a package nor documentation.
+- **`evaluation/` (2026-10-07):** the experiment scripts (G1) and the security estimate (A22) are a sixth top-level directory: they are neither part of a package nor documentation.
 - **What stays at the root, and why:** `pyproject.toml` and `uv.lock` (uv finds the workspace there), `README.md`, `LICENSE`, `CLAUDE.md` (expected there by people and tools), `.syntastic_cpp_config` (syntastic searches the edited file's parent directories), and the git/pre-commit dotfiles.
 - **Alternatives:** Keeping a root `CMakeLists.txt` for a `cmake -S .` build (one more file for no gain). Container files at the root (six files of clutter). A separate build directory per tool (three ignored directories in different places).
 

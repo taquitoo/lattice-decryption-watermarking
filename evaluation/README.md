@@ -20,5 +20,6 @@ uv run python evaluation/figures.py          # docs/evaluation/*.png from the re
 - `common.py`: the population of users, tracing helpers, and the closed-form predictions (innocent spread, δ*, c*).
 - `experiments.py`: the experiments; `run.py` runs them and writes `build/evaluation/<X>.json` (git-ignored).
 - `figures.py`: the figures in `docs/evaluation/`.
+- `security_estimate.py`: the lattice-estimator run (SageMath, in Docker; instructions in its docstring), reported in EVALUATION.md, "Security estimate".
 
 Every trace accuses with `AccusationThreshold` (DECISIONS.md A15) and records its false accusations. Lattice randomness comes from OpenFHE and is not seeded, so numbers vary slightly between runs; the attacks' randomness is seeded. X2 and X4 use `docs/PIC.pdf` (tracked in git); without it, X2 runs on the synthetic block only and X4 is skipped.

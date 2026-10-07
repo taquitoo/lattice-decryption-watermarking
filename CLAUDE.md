@@ -152,6 +152,7 @@ Lint/format runs through pre-commit (`uv run pre-commit run --all-files`; it onl
   - The default `scale` Δ = 1.136e14 is calibrated empirically: the slot σ at Δ = 1 is 5.67e12 ± 1%.
   - The largest shift over the 16,384 slots of a ciphertext is about 5σ ≈ 0.25–0.29 pt.
   - Recalibrate with `CryptoEngine::CalibrateScale` if N, the gadget base or σ changes.
+- **Security (lattice estimator, DECISIONS.md A22, EVALUATION.md):** every instance is beyond the estimator's range at production size. Margins: encryption and the MP12 trapdoor stay above 128 bits down to N = 4,096 (8× below production; the binding constraint, as in any RLWE scheme at q ≈ 2^58); the public key down to N = 256; key recovery from published copies down to dimension 1,024 at the 1e-6 pt rounding and 2,048 at the 1e-9 pt floor. `evaluation/security_estimate.py` reruns it in the `sagemath/sagemath` Docker image (repo mounted read-only; the estimator cloned into `build/lattice-estimator`).
 - **No-wrap (Eq 14):** |value| ≤ q/2/Δ − 1 ≈ 1267 pt. A3 (1191 pt) fits; the middleware's coarse offsets (DECISIONS.md C3) handle anything larger.
 - **Measured at N = 2^15:**
   - σ_g ≈ 2.7e7.

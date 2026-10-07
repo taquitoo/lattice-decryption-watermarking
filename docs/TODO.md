@@ -18,6 +18,7 @@ Update PIC.pdf to match what the implementation showed:
 - §8.2 should describe the units normalization (C2), the coarse offsets (C3) and the absolute encoding of text lines (C8).
 - §6.2 / Eq 9 and §7.2: the quantization threshold equates a standard deviation with the signal and ignores both the union bound and the fact that a fixed threshold does not follow the noise. Against `AccusationThreshold` (A15), tracing survives up to δ* = σ_w √(12 (√M/z − 1)), z² = 2 ln(2n/ε), which grows as M^(1/4), not √M: 1.16 pt, not 54 pt, for M = 10⁵, n = 10⁴, ε = 10⁻⁶; measured 0.5–0.6 pt for PIC.pdf (Eq 9: 11.7 pt), see docs/EVALUATION.md (X2). A threshold that adapts to the leak would give about σ_w √(12M)/z ("Rigorous accusation threshold").
 - §6.3 / Eq 10, Eqs 25–27: with A15's threshold the constant is C_B = √2 (√(2(1 + 1/ℓ)) ≈ 1.5 with the measured innocent spread); half an averaging coalition is caught at c* = M/(2 ln(2n/ε)) and Eq 27's factor 4 asks for every member: c* ≈ 2,100 and c_max ≈ 530 for the paper's example (EVALUATION.md, X3). ℓ does enter (weakly) through 1 + 1/ℓ, contrary to §6.3's remark. State that c_max must be fixed in advance: tracing a larger coalition with a smaller c_max accuses innocent users (2–33% of them in X3).
+- §7.1 should state the concrete security (EVALUATION.md, "Security estimate"): all instances beyond the estimator's range; encryption and the trapdoor keep 128 bits down to N = 4,096.
 - Address key leakage from published approximate decryptions (IND-CPA^D; see "Completed": the key-leakage entry). §4–§6 should give the passive argument (published coordinates are linear equations in `s_i` whose only noise is the written rounding, DECISIONS.md C7) and state that ciphertexts must be authenticated by the broadcaster, not only by a key every recipient knows (D8).
 - Optionally adopt the concrete accusation threshold (DECISIONS.md A15) in place of Eq 25's unspecified C_B, once it is rigorous (see "Rigorous accusation threshold").
 
@@ -30,14 +31,6 @@ Fix (better than Bernstein): condition on what the tracer knows. Given `e1` (the
 - Test it: across many records, the empirical innocent tail stays below the bound.
 - The evaluation (EVALUATION.md, X2) shows what else it would buy: the a-priori threshold does not narrow when an attacker adds noise, so quantization escapes it at δ* ∝ M^(1/4) (0.55 pt for PIC.pdf), where a per-trace bound would follow the noise to δ* ≈ σ_w √(12M)/z (about 2 pt). It would also remove the need to fix c_max in advance (X3).
 - Paper: Eq 25 can then become this explicit bound, with no unspecified C_B.
-
-### Security-level estimate
-Run the lattice estimator (Albrecht et al.) on the three hardness assumptions the scheme relies on, and record the results in CLAUDE.md and the paper:
-- the public key: Module-LWE in `s`, rank 8 over N = 2^15, q ≈ 2^58, σ = 3.19
-- encryption: Ring-LWE in the ephemeral `u`
-- the MP12 trapdoor: Ring-LWE in `r` and `e`
-
-Also state explicitly that colluders can average their keys ((1/c)·Σ s_i = s + g̅, with g̅ ~ σ_g/√c), and that this is exactly the averaging attack the §6.3 bound covers.
 
 ### Middleware coverage gaps
 - A Form XObject drawn at several scales gets k from its first use only, so its physical σ_w is exact only there (DECISIONS.md C5).
@@ -113,3 +106,9 @@ When a document's coordinates are integers, rounding a copy back to whole units 
 - **No-watermark report.** When an attacked copy equals the original exactly, `trace_document` says so instead of failing inside the engine.
 - **Evaluation X5** (`evaluation/experiments.py`, EVALUATION.md): an integer-coordinate PDF through the full pipeline, A from 0 to 2 pt, both rounding attacks. Without the dither the copy is erased; from A = 0.75–1 pt the watermark survives, but with `AccusationThreshold` the leaker reaches only 0.35–0.55× the threshold (M = 4,960), so it is not accused (limitation in C9); cost 0.29 pt RMS, ~0.6 pt max at A = 1.
 - **Tests:** rounding the integer-coordinate test document erases the watermark without the dither; with `dither=1` the leaker's operand-domain score stands out from the innocent ones but stays below the threshold; the dither's distribution and validation; M_op against the simulated operand-domain spread.
+
+### Security-level estimate (2026-10-07, `feature/security-estimate`)
+The lattice estimator was run on the scheme's hardness assumptions at production parameters (DECISIONS.md A22; results in EVALUATION.md, "Security estimate"). How:
+- **Script** `evaluation/security_estimate.py`, run with `sage -python` in the official `sagemath/sagemath` image with the repository mounted read-only, the estimator (commit `53da598`) cloned into `build/lattice-estimator`. Five instances: public key (MLWE rank 7: OpenFHE's MP12 `a` starts with the constant polynomial 1, checked on a real key, so s₀ joins the error), encryption (RLWE, 9 samples), the trapdoor (RLWE), and key recovery from published copies at the 1e-6 pt rounding (error 2^18) and the 1e-9 pt floor (2^8).
+- **Results:** every instance is out of the estimator's range (∞). Re-estimating with halved dimensions gives the margin: encryption/trapdoor keep 128 bits down to N = 4,096 (93 bits at 2,048), the public key down to N = 256, leak-based key recovery down to dimension 1,024 (2,048 at the floor).
+- **Stated explicitly:** colluders can average their keys into s + ḡ, which yields exactly the averaged watermark of §6.3 (EVALUATION.md); not a new attack.
