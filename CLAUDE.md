@@ -165,9 +165,9 @@ Lint/format runs through pre-commit (`uv run pre-commit run --all-files`; it onl
 
 ## Corrections the paper needs
 
-- **Eq 13** computes Δ from the coefficient-domain noise. The watermark on a coordinate (a slot) is √(N/2) ≈ 128× larger, so Δ must be √(N/2) times Eq 13's value, or the shifts would be about 6.4 pt.
-- **Eq 7 (and Eq 11)** omit the minus sign from Eq 3. The added watermark is `−<e1, g_j>/Δ`, and with Eq 7 as written the traitor's score would come out negative.
-- **§8.1** says the modulus is 50-bit, but §7.3 and the code use 58-bit (58 was chosen).
-- **§7.3's "ℓ = 6"** should say that the public key and `c0` actually have ℓ + 2 = 8 polynomials in the OpenFHE MP12 instantiation, and the bandwidth figures should use that (a ciphertext is ℓ + 3 = 9 polynomials, not §8's ℓ + 1).
-- **§6.2 / Eq 9** assumes the attacker's quantization grid is unrelated to the originals. Rounding integer-valued originals to 1 pt erases the watermark (TODO.md).
-- The full list, including the §8.2 deviations, is in TODO.md ("Paper corrections").
+`docs/PAPER_CORRECTIONS.md` is the complete list (26 items, with replacement LaTeX and evidence); do not edit `PIC.pdf`. The ones that matter when reading the paper next to the code:
+- **Eq 1** applies Δ twice; **Eq 13** misses the slot factor √(N/2) and uses the digit count instead of the width: Δ = N√(ℓ/2)σ_err σ_g/σ_w with ℓ = 8, which matches the calibrated 1.136e14.
+- **Eqs 7 and 11** omit the minus sign of Eq 3 (the traitor's score would come out negative).
+- **§4.1 / §8.1:** a is not uniform (a₀ = 1, gadget part pseudorandom); the modulus is 58-bit, not 50; a, c₀ have ℓ = k + 2 = 8 polynomials and a block 9.
+- **§6.2 / Eq 9** equates a standard deviation with the signal: against the fixed threshold δ* = σ_w √(12 (√M/z − 1)) grows as M^(1/4) (0.55 pt for PIC.pdf, not 11.7), and it assumes a grid unrelated to the originals; **§6.3 / Eq 25**'s constant is C_B = √2 with A15's threshold (√(2(1 + 1/ℓ)) ≈ 1.5 with the measured spread), and c_max must be fixed in advance.
+- **Security gaps the paper must add:** published decryptions leak the key unless rounded (C7) and unless payloads are signed (D8).

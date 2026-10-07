@@ -26,7 +26,7 @@ Default parameters: N = 2^15 (16,384 coordinates per ciphertext), a 58-bit modul
 | `dev` | Opens the development container |
 | `docker/` | The container setup: Dockerfile (OpenFHE build, dev and runtime images), Compose file, editor-mount template |
 | `evaluation/` | Experiments measuring tracing against the paper's §6 bounds at production parameters ([report](docs/EVALUATION.md)) |
-| `docs/` | `DECISIONS.md` (every design decision and its alternatives), `TODO.md` (remaining work), `EVALUATION.md` (measured tracing results), and the paper (local only) |
+| `docs/` | `DECISIONS.md` (every design decision and its alternatives), `TODO.md` (remaining work), `EVALUATION.md` (measured tracing results and security estimate), `PAPER_CORRECTIONS.md` (what the paper must change), and the paper (local only) |
 | `pyproject.toml`, `uv.lock` | uv workspace tying the two Python packages together, with pinned dependencies |
 | `CLAUDE.md` | Detailed design notes, parameters and implementation gotchas |
 | `build/` | All generated output (git-ignored): `host/` and `container/` C++ builds, wheel builds, caches |
