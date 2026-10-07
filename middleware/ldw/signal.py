@@ -242,8 +242,10 @@ def _decimals(k: float) -> int:
 
 
 def _format(x: float, decimals: int) -> Decimal:
-    text = f"{x:.{decimals}f}".rstrip("0").rstrip(".")
-    return Decimal("0" if text in ("", "-0") else text)
+    text = f"{x:.{decimals}f}"
+    if "." in text:  # drop trailing zeros of the fraction only
+        text = text.rstrip("0").rstrip(".")
+    return Decimal("0" if text == "-0" else text)
 
 
 def _offsets(manifest: dict, count: int) -> list[float]:

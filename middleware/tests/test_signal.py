@@ -175,3 +175,16 @@ def test_written_precision_is_a_fixed_step_in_points():
     assert signal.extract(marked, manifest) == pytest.approx(
         noisy, abs=20 * signal.WRITE_STEP
     )
+
+
+def test_format_keeps_integer_digits():
+    cases = {
+        (720.0, 0): "720",
+        (-0.4, 0): "0",
+        (-0.0000001, 3): "0",
+        (12.5, 3): "12.5",
+        (100.0, 2): "100",
+        (-3.25, 1): "-3.2",
+    }
+    for (x, decimals), text in cases.items():
+        assert str(signal._format(x, decimals)) == text
