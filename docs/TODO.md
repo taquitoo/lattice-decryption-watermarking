@@ -27,6 +27,14 @@ Fix (better than Bernstein): condition on what the tracer knows. Given `e1` (the
 - Test it: across many records, the empirical innocent tail stays below the bound.
 - The evaluation (EVALUATION.md, X2) shows what else it would buy: the a-priori threshold does not narrow when an attacker adds noise, so quantization escapes it at δ* ∝ M^(1/4) (0.55 pt for PIC.pdf), where a per-trace bound would follow the noise to δ* ≈ σ_w √(12M)/z (about 2 pt). It would also remove the need to fix c_max in advance (X3).
 - Paper: Eq 25 can then become this explicit bound, with no unspecified C_B.
+### Review and improve the tests
+The tests were split into module tests (DECISIONS.md F6), but not yet reviewed as a whole. Review them, for example:
+- **Coverage:** measure it (gcov for the engine, coverage.py for the middleware) and fill the gaps; e.g. the hostile-payload paths in `payload.py`, `find_document` ambiguity, Form XObjects drawn at several scales.
+- **Statistical checks:** OpenFHE's randomness is not seeded; two flaky checks were found so far (a max-shift bound and the key-path padding slots). Audit every statistical assertion for its failure rate and document it.
+- **Private internals:** several tests and X4/X5 use `signal._walk`, `_operands`, `_format`, `_write_back`; consider a small public API for rewriting Signal operands.
+- **A test framework for C++** (Catch2 or GoogleTest), if test cases and filtering are wanted beyond one executable per area.
+- **Slow checks:** run `evaluation/run.py --quick` (or a pytest `slow` marker) in CI once CI exists.
+- **Real-world PDFs:** fixtures from several generators (see "Middleware coverage gaps").
 
 ### Middleware coverage gaps
 - A Form XObject drawn at several scales gets k from its first use only, so its physical σ_w is exact only there (DECISIONS.md C5).
@@ -114,3 +122,10 @@ Everything the implementation and the evaluation showed about the paper is in `d
 
 ### Dither default decided (2026-10-07, `docs/review-followup`)
 The user reviewed a rendered comparison (A = 1 pt: line starts 0.30 pt RMS / 0.64 pt max, line gaps change by 0.41 pt RMS) and kept the dither **off by default**; DECISIONS.md C9 records it. To check whether an invisible alternative exists, experiment X6 (`evaluation/experiments.py`, `invisible_offsets`) compared a rigid per-block offset with the per-value dither against naive rounding and against an attacker who snaps each block back to the grid: the invisible variant loses its trace against the snapping attacker (with `AccusationThreshold`, neither variant reaches the threshold at M = 4,000). The open question moved to "Resist rounding to round originals without visible cost". Two-domain tracing (E3) was kept by the user, pending further review.
+
+### Module tests instead of monolithic ones (2026-10-07, `feature/test-refactor`)
+The user asked to refactor the monolithic tests into module tests (DECISIONS.md F6). How:
+- **C++:** `engine/tests/test_engine.cpp` (one executable, 13 sections sharing state) became five executables, `test_config`, `test_scheme`, `test_tracing`, `test_serialization` and `test_production`, each with its own fixture and registered with CTest under its area's name by a `foreach` in `engine/CMakeLists.txt`; helpers (`Check`, `Finish`, `SmallConfig`, `Dot`, `MaxAbs`, `Sub`, `ThrowsInvalid`) moved to `test_util.hpp`. The serialization check against a different ring now uses an N = 4096 engine instead of building the production one.
+- **Python:** `middleware/tests/test_end_to_end.py` was split into one file per module (`test_payload`, `test_credential`, `test_client`, `test_broadcast`, `test_trace`, `test_cli`); the shared fixtures (`document`, `payload`, `copies`) and `round_operands` moved to `conftest.py`. New: `test_store.py` (file modes, reopening, user ids, stores without a signing key, unknown documents) and a broadcaster check for documents with nothing to watermark.
+- **A flake found and fixed:** the key-path check required all 1,024 slots to round exactly; at σ_w ≈ 0.08 one slot exceeded 0.5 about once in 40 runs. It now checks the 32 slots that hold K, which is what the middleware uses.
+- **Follow-up:** "Review and improve the tests".

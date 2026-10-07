@@ -291,6 +291,11 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **What stays at the root, and why:** `pyproject.toml` and `uv.lock` (uv finds the workspace there), `README.md`, `LICENSE`, `CLAUDE.md` (expected there by people and tools), `.syntastic_cpp_config` (syntastic searches the edited file's parent directories), and the git/pre-commit dotfiles.
 - **Alternatives:** Keeping a root `CMakeLists.txt` for a `cmake -S .` build (one more file for no gain). Container files at the root (six files of clutter). A separate build directory per tool (three ignored directories in different places).
 
+### F6. Module tests: one test file or executable per module, no monolith *(2026-10-07)*
+- **Decision:** Tests mirror the code's modules. The C++ engine has one plain executable per area (`test_config`, `test_scheme`, `test_tracing`, `test_serialization`, `test_production`), each registered with CTest and sharing `engine/tests/test_util.hpp`; every executable builds its own small fixture. The middleware has one pytest file per `ldw` module (`test_signal`, `test_payload`, `test_credential`, `test_store`, `test_client`, `test_broadcast`, `test_trace`, `test_cli`), with shared fixtures and helpers in `conftest.py`; the bindings keep `test_bindings.py`.
+- **Why:** The user dislikes monolithic tests: a single `test_engine` reported one pass/fail for 60 checks and shared state across sections, and `test_end_to_end.py` had become a catch-all for six modules. Per-module tests localize failures, run independently (`ctest -R tracing`, `pytest middleware/tests/test_trace.py`) and in parallel (`ctest -j`), and make it obvious where a new test belongs.
+- **Alternatives:** A C++ test framework (Catch2 or GoogleTest): test cases, fixtures and filtering for free, but a new build dependency (FetchContent needs network at configure time, or vendoring), for checks that are mostly straight-line; possible later (TODO.md). Keeping the monolith with better section names (no isolation).
+
 ---
 
 ## G. Evaluation

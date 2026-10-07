@@ -27,8 +27,8 @@ The same commands work in both. All generated output goes under the git-ignored 
 uv sync --all-packages                     # build ldw-engine (scikit-build-core) + install ldw and dev tools
 uv run pytest                              # all Python tests: engine/python/tests + middleware/tests
 uv run ldw --help                          # the command line tool
-cmake -S engine -B build/host && cmake --build build/host -j   # C++: engine, test_engine, end_to_end (Release by default)
-ctest --test-dir build/host --output-on-failure                # test_engine
+cmake -S engine -B build/host && cmake --build build/host -j   # C++: engine, tests, end_to_end (Release by default)
+ctest --test-dir build/host --output-on-failure                # the engine's test executables
 ```
 
 - The `.venv` (host) is managed by uv (it has no `pip`); `uv run` uses it without activation. Inside the container `uv` uses `/opt/venv` (`UV_PROJECT_ENVIRONMENT`), never the host's `.venv`.
@@ -37,20 +37,18 @@ ctest --test-dir build/host --output-on-failure                # test_engine
 
 Every design decision, with its reasons and the rejected alternatives, is in **`docs/DECISIONS.md`** (referenced as A1, C2, … in code comments). Add or update an entry whenever a decision is made.
 
-The Python tests (pytest, N = 2048, Δ = 2^40, about 5 s) cover the bindings (`engine/python/tests/`), the Signal traversal (units, chains, XObjects, offsets, round trips checked with PyMuPDF word positions), and end to end (payload round trip and tampering, the Syntax recovered exactly, σ of the absolute shifts, tracing a single leaker, a 2-user averaging coalition and a copy with the doc id stripped, a wrong key, and the CLI).
+Tests are module tests next to the code they test (DECISIONS.md F6): one file per module, shared fixtures and helpers in one place, no monolithic test.
 
-`test_engine` is a plain executable (exit 0 on success, 1 on any failed check) registered with CTest (60 s timeout), taking about 2 s. Most checks run at N=2048 with Δ=2^40 (σ_w ≈ 0.08):
-- the key path (`DecryptKey` recovers 32 key bytes exactly)
-- the signal path (the residual is non-zero and small)
-- tracing (the residual equals `ExpectedWatermark`; with 6 users, `TraceScores` and `AccusationThreshold` accuse only a single leaker, and exactly the 3 members of an averaging coalition)
-- blocking
-- serialization (every type round-trips into a second engine bit-identically; blobs of the wrong type, ring or width, truncated blobs, and blobs declaring impossible sizes are rejected)
-- config validation (each bad `PKEConfig` field is rejected)
-- `CalibrateScale` (the returned Δ gives σ_w within 10% of 0.05 pt)
+- **C++ (`engine/tests/`):** one plain executable per area, each registered with CTest under the area's name (60 s timeout; exit 0 when all its checks pass), sharing `test_util.hpp` (`Check`, `Finish`, `SmallConfig()`, vector helpers). Each builds its own fixture at N = 2048, Δ = 2^40 (σ_w ≈ 0.08), except `production`. About 5.5 s in total; `ctest -j` runs them in parallel processes (safe: the engine is single-threaded per process).
+  - `test_config`: each bad `PKEConfig` field is rejected; `CalibrateScale` gives σ_w within 10% of 0.05 pt.
+  - `test_scheme`: the key path (the 32 key slots round exactly), the signal path (master-key baseline, small non-zero watermark), blocking into 3 ciphertexts, `Encrypt` input limits.
+  - `test_tracing`: residual = `ExpectedWatermark`; the leaker scores highest; `TraceScores` + `AccusationThreshold` (c_max = 3) accuse only a single leaker and exactly a 3-member averaging coalition; `TraceScores` rejects a residual of the wrong length.
+  - `test_serialization`: every type round-trips bit-identically into a second engine; wrong type, ring (N = 4096), width (base 2^15), truncated and impossible-size blobs are rejected; the parameters block rejects base 2^11 (same width) both ways and ciphertexts and records from another Δ, while keys load across Δ; with forged matching parameters the ring and width checks still fire.
+  - `test_production`: N = 2^15 defaults: width 8, σ_w within 10% of 0.05 pt, the no-wrap bound covers A3, decryption = values + expected watermark.
+- **Python (pytest, N = 2048, about 4 s):** `engine/python/tests/test_bindings.py` (the `ldw_engine` API) and `middleware/tests/`, one file per `ldw` module: `test_signal.py` (traversal rules, units, chains, XObjects, offsets, precision), `test_payload.py` (format, versions, tampering, recipient forgery), `test_credential.py`, `test_store.py` (file modes, reopening, user ids, listing users without loading keys, batches, pre-signing stores), `test_client.py` (exact Syntax, watermark size, per-user copies, wrong keys, a credential from a store with other parameters), `test_broadcast.py` (dither, empty documents), `test_trace.py` (single leaker, coalition, stripped id, rounding to the grid, the operand-domain identity and its effective count M_op, identical results for any batch size, one batch of keys at a time), `test_cli.py`. `conftest.py` holds the small store, the standard document, payload and copies (module-scoped: each test file gets its own store), PDF builders and `round_operands`.
+- Statistical checks use margins of 6σ or more, or check distributions; OpenFHE randomness is not seeded, so keep that margin when adding one. A review of the tests is in TODO.md.
 
 `engine/examples/end_to_end.cpp` (target `end_to_end`, built unless `BUILD_EXAMPLES=OFF`) is a runnable walkthrough at production parameters: keys, `c_key`/`c_sig`, a user decryption, and tracing a leaked copy with `TraceScores`. Keep it compiling when the API changes; it is not run by CTest.
-
-One section of the test runs the production defaults (N=2^15). It guards the calibrated Δ (σ_w within 10% of 0.05 pt), the width ℓ = 8, and the no-wrap bound.
 
 CMake notes:
 - Single-config builds default to `Release`. Without that, our code would compile at -O0; only the prebuilt OpenFHE libraries are optimized.

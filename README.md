@@ -63,7 +63,7 @@ These work inside the container and on the host. The only difference is the C++ 
 | The command line tool | `uv run ldw --help` (in the container also just `ldw`) |
 | Python with the packages | `uv run python` → `from ldw_engine import Engine`, `import ldw` |
 | Configure + build the C++ engine, test and examples | `cmake -S engine -B build/container && cmake --build build/container -j` |
-| C++ engine test | `ctest --test-dir build/container --output-on-failure` (or `./build/container/test_engine` for every check) |
+| C++ engine tests | `ctest --test-dir build/container --output-on-failure` (one executable per area, e.g. `./build/container/test_tracing` prints every check) |
 | C++ walkthrough at production parameters | `./build/container/end_to_end` |
 | Format and lint | `uv run pre-commit run --all-files` (once: `uv run pre-commit install`) |
 | Add a Python dependency | `uv add --package ldw <pkg>` (or `--package ldw-engine`, or `--dev`) |

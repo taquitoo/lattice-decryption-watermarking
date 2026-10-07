@@ -9,7 +9,7 @@ import pikepdf
 import pymupdf
 import pytest
 
-from ldw import Store
+from ldw import Payload, Store, decrypt_document, encrypt_document, signal
 
 SMALL_CONFIG = {"N": 2048, "scale": 2.0**40}
 USERS = ["alice", "bob", "carol", "dave"]
@@ -93,3 +93,35 @@ def store(tmp_path_factory) -> Store:
     for user in USERS:
         s.add_user(user)
     return s
+
+
+@pytest.fixture(scope="module")
+def document() -> bytes:
+    """The standard test document (integer coordinates, 1,224 Signal values)."""
+    return text_document()
+
+
+@pytest.fixture(scope="module")
+def payload(store, document):
+    return encrypt_document(store, document, "test.pdf")
+
+
+@pytest.fixture(scope="module")
+def copies(store, payload) -> dict[str, bytes]:
+    """Each user's decrypted copy, decrypted from the serialized payload."""
+    blob = payload.to_bytes()
+    credentials = store.credentials()
+    return {
+        u: decrypt_document(Payload.from_bytes(blob), credentials[u]) for u in USERS
+    }
+
+
+def round_operands(pdf_bytes: bytes, decimals: int = 0) -> bytes:
+    """A leaker rewrites every Signal operand with `decimals` decimals."""
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        streams, slots = signal._walk(pdf)
+        for slot in slots:
+            ops = signal._operands(streams, slot)
+            ops[slot.operand] = signal._format(float(ops[slot.operand]), decimals)
+        signal._write_back(pdf, streams)
+        return signal._save(pdf)

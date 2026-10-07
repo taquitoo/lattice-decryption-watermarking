@@ -27,7 +27,7 @@ else()
     set(_ldw_cpp_default ON)
     set(_ldw_python_default OFF)
 endif()
-option(BUILD_ENGINE_TESTS "Build the C++ test executable test_engine" ${_ldw_cpp_default})
+option(BUILD_ENGINE_TESTS "Build the C++ test executables (tests/test_*.cpp)" ${_ldw_cpp_default})
 option(BUILD_EXAMPLES "Build the usage examples in examples/" ${_ldw_cpp_default})
 option(LDW_BUILD_PYTHON "Build the Python module ldw_engine._native" ${_ldw_python_default})
 
@@ -85,11 +85,15 @@ target_link_libraries(crypto_engine PUBLIC OpenMP::OpenMP_CXX)
 # --- Test and examples ------------------------------------------------------
 
 if(BUILD_ENGINE_TESTS)
-    add_executable(test_engine tests/test_engine.cpp)
-    target_compile_options(test_engine PRIVATE -Wall -Wextra)
-    target_link_libraries(test_engine PRIVATE crypto_engine)
-    add_test(NAME test_engine COMMAND test_engine)
-    set_tests_properties(test_engine PROPERTIES TIMEOUT 60)
+    # One executable per area (DECISIONS.md F6); shared helpers in
+    # tests/test_util.hpp. Each exits 0 when all its checks pass.
+    foreach(area config scheme tracing serialization production)
+        add_executable(test_${area} tests/test_${area}.cpp)
+        target_compile_options(test_${area} PRIVATE -Wall -Wextra)
+        target_link_libraries(test_${area} PRIVATE crypto_engine)
+        add_test(NAME ${area} COMMAND test_${area})
+        set_tests_properties(${area} PROPERTIES TIMEOUT 60)
+    endforeach()
 endif()
 
 # Runnable usage examples (not tests): <build>/end_to_end
