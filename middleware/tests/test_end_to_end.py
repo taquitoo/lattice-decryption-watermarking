@@ -73,7 +73,10 @@ def test_layout_carries_a_small_watermark(document, copies):
         # in both axes: relative Td chains do not accumulate noise (C8)
         for shifts in (dx, dy):
             assert 0.05 < statistics.pstdev(shifts) < 0.12
-            assert max(abs(s) for s in shifts) < 0.5
+            # The per-slot variance is a scale mixture (a chi-square with 2l
+            # degrees of freedom given e1), so the largest of ~2,400 shifts
+            # reaches 6 sigma_w now and then (0.50 pt seen 1 run in ~70)
+            assert max(abs(s) for s in shifts) < 0.7
 
 
 def test_users_get_different_copies(copies):
