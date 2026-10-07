@@ -163,7 +163,7 @@ Lint/format runs through pre-commit (`uv run pre-commit run --all-files`; it onl
 
 ## Corrections the paper needs
 
-`docs/PAPER_CORRECTIONS.md` is the complete list (26 items, with replacement LaTeX and evidence); do not edit `PIC.pdf`. The ones that matter when reading the paper next to the code:
+`docs/PAPER_CORRECTIONS.md` is the complete list (27 items, with replacement LaTeX and evidence); do not edit `PIC.pdf`. The ones that matter when reading the paper next to the code:
 - **Eq 1** applies Δ twice; **Eq 13** misses the slot factor √(N/2) and uses the digit count instead of the width: Δ = N√(ℓ/2)σ_err σ_g/σ_w with ℓ = 8, which matches the calibrated 1.136e14.
 - **Eqs 7 and 11** omit the minus sign of Eq 3 (the traitor's score would come out negative).
 - **§4.1 / §8.1:** a is not uniform (a₀ = 1, gadget part pseudorandom); the modulus is 58-bit, not 50; a, c₀ have ℓ = k + 2 = 8 polynomials and a block 9.

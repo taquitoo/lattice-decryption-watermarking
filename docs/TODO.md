@@ -12,11 +12,14 @@ Documents with integer coordinates lose their watermark when a copy is rounded b
 - **A threshold that adapts to the leak** ("Rigorous accusation threshold") would turn the dither's sub-threshold trace into an accusation (X5).
 - **State the limitation in the paper** (PAPER_CORRECTIONS.md, item 15) whichever way this goes.
 
+### Report leaks that are not derived from a watermarked copy
+If a leaker re-sets the coordinates independently of the copy they received (re-typesets, retypes or OCRs the content), the leaked layout carries no information about their key: no tracer can identify them. `trace_document` then normally accuses nobody (such a leak moves coordinates by far more than σ_w, which only narrows the innocent spread below what `AccusationThreshold` assumes), but it reports only "no user accused". Make it say what happened: when the residual is far larger than the watermark (e.g. RMS ≫ σ_w, or most values moved by more than a few σ_w) and no score exceeds the threshold in either domain, report that the copy's layout was not derived from a watermarked copy, so that a "nobody accused" result is not mistaken for "the leaker is not among the users". Also report partial cases: the fraction of values that still look derived (residual within a few σ_w), since tracing keeps working on those. Add it to `TraceResult`, the CLI output, and a test with a re-typeset copy.
+
 ### Print-and-scan leaks
 Tracing currently assumes a digital leak: the leaked PDF file, re-parsed with the same traversal (DECISIONS.md E1). Recovering coordinates from a printed or rendered copy needs position estimation from images.
 
 ### Apply the paper corrections
-`docs/PAPER_CORRECTIONS.md` lists 26 corrections to `PIC.pdf` with replacement text (LaTeX) and evidence. Apply them to the paper's source (the PDF in `docs/` is not edited); item 15 states the dither's limitation.
+`docs/PAPER_CORRECTIONS.md` lists 27 corrections to `PIC.pdf` with replacement text (LaTeX) and evidence. Apply them to the paper's source (the PDF in `docs/` is not edited); item 15 states the dither's limitation.
 
 ## Precise tasks
 

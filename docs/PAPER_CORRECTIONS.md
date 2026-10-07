@@ -41,6 +41,7 @@ Notation used below: k = ⌈log_b q⌉ is the number of gadget digits (the paper
 | 24 | §8.1 | Error | 50-bit → 58-bit; "uniform vector a" |
 | 25 | §8.2–§8.4 | Update | pikepdf, units, offsets, chains, precision, signatures, credential, two-domain tracing |
 | 26 | §2.4 | Clarify | the CKKS background uses the opposite sign convention to §4 |
+| 27 | §6 (new) | Gap | the threat model: tracing assumes the leaked layout is derived from the leaker's copy; re-typesetting defeats it |
 
 ---
 
@@ -482,3 +483,34 @@ watermark of Section~6.3 and is covered by it.
 This background follows the original CKKS convention, while §4 uses b = ⟨a, s⟩ + e₀ and decrypts as c₁ − ⟨c₀, s_i⟩. Both are fine, but a sentence such as "Section 4 uses the opposite sign convention, $b = \langle \mathbf{a}, \mathbf{s}\rangle + e_0$" prevents readers (and implementers) from mixing them: mixing them flips the sign of the watermark.
 
 **Evidence:** DECISIONS.md A7.
+
+## 27. §6, new paragraph: the threat model of tracing [Gap]
+
+The paper's attacks (quantization, averaging) all start from the leaker's copy. It does not say what happens when the leaker does not: a re-typeset document (retyped, OCR-ed, rebuilt in another tool, or with coordinates chosen independently of the copy received) carries no information about the leaker's key, because the Syntax is identical for every user and the layout no longer depends on the decryption. Add, at the start of §6:
+
+```latex
+\paragraph{Threat model.} Every user receives the same payload, so the only
+user-specific information in a decrypted document is the layout noise
+$\mathbf{w}_i$. Tracing therefore assumes that the leaked layout is
+\emph{derived} from the leaker's copy: the leaker may perturb it (quantize,
+add noise, average several copies), but does not replace it. A document whose
+coordinates were set independently of the received copy (re-typeset, retyped
+or recognized from an image) is statistically independent of every user's key,
+and no tracer can identify its source. Such a leak moves the coordinates by
+far more than $\sigma_w$, which only narrows the innocent scores' spread below
+what the threshold of Section~6.3 assumes, so no innocent user is accused; the
+tracer reports that the leak is not derived from a watermarked copy. (A leak
+that changes only a few coordinates concentrates the residual and widens the
+innocent spread, which an a-priori threshold does not cover; the per-trace
+bound proposed in Section~6.3 would.) Perturbations that keep
+the document's appearance but move every coordinate by more than
+$\delta^{*}$ (Eq.~9) visibly damage the layout, except where the original
+coordinates are predictable (Section~6.2), which is the scheme's main
+limitation. Resisting re-typesetting would require identifying information in
+the content itself (e.g.\ user-specific textual variants), which reintroduces
+discrete fingerprinting codes and their collusion bounds.
+```
+
+**Why:** States what the guarantee covers (no false accusation for leaks derived from copies, as in the model of Section 6.3, and for independently re-set layouts) and what it cannot cover (leaks not derived from a copy), so readers do not take "nobody accused" for "nobody leaked". Partial re-typesetting degrades gracefully: the kept coordinates still carry the watermark.
+
+**Evidence:** DECISIONS.md A15; EVALUATION.md X2 (independent noise beyond δ\*; the innocent spread narrows as noise grows), X5–X6 (predictable originals); TODO.md, "Report leaks that are not derived from a watermarked copy".
