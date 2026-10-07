@@ -2,9 +2,6 @@
 
 ## High-level tasks
 
-### Tracing and evaluation experiments
-End-to-end tracing from a leaked PDF works (`ldw trace`). What remains is measuring it against the §6 bounds on real documents: the gap between innocent and guilty users as M grows, quantization attacks (Eq 9) and averaging collusion (Eq 10).
-
 ### Rounding to the original grid (open issue, paper and validation)
 Real PDFs often store round coordinates (`72 740 Td`, `0 -13 Td`). The watermark is small (|w| < 0.3 pt), so rounding every coordinate to the nearest point recovers the clean originals exactly and erases the watermark. That is a 1 pt quantization, far below the δ ≈ 54 pt of Eq 9, which assumes the attacker's grid is unrelated to the original values. Possible mitigation: the broadcaster adds a secret, per-value sub-point dither before encryption, so the originals are no longer on any simple grid. Evaluate it, and state the assumption in §6.2.
 
@@ -19,6 +16,8 @@ Update PIC.pdf to match what the implementation showed:
 - §7.3 should state that the public key and `c0` hold ℓ + 2 = 8 polynomials; §8's "ℓ + 1 polynomials" per ciphertext is ℓ + 3 = 9; the "88% reduction" figure becomes about 85%.
 - §8.2 names PyMuPDF for content-stream parsing; the implementation uses pikepdf (DECISIONS.md C4).
 - §8.2 should describe the units normalization (C2), the coarse offsets (C3) and the absolute encoding of text lines (C8).
+- §6.2 / Eq 9 and §7.2: the quantization threshold equates a standard deviation with the signal and ignores both the union bound and the fact that a fixed threshold does not follow the noise. Against `AccusationThreshold` (A15), tracing survives up to δ* = σ_w √(12 (√M/z − 1)), z² = 2 ln(2n/ε), which grows as M^(1/4), not √M: 1.16 pt, not 54 pt, for M = 10⁵, n = 10⁴, ε = 10⁻⁶; measured 0.5–0.6 pt for PIC.pdf (Eq 9: 11.7 pt), see docs/EVALUATION.md (X2). A threshold that adapts to the leak would give about σ_w √(12M)/z ("Rigorous accusation threshold").
+- §6.3 / Eq 10, Eqs 25–27: with A15's threshold the constant is C_B = √2 (√(2(1 + 1/ℓ)) ≈ 1.5 with the measured innocent spread); half an averaging coalition is caught at c* = M/(2 ln(2n/ε)) and Eq 27's factor 4 asks for every member: c* ≈ 2,100 and c_max ≈ 530 for the paper's example (EVALUATION.md, X3). ℓ does enter (weakly) through 1 + 1/ℓ, contrary to §6.3's remark. State that c_max must be fixed in advance: tracing a larger coalition with a smaller c_max accuses innocent users (2–33% of them in X3).
 - Address key leakage from published approximate decryptions (IND-CPA^D; see "Completed": the key-leakage entry). §4–§6 should give the passive argument (published coordinates are linear equations in `s_i` whose only noise is the written rounding, DECISIONS.md C7) and state that ciphertexts must be authenticated by the broadcaster, not only by a key every recipient knows (D8).
 - Optionally adopt the concrete accusation threshold (DECISIONS.md A15) in place of Eq 25's unspecified C_B, once it is rigorous (see "Rigorous accusation threshold").
 
@@ -29,6 +28,7 @@ Update PIC.pdf to match what the implementation showed:
 Fix (better than Bernstein): condition on what the tracer knows. Given `e1` (the record) and w_leak, an innocent score is linear in g_j: S_j = <Lᵀ w_leak, g_j> / ‖w_leak‖², where L is the known map g ↦ −Re σ(<e1, g>)/Δ. Up to GaussSamp's statistical distance, g_j is a discrete Gaussian of parameter s on the full-rank coset lattice, which is sub-Gaussian with parameter s (MP12). So P(|S_j| ≥ t) ≤ 2·exp(−π t² ‖w_leak‖⁴ / (s² ‖Lᵀ w_leak‖²)) holds exactly. That gives a per-trace threshold that the engine can compute with one adjoint multiply per component.
 - Add the computation, e.g. `TraceThreshold(leakedResidual, signalRecord, n, ε)`. Keep `AccusationThreshold` as the a-priori estimate (with the 1.125 factor, or 1 + 1/ℓ), and update A15.
 - Test it: across many records, the empirical innocent tail stays below the bound.
+- The evaluation (EVALUATION.md, X2) shows what else it would buy: the a-priori threshold does not narrow when an attacker adds noise, so quantization escapes it at δ* ∝ M^(1/4) (0.55 pt for PIC.pdf), where a per-trace bound would follow the noise to δ* ≈ σ_w √(12M)/z (about 2 pt). It would also remove the need to fix c_max in advance (X3).
 - Paper: Eq 25 can then become this explicit bound, with no unspecified C_B.
 
 ### Security-level estimate
@@ -97,3 +97,11 @@ A loaded `UserKey` is 8 polynomials × 32,768 coefficients × 8 bytes ≈ 2 MB, 
 - **Store.** `user_ids()` and `user_count()` list users from the file names without reading keys; `user_key(id)` and `credential(id)` load one; `iter_users(batch_size=64)` yields `(id, UserKey)` lists in id order, without keeping a batch alive while the next one loads. `users()` is gone; `credentials()` stays for small stores, with a memory warning. `public_key` and `master_key` stay cached (one each).
 - **Tracing.** `trace_document(..., batch_size=64)` scores each batch with `trace_scores`, merges the scores and releases the batch before the next; the threshold uses the total number of users (it does not depend on the keys). Peak memory ≈ batch_size × 2 MB.
 - **Tests.** Batch sizes 1, 2 and all users give bit-identical scores, threshold and accused list; a tracking wrapper checks that each batch is released before the next one loads (it fails if the tracer keeps a reference); `user_ids`, `user_count`, batch shapes and invalid arguments.
+
+### Tracing and evaluation experiments (2026-10-07, `feature/evaluation`)
+Tracing was measured against the §6 bounds at production parameters; the report with figures is `docs/EVALUATION.md`, the scripts are in `evaluation/` (DECISIONS.md G1; experiments numbered X1, X2, … by G2). How:
+- **Experiments** (`evaluation/experiments.py`, run by `evaluation/run.py`, ~11 min): X1 separation for M = 16 to 65,536; X2 quantization (unrelated grid, aligned grid, Gaussian noise) on PIC.pdf's real Signal and a full synthetic block; X3 averaging coalitions up to c = 256 at M = 4,096 and 16,384; X4 attacks on the decrypted PDF itself (operands rounded to fewer decimals, 2–3 copies averaged). Everything goes through the public Python APIs; results are JSON in `build/evaluation/`, figures in `docs/evaluation/` (`evaluation/figures.py`, matplotlib as a dev dependency).
+- **Threshold:** every trace accuses with `AccusationThreshold` (A15): c_max = 1 for a single leaker, the true c in X3 (plus the c_max = 1 threshold, to show a wrong guess), the number of copies in X4; every trace records its false accusations.
+- **Predictions next to measurements** (`evaluation/common.py`): leaker score σ_w²/c ÷ (σ_w²/c + v), innocent spread σ_w √((σ_w²(1 + 1/ℓ)/c + v)/M) ÷ (σ_w²/c + v), δ* = σ_w √(12 (√M/z − 1)) and c* = M/z². They match the measurements within a few percent.
+- **Findings:** no false accusation in 428 traces (21,180 innocent scores; ~2·10⁻⁵ expected with the measured spread, so the run cannot resolve ε); a leaker is caught from M ≈ 64; Eq 9's δ* is 20–45× too optimistic against a fixed threshold (0.55 pt for PIC.pdf); Eq 10's constant is C_B = √2 and half a coalition escapes at c* = M/z²; a c_max below the true coalition size accuses 2–33% of innocent users; averaging PDFs is caught exactly as predicted; rounding operands accumulates along text-line chains. Paper items were added under "Paper corrections".
+- **Also:** the C++ example `end_to_end` now traces a 2-user averaging coalition (from the user's experiment), and X4 found a step-1 bug (`signal._format` with 0 decimals), fixed on `feature/payload-signing`.

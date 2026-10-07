@@ -4,7 +4,7 @@ Traitor tracing for PDF documents, where **the decryption noise is the watermark
 
 A broadcaster encrypts a document once and sends every user the same payload. Each user decrypts with a personal secret key, and the lattice decryption error leaves a unique, invisible spread-spectrum watermark in the document's layout coordinates: shifts of about 0.05 pt. If a copy leaks, correlating its layout against each user's expected watermark identifies who leaked it.
 
-> **Status: research prototype.** The C++ engine, the Python bindings and the PDF middleware work end to end: encrypt a PDF, decrypt a personally watermarked copy, and trace a leaked copy back to its user. Evaluation, security estimates and hardening are still open (see [docs/TODO.md](docs/TODO.md)). The code has not been audited; do not use it to protect real documents.
+> **Status: research prototype.** The C++ engine, the Python bindings and the PDF middleware work end to end: encrypt a PDF, decrypt a personally watermarked copy, and trace a leaked copy back to its user. Tracing has been measured against the paper's bounds ([docs/EVALUATION.md](docs/EVALUATION.md)); hardening is still open (see [docs/TODO.md](docs/TODO.md)). The code has not been audited; do not use it to protect real documents.
 
 ## How it works
 
@@ -25,7 +25,8 @@ Default parameters: N = 2^15 (16,384 coordinates per ciphertext), a 58-bit modul
 | `middleware/` | Python package `ldw`: PDF Signal/Syntax split, payload, store, tracing, and the `ldw` command |
 | `dev` | Opens the development container |
 | `docker/` | The container setup: Dockerfile (OpenFHE build, dev and runtime images), Compose file, editor-mount template |
-| `docs/` | `DECISIONS.md` (every design decision and its alternatives), `TODO.md` (remaining work), and the paper (local only) |
+| `evaluation/` | Experiments measuring tracing against the paper's §6 bounds at production parameters ([report](docs/EVALUATION.md)) |
+| `docs/` | `DECISIONS.md` (every design decision and its alternatives), `TODO.md` (remaining work), `EVALUATION.md` (measured tracing results), and the paper (local only) |
 | `pyproject.toml`, `uv.lock` | uv workspace tying the two Python packages together, with pinned dependencies |
 | `CLAUDE.md` | Detailed design notes, parameters and implementation gotchas |
 | `build/` | All generated output (git-ignored): `host/` and `container/` C++ builds, wheel builds, caches |

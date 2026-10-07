@@ -17,6 +17,7 @@ dev = [
     "pymupdf",   # tests compare text positions with PyMuPDF
     "pre-commit",
     "pybind11",  # only for plain-CMake builds with -DLDW_BUILD_PYTHON=ON
+    "matplotlib",  # evaluation/ figures
 ]
 
 [tool.pytest.ini_options]

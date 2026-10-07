@@ -269,8 +269,25 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 ### F5. Repository layout: one CMake file, `docker/`, `docs/`, one `build/` *(2026-10-02)*
 - **Decision:** `engine/CMakeLists.txt` is the only CMake file (library, test, examples in `engine/examples/`, Python module); the C++ build is `cmake -S engine -B build/<host|container>`. All container files live in `docker/` (the Dockerfile with its own `Dockerfile.dockerignore`, `compose.yaml`, the entrypoint, the override template), with `./dev` as the single entry point at the root. `DECISIONS.md`, `TODO.md` and the paper live in `docs/`. Every generated file goes under the git-ignored `build/` (C++ builds, host wheel builds, pytest and ruff caches).
 - **Why:** A tidy root that shows only what a newcomer needs (README, LICENSE, CLAUDE.md, the uv workspace files, `dev`, and five directories). CMake is still required, because scikit-build-core drives CMake rather than replacing it, but nothing needed four files: the root and examples CMakeLists existed only to add the examples, which belong to the engine. One `build/` makes cleaning `rm -rf build`.
+- **`evaluation/` (2026-10-07):** the experiment scripts (G1) are a sixth top-level directory: they are neither part of a package nor documentation.
 - **What stays at the root, and why:** `pyproject.toml` and `uv.lock` (uv finds the workspace there), `README.md`, `LICENSE`, `CLAUDE.md` (expected there by people and tools), `.syntastic_cpp_config` (syntastic searches the edited file's parent directories), and the git/pre-commit dotfiles.
 - **Alternatives:** Keeping a root `CMakeLists.txt` for a `cmake -S .` build (one more file for no gain). Container files at the root (six files of clutter). A separate build directory per tool (three ignored directories in different places).
+
+---
+
+## G. Evaluation
+
+### G1. Evaluation experiments at production parameters, scripted and re-runnable *(2026-10-07)*
+- **Decision:** A top-level `evaluation/` directory holds the experiments (X1 separation vs M, X2 quantization and noise vs Eq 9, X3 averaging coalitions vs Eq 10, X4 attacks on the real PDF). They run at production parameters through the public Python APIs (`ldw_engine`, `ldw`), write JSON to `build/evaluation/`, and `figures.py` draws the figures committed in `docs/evaluation/`; `docs/EVALUATION.md` reports and discusses them. matplotlib is a dev dependency. Attack randomness is seeded; lattice randomness (OpenFHE) is not.
+- **Attack models:** X2 applies attacks to the Signal values (absolute positions in page points), which is what the tracer compares, with three variants: rounding to a grid with a random offset per value (Eq 9's model, where quantization noise is independent of the watermark), rounding to multiples of δ (a grid that contains round originals), and Gaussian noise with the same variance δ²/12. X4 applies attacks to the PDF file itself (fewer decimals in every operand, averaging PDFs), to check that the value-level model carries over.
+- **Threshold:** every trace accuses with `AccusationThreshold` (A15): c_max = 1 for a single leaker (X1, X2), the true coalition size in X3 (which also records what the c_max = 1 threshold would have done to innocent users), and the number of copies combined in X4. Every trace records its false accusations. The threshold assumes an innocent spread of √(c/M) while √((1 + 1/ℓ) c/M) is measured, so the predictions use the measured spread and the report compares false accusations with ε.
+- **Why:** The §6 bounds have unspecified constants (C_B) and heuristic steps (Eq 9 equates a standard deviation with the signal). Measured curves with closed-form predictions next to them show what holds, what the constants are, and where the paper's statements need correcting. Scripts rather than a notebook keep the runs reproducible from the command line and reviewable in git.
+- **Alternatives:** A Jupyter notebook (interactive, but outputs in git and hidden state). Experiments in C++ (faster, but the Python API is the interface meant for this, B4). Smaller rings for speed (the numbers would not be the paper's).
+
+### G2. Experiments are numbered X1, X2, …, not E1, E2, … *(2026-10-12)*
+- **Decision:** The experiments are X1–X4 (X for experiment; later ones continue the numbering) everywhere: EVALUATION.md headings, cross-references, `run.py --only`, the result files (`build/evaluation/X3.json`) and the figures (`docs/evaluation/x3-collusion.png`). The letters A–G stay reserved for the sections of this file.
+- **Why:** As E1–E4 they collided with this file's section E (tracing model): "E1" named both the digital-leak decision and the separation experiment, both about tracing and cited side by side in TODO.md. X is not used as a section letter, so an ID says by its letter alone which file it refers to.
+- **Alternatives:** Renaming the decisions instead (breaks the A–G order of the sections). Merging section E into A next to A14/A15 (tracing decisions would sit under "Cryptographic engine"). Spelled-out "Exp 1–4" (longer in tables and code).
 
 ---
 

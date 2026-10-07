@@ -1,0 +1,179 @@
+"""Figures for docs/EVALUATION.md from build/evaluation/*.json.
+
+    uv run python evaluation/figures.py
+
+Static PNGs (light surface) for the Markdown report. Colors follow a fixed
+categorical order: the leaker / coalition is always slot 1 (blue), the
+threshold is always the secondary ink, innocents are muted gray.
+"""
+
+from __future__ import annotations
+
+import statistics
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import FIGURES, load  # noqa: E402
+
+SURFACE = "#fcfcfb"
+INK = "#0b0b0b"
+INK_2 = "#52514e"
+MUTED = "#a3a29c"
+GRID = "#e6e5e0"
+SERIES = ["#2a78d6", "#eb6834", "#1baf7a"]  # blue, orange, aqua
+
+plt.rcParams.update(
+    {
+        "figure.facecolor": SURFACE,
+        "axes.facecolor": SURFACE,
+        "axes.edgecolor": GRID,
+        "axes.labelcolor": INK_2,
+        "axes.titlecolor": INK,
+        "axes.titlesize": 11,
+        "axes.titleweight": "bold",
+        "axes.titlelocation": "left",
+        "axes.grid": True,
+        "grid.color": GRID,
+        "grid.linewidth": 0.8,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "xtick.color": INK_2,
+        "ytick.color": INK_2,
+        "font.size": 9,
+        "legend.frameon": False,
+        "lines.linewidth": 2,
+        "lines.markersize": 5,
+    }
+)
+
+
+def _mean_by(rows, key, field):
+    groups = defaultdict(list)
+    for r in rows:
+        groups[r[key]].append(r[field])
+    xs = sorted(groups)
+    return xs, [statistics.fmean(groups[x]) for x in xs]
+
+
+def separation() -> None:
+    data = load("X1")
+    rows = data["rows"]
+    fig, ax = plt.subplots(figsize=(6.4, 3.6))
+    xs, guilty = _mean_by(rows, "M", "guilty")
+    _, threshold = _mean_by(rows, "M", "threshold")
+    ax.scatter(
+        [r["M"] for r in rows],
+        [r["innocent_max"] for r in rows],
+        s=14,
+        color=MUTED,
+        label=f"largest innocent score ({data['n'] - 1} users)",
+        zorder=2,
+    )
+    ax.plot(xs, guilty, marker="o", color=SERIES[0], label="leaker", zorder=3)
+    ax.plot(
+        xs,
+        threshold,
+        color=INK_2,
+        linestyle="--",
+        linewidth=1.5,
+        label=f"threshold (ε = {data['epsilon']:g})",
+    )
+    ax.set_xscale("log", base=2)
+    ax.set_xlabel("watermarked values M")
+    ax.set_ylabel("normalized score")
+    ax.set_title("X1. Leaker and innocent scores as the document grows")
+    ax.legend(loc="upper right")
+    fig.tight_layout()
+    fig.savefig(FIGURES / "x1-separation.png", dpi=160)
+    plt.close(fig)
+
+
+def quantization() -> None:
+    data = load("X2")
+    names = list(data["datasets"])
+    fig, axes = plt.subplots(1, len(names), figsize=(6.4 * len(names), 3.8))
+    if len(names) == 1:
+        axes = [axes]
+    labels = {
+        "grid": "rounding, unrelated grid (Eq 9 model)",
+        "noise": "Gaussian noise, same variance",
+        "aligned": "rounding to multiples of δ",
+    }
+    for ax, name in zip(axes, names):
+        info = data["datasets"][name]
+        rows = [r for r in data["rows"] if r["dataset"] == name and not r["erased"]]
+        for i, attack in enumerate(["grid", "noise", "aligned"]):
+            sub = [r for r in rows if r["attack"] == attack]
+            for r in sub:
+                r["margin"] = max(r["guilty"], 1e-6) / r["threshold"]
+            xs, ys = _mean_by(sub, "delta", "margin")
+            ax.plot(xs, ys, marker="o", color=SERIES[i], label=labels[attack])
+        ax.axhline(1, color=INK_2, linestyle="--", linewidth=1.5, label="threshold")
+        for value, text in (
+            (info["delta_corrected"], "δ* corrected"),
+            (info["delta_paper"], "δ* Eq 9"),
+        ):
+            ax.axvline(value, color=MUTED, linewidth=1)
+            ax.text(value, 30, text, color=INK_2, ha="center", va="bottom", fontsize=8)
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_ylim(0.01, 30)
+        ax.set_xlabel("quantization step δ (pt)")
+        ax.set_ylabel("leaker's score / threshold")
+        ax.set_title(f"X2. {name}, M = {info['M']:,}", pad=16)
+    axes[0].legend(loc="lower left")  # caught above 1, missed below
+    fig.tight_layout()
+    fig.savefig(FIGURES / "x2-quantization.png", dpi=160)
+    plt.close(fig)
+
+
+def collusion() -> None:
+    data = load("X3")
+    rows = data["rows"]
+    fig, ax = plt.subplots(figsize=(6.4, 3.6))
+    for i, M in enumerate(sorted({r["M"] for r in rows})):
+        sub = [r for r in rows if r["M"] == M]
+        xs, caught = _mean_by(sub, "c", "caught")
+        ax.plot(xs, caught, marker="o", color=SERIES[i], label=f"M = {M:,}: members")
+        for r in sub:
+            r["false_rate_c1"] = r["false_accusations_c1"] / data["innocents"]
+        _, false_c1 = _mean_by(sub, "c", "false_rate_c1")
+        ax.plot(
+            xs,
+            false_c1,
+            color=SERIES[i],
+            linestyle="--",
+            linewidth=1.5,
+            label=f"M = {M:,}: innocents, if c_max = 1",
+        )
+        c_star = statistics.fmean(r["c_star"] for r in sub if r["c"] == max(xs))
+        ax.axvline(c_star, color=SERIES[i], linewidth=1, linestyle=":")
+        ax.text(c_star, 0.05, f" c* ≈ {c_star:.0f}", color=INK_2, fontsize=8)
+    ax.set_xscale("log", base=2)
+    ax.set_ylim(-0.03, 1.05)
+    ax.set_xlabel("coalition size c (copies averaged)")
+    ax.set_ylabel("fraction accused")
+    ax.set_title("X3. Averaging coalitions, threshold with c_max = c")
+    ax.legend(loc="center left")
+    fig.tight_layout()
+    fig.savefig(FIGURES / "x3-collusion.png", dpi=160)
+    plt.close(fig)
+
+
+def main() -> None:
+    FIGURES.mkdir(parents=True, exist_ok=True)
+    separation()
+    quantization()
+    collusion()
+    print(f"figures in {FIGURES}")
+
+
+if __name__ == "__main__":
+    main()

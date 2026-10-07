@@ -137,6 +137,12 @@ Lint/format runs through pre-commit (`uv run pre-commit run --all-files`; it onl
 - **Tracing (§6):** `w_leak = P̃_sig − P_sig` over the extracted (absolute, normalized) values; the score is `TraceScores` (A14), and the threshold is `AccusationThreshold(M, n, ε, c_max)`. `e_sys` is not subtracted.
 - **Measured on `PIC.pdf` (29 pages, LaTeX) at production parameters:** 4,532 Signal values (1 block). The payload is 5.2 MB, mostly the 2.4 MB `c_key` and `c_sig` blocks. Each operation takes about 0.2–0.3 s through the CLI. Absolute shifts are σ = 0.050 pt (x) and 0.052 pt (y), max 0.19 pt. The leaker scores 1.000, others score below 0.015, and the threshold is 0.083.
 
+## Evaluation (`evaluation/`, `docs/EVALUATION.md`; DECISIONS.md G1)
+
+- `uv run python evaluation/run.py [--quick] [--only X1 X2 X3 X4]` runs the experiments at production parameters through the Python APIs (~10 min full, ~20 s quick) and writes `build/evaluation/<X>.json`; `uv run python evaluation/figures.py` redraws `docs/evaluation/*.png`. `docs/EVALUATION.md` is the report; update it when a re-run changes conclusions. Experiments are X1, X2, … so they don't clash with DECISIONS.md section E (G2).
+- Every trace accuses with `AccusationThreshold` (A15; c_max = 1 for a single leaker, the true c for coalitions) and records its false accusations. Closed-form predictions in `evaluation/common.py` match the measurements: innocent spread σ_w √((σ_w²(1 + 1/ℓ)/c + v)/M) / (σ_w²/c + v) for a c-copy average plus noise of variance v (the threshold assumes √(c/M)); the threshold does not adapt to the noise, so quantization survives only up to δ* = σ_w √(12 (√M/z − 1)), z² = 2 ln(2n/ε) (0.55 pt for PIC.pdf, Eq 9 says 11.7); half a coalition is caught at c* = M/z².
+- X4 attacks the decrypted PDF itself through `signal` internals (`_walk`, `_operands`, `_format`, `_write_back`); keep it working when those change.
+
 ## Parameters (paper §7, as implemented)
 
 - **Ring and modulus:** N = 2^15, gadget base b = 2^10, and q ≈ 2^58 on a **single 64-bit RNS limb**. Keeping q < 2^64 is a core design goal: no CRT, no multi-limb arithmetic.

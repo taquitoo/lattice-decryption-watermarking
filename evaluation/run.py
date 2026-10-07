@@ -1,0 +1,84 @@
+"""Run the evaluation experiments and save their results (DECISIONS.md G1).
+
+    uv run python evaluation/run.py                 # everything, full sizes
+    uv run python evaluation/run.py --quick         # small sizes, a smoke test
+    uv run python evaluation/run.py --only X2 X3    # selected experiments
+    uv run python evaluation/figures.py             # figures from the results
+
+Results go to build/evaluation/<experiment>.json. The full run takes about
+11 minutes (666 s on 2026-10-12; mostly the 306 user keys, ~0.75 s each at N = 2^15).
+"""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from ldw_engine import Engine  # noqa: E402
+
+import experiments  # noqa: E402
+from common import RESULTS, Population, log, save  # noqa: E402
+
+FULL = {
+    "X1": {
+        "Ms": [16, 64, 256, 1024, 4096, 16384, 65536],
+        "innocents": 50,
+        "records": 5,
+    },
+    "X2": {
+        "deltas": [0.01, 0.03, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 1, 1.5, 2]
+        + [3, 4, 6, 8, 12, 16],
+        "innocents": 50,
+        "records": 3,
+    },
+    "X3": {
+        "Ms": [4096, 16384],
+        "cs": [1, 2, 4, 8, 16, 32, 64, 96, 128, 192, 256],
+        "innocents": 50,
+        "records": 2,
+    },
+    "X4": {"users": 20},
+}
+QUICK = {
+    "X1": {"Ms": [64, 1024], "innocents": 5, "records": 1},
+    "X2": {"deltas": [0.1, 2], "innocents": 5, "records": 1},
+    "X3": {"Ms": [1024], "cs": [1, 2, 4], "innocents": 5, "records": 1},
+    "X4": {"users": 4},
+}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--quick", action="store_true", help="small sizes")
+    parser.add_argument("--only", nargs="+", choices=list(FULL), default=list(FULL))
+    args = parser.parse_args()
+    sizes = QUICK if args.quick else FULL
+    suffix = "-quick" if args.quick else ""
+
+    start = time.time()
+    pop = Population(Engine())
+    log(f"engine: {pop.engine.config}")
+    if "X1" in args.only:
+        save("X1" + suffix, experiments.separation(pop, **sizes["X1"]))
+    if "X2" in args.only:
+        data = experiments.datasets()
+        save("X2" + suffix, experiments.quantization(pop, data, **sizes["X2"]))
+    if "X3" in args.only:
+        save("X3" + suffix, experiments.collusion(pop, **sizes["X3"]))
+    if "X4" in args.only:
+        store = RESULTS / ("X4-store" + suffix)
+        shutil.rmtree(store, ignore_errors=True)
+        result = experiments.pdf_attacks(store, **sizes["X4"])
+        shutil.rmtree(store, ignore_errors=True)
+        if result is not None:
+            save("X4" + suffix, result)
+    log(f"total {time.time() - start:.0f} s")
+
+
+if __name__ == "__main__":
+    main()

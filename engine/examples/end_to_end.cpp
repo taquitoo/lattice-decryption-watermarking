@@ -1,5 +1,6 @@
 // End-to-end use of the engine: provision users, broadcast a key and a layout
-// signal, decrypt as a user, and trace a leaked copy back to its owner.
+// signal, decrypt as a user, trace a leaked copy back to its owner, and catch
+// a coalition that averaged its copies.
 #include "engine.hpp"
 
 #include <algorithm>
@@ -94,6 +95,23 @@ int main() {
   for (size_t j = 0; j < users.size(); ++j) {
     std::printf("  %-5s score %+.4f%s\n", names[j], scores[j],
                 scores[j] > tau ? "  <- accused" : "");
+  }
+
+  // --- Tracer: Alice and Bob average their copies ---------------------------
+  // Averaging c copies divides each member's watermark by c, but the
+  // normalized score stays ~1 for every member (DECISIONS.md A14). Innocent
+  // scores spread like sqrt(c / M), which the threshold above covers for up to
+  // cMax = 3 colluders (A15).
+  std::vector<double> averaged(layout.size());
+  for (size_t i = 0; i < layout.size(); ++i) {
+    averaged[i] = (aliceLayout[i] + leaked[i]) / 2 - layout[i];
+  }
+  std::vector<double> coalition =
+      engine.TraceScores(averaged, sigRecord, users, msk);
+  std::printf("Alice + Bob averaged: threshold = %.4f\n", tau);
+  for (size_t j = 0; j < users.size(); ++j) {
+    std::printf("  %-5s score %+.4f%s\n", names[j], coalition[j],
+                coalition[j] > tau ? "  <- accused" : "");
   }
 
   // --- Persistence: serialize and reload the public key ----------------------
