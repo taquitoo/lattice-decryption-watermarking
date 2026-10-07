@@ -316,6 +316,14 @@ def extract(pdf_bytes: bytes, manifest: dict) -> list[float]:
         return [p - o for p, o in zip(_positions(streams, slots), offsets)]
 
 
+def chains(pdf_bytes: bytes) -> list[int | None]:
+    """For each Signal value, the index of the previous value of its
+    text-line chain (C8), or None for a chain anchor or a matrix value. The
+    PDF's own operands are the differences along these chains."""
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        return [slot.prev for slot in _walk(pdf)[1]]
+
+
 def count(pdf_bytes: bytes) -> int:
     """Number of Signal values the traversal finds in a PDF."""
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:

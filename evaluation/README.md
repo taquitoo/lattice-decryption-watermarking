@@ -15,9 +15,10 @@ uv run python evaluation/figures.py          # docs/evaluation/*.png from the re
 | X2 `quantization` | The leaker's score after rounding every value to a grid of step δ (unrelated grid, as Eq 9 assumes, and a grid aligned with round originals) or adding noise of the same variance, on PIC.pdf's Signal and on a full synthetic block | §6.2, Eq 9 |
 | X3 `collusion` | The fraction of an averaging coalition of c users that is accused with c_max = c, c = 1 to 256, at M = 4,096 and 16,384, and the innocent users a c_max = 1 threshold would accuse | §6.3, Eq 10 |
 | X4 `pdf_attacks` | The real pipeline on PIC.pdf: the leaker re-saves the PDF with fewer decimals, or 2–3 users average their PDFs | §5, §6 |
+| X5 `dither` | An integer-coordinate PDF rounded back to its grid (operands or absolute positions), for dither widths A = 0 to 2 pt, with the displacement every copy pays | §6.2 (DECISIONS.md C9) |
 
 - `common.py`: the population of users, tracing helpers, and the closed-form predictions (innocent spread, δ*, c*).
-- `experiments.py`: the four experiments; `run.py` runs them and writes `build/evaluation/<X>.json` (git-ignored).
+- `experiments.py`: the experiments; `run.py` runs them and writes `build/evaluation/<X>.json` (git-ignored).
 - `figures.py`: the figures in `docs/evaluation/`.
 
 Every trace accuses with `AccusationThreshold` (DECISIONS.md A15) and records its false accusations. Lattice randomness comes from OpenFHE and is not seeded, so numbers vary slightly between runs; the attacks' randomness is seeded. X2 and X4 use `docs/PIC.pdf` (tracked in git); without it, X2 runs on the synthetic block only and X4 is skipped.

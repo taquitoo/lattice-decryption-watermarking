@@ -2,8 +2,8 @@
 
 ## High-level tasks
 
-### Rounding to the original grid (open issue, paper and validation)
-Real PDFs often store round coordinates (`72 740 Td`, `0 -13 Td`). The watermark is small (|w| < 0.3 pt), so rounding every coordinate to the nearest point recovers the clean originals exactly and erases the watermark. That is a 1 pt quantization, far below the δ ≈ 54 pt of Eq 9, which assumes the attacker's grid is unrelated to the original values. Possible mitigation: the broadcaster adds a secret, per-value sub-point dither before encryption, so the originals are no longer on any simple grid. Evaluate it, and state the assumption in §6.2.
+### Decide the dither default (open decision)
+The grid dither (DECISIONS.md C9) keeps the watermark from A = 1 pt but moves every copy by 0.29 pt RMS (EVALUATION.md X5). With `AccusationThreshold` it does not get the leaker accused at ordinary document sizes (0.5× the threshold at M ≈ 5,000; the per-trace bound of "Rigorous accusation threshold" would catch it from A = 1 pt). Choose the default: off (current), always 1 pt, or automatic for documents whose coordinates lie on a grid, once the threshold question is settled. Then state the assumption in §6.2.
 
 ### Print-and-scan leaks
 Tracing currently assumes a digital leak: the leaked PDF file, re-parsed with the same traversal (DECISIONS.md E1). Recovering coordinates from a printed or rendered copy needs position estimation from images.
@@ -105,3 +105,11 @@ Tracing was measured against the §6 bounds at production parameters; the report
 - **Predictions next to measurements** (`evaluation/common.py`): leaker score σ_w²/c ÷ (σ_w²/c + v), innocent spread σ_w √((σ_w²(1 + 1/ℓ)/c + v)/M) ÷ (σ_w²/c + v), δ* = σ_w √(12 (√M/z − 1)) and c* = M/z². They match the measurements within a few percent.
 - **Findings:** no false accusation in 428 traces (21,180 innocent scores; ~2·10⁻⁵ expected with the measured spread, so the run cannot resolve ε); a leaker is caught from M ≈ 64; Eq 9's δ* is 20–45× too optimistic against a fixed threshold (0.55 pt for PIC.pdf); Eq 10's constant is C_B = √2 and half a coalition escapes at c* = M/z²; a c_max below the true coalition size accuses 2–33% of innocent users; averaging PDFs is caught exactly as predicted; rounding operands accumulates along text-line chains. Paper items were added under "Paper corrections".
 - **Also:** the C++ example `end_to_end` now traces a 2-user averaging coalition (from the user's experiment), and X4 found a step-1 bug (`signal._format` with 0 decimals), fixed on `feature/payload-signing`.
+
+### Rounding to the original grid (2026-10-07, `feature/grid-dither`)
+When a document's coordinates are integers, rounding a copy back to whole units restored the clean original and removed the watermark (|w| < 0.5 pt). How it was addressed:
+- **Dither (DECISIONS.md C9).** `encrypt_document(..., dither=A)` / `ldw encrypt --dither A` add a secret d ~ U(−A/2, A/2) pt per Signal value (system CSPRNG) before encryption; the store keeps m + d as the original and records A in `meta.json`. Off by default: the default is an open decision (see "Decide the dither default").
+- **Two-domain tracing (DECISIONS.md E3).** Rounding a PDF's `Td` operands accumulates down text blocks in the absolute domain; `trace_document` now also scores the operand domain (differences along chains, via `signal.chains`) with ε/2 each, and the CLI prints both columns. The operand-domain threshold uses M_op = tr(DᵀD)²/tr((DᵀD)²) values (≈ 2M/3), which keeps its innocent spread at √(c/M_op) (unit test on simulated chains). In X4, one-decimal operand rounding scores 7.8× the operand threshold against 1.3× in the absolute domain.
+- **No-watermark report.** When an attacked copy equals the original exactly, `trace_document` says so instead of failing inside the engine.
+- **Evaluation X5** (`evaluation/experiments.py`, EVALUATION.md): an integer-coordinate PDF through the full pipeline, A from 0 to 2 pt, both rounding attacks. Without the dither the copy is erased; from A = 0.75–1 pt the watermark survives, but with `AccusationThreshold` the leaker reaches only 0.35–0.55× the threshold (M = 4,960), so it is not accused (limitation in C9); cost 0.29 pt RMS, ~0.6 pt max at A = 1.
+- **Tests:** rounding the integer-coordinate test document erases the watermark without the dither; with `dither=1` the leaker's operand-domain score stands out from the innocent ones but stays below the threshold; the dither's distribution and validation; M_op against the simulated operand-domain spread.

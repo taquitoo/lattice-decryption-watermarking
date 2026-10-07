@@ -95,7 +95,8 @@ ldw decrypt report.ldw --key alice.key -o alice.pdf   # client: Alice's watermar
 ldw trace store leaked.pdf                      # tracer: scores every user, accuses the leaker
 ```
 
-- `ldw trace` finds the document by an id embedded in the PDF, or by its structure if the id was stripped. `--c-max 3` also detects coalitions of up to 3 users that averaged their copies.
+- `ldw trace` finds the document by an id embedded in the PDF, or by its structure if the id was stripped. The probability of accusing any innocent user is at most `--epsilon` (default 1e-6) for a single leaker; `--c-max 3` also detects coalitions of up to 3 users that averaged their copies (with a smaller `--c-max` than the real coalition, innocent users can be accused).
+- If a document's coordinates are round numbers (many generators write `72 740 Td`), rounding a copy back to whole points removes the watermark. `ldw encrypt --dither 1` keeps the watermark in that case by adding a secret offset of up to ±0.5 pt to every coordinate, at a visible cost; with the current threshold the leaker is then accused only in long documents (see [docs/EVALUATION.md](docs/EVALUATION.md), X5).
 - For a different ring size, run `ldw init store --n 16384`, which recalibrates Δ.
 - Every payload is signed by the broadcaster, and `ldw decrypt` refuses a payload whose signature doesn't match the broadcaster key in the user's credential.
 - The store directory holds the master key, the signing key and every user key unencrypted, so protect it.

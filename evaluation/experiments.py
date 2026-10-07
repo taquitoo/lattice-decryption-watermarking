@@ -4,6 +4,7 @@ X1  separation: leaker and innocent scores as the number of values M grows
 X2  quantization and noise (Eq 9): the leaker's score against the threshold
 X3  averaging coalitions (Eq 10): which members are caught as c grows
 X4  real PDF (PIC.pdf): attacks applied to the decrypted file itself
+X5  grid dither: an integer-coordinate PDF rounded back to its grid
 
 Every trace accuses with AccusationThreshold (A15) and records how many
 innocent users it accused.
@@ -283,6 +284,11 @@ def pdf_attacks(store_path, users: int) -> dict | None:
             "guilty_scores": [result.scores[u] for u in guilty],
             "innocent_max": max(s for u, s in result.scores.items() if u not in guilty),
             "false_accusations": sum(u not in guilty for u in result.accused),
+            "operand_threshold": result.operand_threshold,
+            "operand_guilty_scores": [result.operand_scores[u] for u in guilty],
+            "operand_innocent_max": max(
+                s for u, s in result.operand_scores.items() if u not in guilty
+            ),
             "shift_rms": statistics.pstdev(shifts) if any(shifts) else 0.0,
             "shift_max": max(abs(s) for s in shifts),
         }
@@ -325,3 +331,118 @@ def datasets(rng_seed: int = 4) -> dict[str, list[float]]:
         out["PIC.pdf"] = pic
     out["synthetic (1 block)"] = _layout(16384, random.Random(rng_seed))
     return out
+
+
+def integer_document(pages: int = 40, lines: int = 55) -> bytes:
+    """A text document whose layout coordinates are all integers, as many
+    generators write them (`72 740 Td`, `0 -13 Td`): the case where rounding
+    a copy back to whole points recovers the original layout."""
+    import pikepdf
+
+    pdf = pikepdf.new()
+    font = pdf.make_indirect(
+        pikepdf.Dictionary(
+            Type=pikepdf.Name.Font,
+            Subtype=pikepdf.Name.Type1,
+            BaseFont=pikepdf.Name.Helvetica,
+        )
+    )
+    resources = pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=font))
+    for p in range(pages):
+        ops = [b"BT /F1 10 Tf 72 740 Td"]
+        for i in range(lines - 1):
+            indent = 18 if i % 9 == 0 else 0  # paragraph starts
+            ops.append(
+                b"(Page %d line %d of the document) Tj %d -13 Td" % (p, i, indent)
+            )
+            if indent:
+                ops.append(b"-%d 0 Td" % indent)
+        ops.append(b"(last line) Tj ET")
+        ops.append(b"BT /F1 9 Tf 1 0 0 1 300 40 Tm (%d) Tj ET" % (p + 1))
+        page = pikepdf.Dictionary(
+            Type=pikepdf.Name.Page,
+            MediaBox=[0, 0, 612, 792],
+            Resources=resources,
+            Contents=pdf.make_stream(b"\n".join(ops)),
+        )
+        pdf.pages.append(pikepdf.Page(page))
+    out = io.BytesIO()
+    pdf.save(out)
+    return out.getvalue()
+
+
+def _round_positions(pdf_bytes: bytes, manifest: dict, step: float) -> bytes:
+    """An attacker rounds every absolute position (not the operands) to a
+    multiple of `step` points and writes the differences back."""
+    from ldw import signal
+
+    values = signal.extract(pdf_bytes, manifest)
+    return signal.inject(pdf_bytes, manifest, [_quantize(v, step, 0.0) for v in values])
+
+
+def dither(store_path, users: int, amplitudes: list[float], records: int) -> dict:
+    """X5: the grid dither (DECISIONS.md C9) against rounding to the grid of
+    an integer-coordinate document, through the whole pipeline.
+
+    Attacks on the leaker's decrypted PDF: its operands rounded to whole
+    units, and its absolute positions rounded to whole points. The visible
+    cost is the displacement of a user's copy from the clean original.
+    """
+    from ldw import Payload, Store, decrypt_document, encrypt_document, signal
+    from ldw import trace_document
+
+    store = Store.create(store_path, {})
+    ids = [f"user{j:02d}" for j in range(users)]
+    log(f"X5: {users} users")
+    for u in ids:
+        store.add_user(u)
+    credentials = store.credentials()
+    document = integer_document()
+    clean = signal.split(document)[2]
+    rows = []
+    for amplitude in amplitudes:
+        for r in range(records):
+            payload = encrypt_document(store, document, dither=amplitude)
+            payload = Payload.from_bytes(payload.to_bytes())
+            copy = decrypt_document(payload, credentials[ids[0]])
+            _, original, manifest = store.document(payload.doc_id.hex)
+            shown = signal.extract(copy, manifest)
+            shift = [a - b for a, b in zip(shown, clean)]
+            dith = [a - b for a, b in zip(original, clean)]
+            attacks = {
+                "none": copy,
+                "operands to whole units": _round_operands(copy, 0),
+                "positions to whole points": _round_positions(copy, manifest, 1.0),
+            }
+            for attack, pdf in attacks.items():
+                row = {
+                    "amplitude": amplitude,
+                    "record": r,
+                    "attack": attack,
+                    "M": len(clean),
+                    "shift_rms": statistics.pstdev(shift),
+                    "shift_max": max(abs(s) for s in shift),
+                    "dither_rms": statistics.pstdev(dith),
+                }
+                try:
+                    t = trace_document(store, pdf, doc_id=payload.doc_id.hex)
+                except ValueError as e:  # no watermark left at all
+                    row.update(erased=True, caught=False, error=str(e))
+                else:
+                    row.update(
+                        erased=False,
+                        caught=ids[0] in t.accused,
+                        false_accusations=len(set(t.accused) - {ids[0]}),
+                        absolute_margin=t.scores[ids[0]] / t.threshold,
+                        operand_margin=t.operand_scores[ids[0]] / t.operand_threshold,
+                    )
+                rows.append(row)
+            log(
+                f"X5 A={amplitude} r={r}: "
+                + ", ".join(
+                    f"{x['attack']}: {'caught' if x['caught'] else 'missed'}"
+                    for x in rows[-3:]
+                )
+                + f"; shift rms {rows[-1]['shift_rms']:.3f} max {rows[-1]['shift_max']:.3f}"
+            )
+    return {"users": users, "M": len(clean), "rows": rows}

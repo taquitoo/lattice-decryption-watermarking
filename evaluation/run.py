@@ -43,12 +43,14 @@ FULL = {
         "records": 2,
     },
     "X4": {"users": 20},
+    "X5": {"users": 20, "amplitudes": [0, 0.25, 0.5, 0.75, 1, 1.5, 2], "records": 3},
 }
 QUICK = {
     "X1": {"Ms": [64, 1024], "innocents": 5, "records": 1},
     "X2": {"deltas": [0.1, 2], "innocents": 5, "records": 1},
     "X3": {"Ms": [1024], "cs": [1, 2, 4], "innocents": 5, "records": 1},
     "X4": {"users": 4},
+    "X5": {"users": 4, "amplitudes": [0, 1], "records": 1},
 }
 
 
@@ -77,6 +79,11 @@ def main() -> None:
         shutil.rmtree(store, ignore_errors=True)
         if result is not None:
             save("X4" + suffix, result)
+    if "X5" in args.only:
+        store = RESULTS / ("X5-store" + suffix)
+        shutil.rmtree(store, ignore_errors=True)
+        save("X5" + suffix, experiments.dither(store, **sizes["X5"]))
+        shutil.rmtree(store, ignore_errors=True)
     log(f"total {time.time() - start:.0f} s")
 
 

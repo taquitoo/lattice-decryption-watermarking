@@ -242,6 +242,8 @@ def test_trace_is_independent_of_the_batch_size(store, copies):
     for r in results[1:]:
         assert r.scores == results[0].scores  # bit-identical
         assert r.threshold == results[0].threshold
+        assert r.operand_scores == results[0].operand_scores
+        assert r.operand_threshold == results[0].operand_threshold
         assert r.accused == results[0].accused == ["carol"]
 
 
@@ -273,3 +275,94 @@ def test_trace_holds_one_batch_of_keys_at_a_time(store, copies, monkeypatch):
     result = trace_document(store, copies["dave"], batch_size=1)
     assert result.accused == ["dave"]
     assert len(live) == len(USERS)
+
+
+def round_operands(pdf_bytes: bytes, decimals: int = 0) -> bytes:
+    """The leaker rewrites every Signal operand with `decimals` decimals."""
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        streams, slots = signal._walk(pdf)
+        for slot in slots:
+            ops = signal._operands(streams, slot)
+            ops[slot.operand] = signal._format(float(ops[slot.operand]), decimals)
+        signal._write_back(pdf, streams)
+        return signal._save(pdf)
+
+
+def test_rounding_to_the_original_grid_erases_the_watermark(store, copies):
+    """The test document's coordinates are integers: rounding a copy back to
+    whole units restores the original layout (C9, the open problem)."""
+    rounded = round_operands(copies["alice"])
+    try:
+        result = trace_document(store, rounded)
+    except ValueError as e:
+        assert "no watermark" in str(e)
+    else:
+        assert "alice" not in result.accused
+
+
+def test_dither_survives_rounding_to_the_original_grid(store, document):
+    payload = encrypt_document(store, document, "dithered.pdf", dither=1.0)
+    meta = store.documents()[payload.doc_id.hex]
+    assert meta["dither"] == 1.0
+    copy = decrypt_document(payload, store.credentials()["bob"])
+    # The layout moves by the dither (|d| <= 0.5 pt) plus the watermark
+    _, original, _ = store.document(payload.doc_id.hex)
+    _, _, clean = signal.split(document)
+    shifts = [a - b for a, b in zip(original, clean)]
+    assert max(abs(s) for s in shifts) <= 0.5
+    assert statistics.pstdev(shifts) == pytest.approx(1 / 12**0.5, rel=0.1)
+    # Rounding back to whole units no longer recovers the clean layout: the
+    # leaker's watermark survives in the operand domain (~0.14 here, innocent
+    # users within ~0.02), but below AccusationThreshold (~0.20), which does
+    # not narrow with the rounding noise (DECISIONS.md C9, EVALUATION.md X5)
+    result = trace_document(store, round_operands(copy), doc_id=payload.doc_id.hex)
+    others = [s for u, s in result.operand_scores.items() if u != "bob"]
+    assert result.operand_scores["bob"] > 0.1
+    assert max(abs(s) for s in others) < 0.05
+    assert result.accused == []
+
+
+def test_dither_is_validated(store, document):
+    for bad in (-0.1, 11.0):
+        with pytest.raises(ValueError):
+            encrypt_document(store, document, dither=bad)
+
+
+def test_operand_residual_is_the_chain_difference():
+    """<D^T D r, w> = <D r, D w> for the chain-difference operator D (E3)."""
+    import random
+
+    from ldw.trace import _operand_residual
+
+    rng = random.Random(5)
+    prev = [None, 0, 1, None, 3, None]
+    r = [rng.gauss(0, 1) for _ in prev]
+    w = [rng.gauss(0, 1) for _ in prev]
+    d, dtd = _operand_residual(r, prev)
+    dw, _ = _operand_residual(w, prev)
+    assert d == pytest.approx([r[0], r[1] - r[0], r[2] - r[1], r[3], r[4] - r[3], r[5]])
+    lhs = sum(a * b for a, b in zip(dtd, w))
+    assert lhs == pytest.approx(sum(a * b for a, b in zip(d, dw)))
+
+
+def test_operand_count_matches_the_operand_domain_spread():
+    """With i.i.d. watermarks, innocent operand-domain scores spread as
+    sqrt(1 / M_op), M_op = tr(D^T D)^2 / tr((D^T D)^2) (E3, A15)."""
+    import random
+    import statistics
+
+    from ldw.trace import _operand_count, _operand_residual
+
+    assert _operand_count([None] * 7) == pytest.approx(7)
+    prev = [None if i % 50 == 0 else i - 1 for i in range(1000)]  # 20 chains
+    m_op = _operand_count(prev)
+    assert m_op == pytest.approx(2 * 1000 / 3, rel=0.02)
+
+    rng = random.Random(6)
+    d, _ = _operand_residual([rng.gauss(0, 1) for _ in prev], prev)  # the leak
+    norm = sum(x * x for x in d)
+    scores = []
+    for _ in range(400):  # innocent users
+        dw, _ = _operand_residual([rng.gauss(0, 1) for _ in prev], prev)
+        scores.append(sum(a * b for a, b in zip(d, dw)) / norm)
+    assert statistics.pstdev(scores) * m_op**0.5 == pytest.approx(1, abs=0.15)

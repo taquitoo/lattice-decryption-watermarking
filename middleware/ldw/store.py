@@ -6,9 +6,9 @@
     STORE/users/<id>.key                   every user's credential (D9): the user
                                            secret key + the signature check key
     STORE/documents/<doc_id>/signal.rec    SignalRecord (e1 per block)
-    STORE/documents/<doc_id>/original.bin  original Signal, little-endian f64
+    STORE/documents/<doc_id>/original.bin  original Signal (dithered, C9), f64 LE
     STORE/documents/<doc_id>/manifest.json Signal manifest (count, offsets)
-    STORE/documents/<doc_id>/meta.json     name, creation time
+    STORE/documents/<doc_id>/meta.json     name, count, dither, creation time
 
 Blobs are not encrypted at rest; protecting the directory is the operator's job.
 """
@@ -183,6 +183,7 @@ class Store:
         original: list[float],
         manifest: dict,
         name: str,
+        dither: float = 0.0,
     ) -> None:
         d = self._doc_dir(doc_id)
         d.mkdir()
@@ -192,6 +193,7 @@ class Store:
         meta = {
             "name": name,
             "count": len(original),
+            "dither": dither,
             "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
         (d / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")

@@ -1,22 +1,23 @@
 # Evaluation
 
-Measurements of tracing against the paper's §6 bounds, at production parameters (N = 2^15, q ≈ 2^58, b = 2^10, σ_w = 0.05 pt). The experiments are in [`evaluation/`](../evaluation/README.md) (DECISIONS.md G1, G2). This report is from the run of 2026-10-12, which took 666 s on the development machine. Lattice randomness is not seeded, so a re-run gives slightly different numbers.
+Measurements of tracing against the paper's §6 bounds, at production parameters (N = 2^15, q ≈ 2^58, b = 2^10, σ_w = 0.05 pt). The experiments are in [`evaluation/`](../evaluation/README.md) (DECISIONS.md G1, G2). This report is from the runs of 2026-10-12: 666 s for X1–X4, then 97 s for X4–X5 once tracing scored two domains. Lattice randomness is not seeded, so a re-run gives slightly different numbers.
 
 Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ / ⟨w_leak, w_leak⟩ (DECISIONS.md A14). A user is accused when S_j exceeds `AccusationThreshold(M, n, ε, c_max)` = z · √(c_max/M), with z² = 2 ln(2n/ε) and ε = 10⁻⁶ (A15).
 
 - **What the threshold assumes.** Innocent scores are N(0, c/M) for an averaging coalition of up to c_max users, with no other noise. It is computed before looking at the leak, and does not adapt to it.
 - **What it guarantees.** Under that model, the probability of accusing any innocent user is at most ε. It guarantees nothing for coalitions larger than c_max, and it is not a proof: the measured spread is √((1 + 1/ℓ) c/M) ≈ √(1.125 c/M) (TODO.md, "Rigorous accusation threshold").
-- **c_max per experiment.** X1 and X2 use c_max = 1. X3 uses the true coalition size, and also records what a c_max = 1 threshold does. X4 uses the number of copies combined.
+- **c_max per experiment.** X1, X2 and X5 use c_max = 1. X3 uses the true coalition size, and also records what a c_max = 1 threshold does. X4 uses the number of copies combined.
 
 ## Summary
 
-- **No false accusation in any of the 428 traces** (21,180 innocent scores), including coalitions of up to 256 users and every attack. Given the measured spread, the whole run was expected to produce about 2·10⁻⁵ false accusations, so this cannot tell a rate of ε apart from one 10× larger. See "False accusations against ε" below.
+- **No false accusation in any of the 485 traces** (22,263 innocent scores), including coalitions of up to 256 users and every attack. Given the measured spread, the whole run was expected to produce about 2·10⁻⁵ false accusations, so this cannot tell a rate of ε apart from one 10× larger. See "False accusations against ε" below.
 - **A single leaker is caught in any document with M ≥ 64 watermarked values.** Real documents have thousands (PIC.pdf: 4,532).
 - **The closed-form predictions match the measurements** (scores, crossover points) to within a few percent.
 - **Quantization (Eq 9).** The threshold does not adapt to noise, so tracing survives a step δ only up to **δ\* = σ_w √(12 (√M/z − 1))**. That is 0.55 pt for PIC.pdf and 0.78 pt for a full block (measured: caught at 0.5 and 0.7 pt, missed at 0.6 and 0.8 pt). **Eq 9's σ_w √(12M) is 20–30× too optimistic** (11.7 pt and 22.2 pt). δ\* grows only as M^(1/4), and a quantization of about 1 pt is enough to escape this tracer.
 - **Collusion (Eq 10).** With c_max = c, half of an averaging coalition is caught at **c\* = M/z²**: ≈ 100 at M = 4,096 (58% caught at c = 96) and ≈ 410 at M = 16,384 (94% caught at c = 256). In the paper's notation, A15 has C_B = √2, and c\* is Eq 27 without its factor 4.
   - **Underestimating c_max accuses innocent users.** With c_max = 1 against a coalition of c ≥ 8, 2–33% of innocent users were accused, as predicted.
-- **Attacks on the real PDF behave as the model predicts** (X4). Rounding the operands accumulates along text-line chains. Rounding to one decimal is still traced; rounding to whole points escapes this tracer, at 1.3 pt RMS of visible damage.
+- **Attacks on the real PDF behave as the model predicts** (X4). Rounding the operands accumulates along text-line chains in the absolute domain, so the tracer also scores the operand domain (DECISIONS.md E3). Rounding to one decimal is traced in both domains. Rounding to whole points escapes this tracer, at 1.3 pt RMS of visible damage.
+- **Rounding back to the grid of round originals removes the watermark completely** when a document's coordinates are integers (X5). The opt-in dither (C9) keeps the watermark in the copy, but **with this threshold it never gets the leaker accused**: at A ≥ 0.75 pt the leaker's best score reaches only 0.5× the threshold for a 4,960-value document. Under the per-trace bound, the same experiment caught the leaker from A = 1 pt.
 
 ## X1. Separation as the document grows
 
@@ -92,24 +93,65 @@ c users average their copies (w_leak = (1/c) Σ w_k). The 50 users outside the c
 
 ## X4. Attacks on the real PDF (PIC.pdf)
 
-The whole pipeline runs at production parameters with 20 users. The leaker's decrypted PDF is attacked as a file, then traced with `trace_document`, with c_max = the number of copies combined.
+The whole pipeline runs at production parameters with 20 users. The leaker's decrypted PDF is attacked as a file, then traced with `trace_document`, with c_max = the number of copies combined. The tracer scores two domains with ε/2 each (DECISIONS.md E3):
+- the absolute positions;
+- the PDF's own operands (differences along text-line chains), with a threshold for M_op = tr(DᵀD)²/tr((DᵀD)²) values (≈ 2M/3; see "The operand domain's threshold" below).
 
-| attack | accused | leaker's score(s) | threshold | false accusations | layout shift, RMS / max |
-|---|---|---|---:|---:|---:|
-| none | the leaker | 1.000 | 0.088 | 0 | 0.050 / 0.20 pt |
-| operands rounded to 3 decimals | the leaker | 0.999 | 0.088 | 0 | 0.050 / 0.20 pt |
-| operands rounded to 2 decimals | the leaker | 0.931 | 0.088 | 0 | 0.052 / 0.20 pt |
-| operands rounded to 1 decimal | the leaker | 0.140 | 0.088 | 0 | 0.13 / 0.57 pt |
-| operands rounded to 0 decimals | nobody | 0.002 | 0.088 | 0 | 1.3 / 5.6 pt |
-| 2 copies averaged (c_max = 2) | both | 0.997, 1.003 | 0.124 | 0 | 0.035 / 0.17 pt |
-| 3 copies averaged (c_max = 3) | all 3 | 1.023, 0.985, 0.992 | 0.152 | 0 | 0.029 / 0.12 pt |
+| attack | accused | leaker: absolute (threshold) | leaker: operands (threshold) | false accusations | layout shift, RMS / max |
+|---|---|---|---|---:|---:|
+| none | the leaker | 1.000 (0.090) | 1.000 (0.110) | 0 | 0.051 / 0.24 pt |
+| operands rounded to 3 decimals | the leaker | 0.999 (0.090) | 1.000 (0.110) | 0 | 0.051 / 0.24 pt |
+| operands rounded to 2 decimals | the leaker | 0.921 (0.090) | 0.998 (0.110) | 0 | 0.053 / 0.23 pt |
+| operands rounded to 1 decimal | the leaker | 0.118 (0.090) | 0.862 (0.110) | 0 | 0.15 / 0.69 pt |
+| operands rounded to 0 decimals | nobody | 0.001 (0.090) | 0.078 (0.110) | 0 | 1.3 / 6.1 pt |
+| 2 copies averaged (c_max = 2) | both | 1.010, 0.990 (0.127) | 1.028, 0.972 (0.156) | 0 | 0.035 / 0.15 pt |
+| 3 copies averaged (c_max = 3) | all 3 | 0.980, 1.035, 0.985 (0.155) | 1.016, 1.010, 0.974 (0.191) | 0 | 0.029 / 0.13 pt |
 
 - **Averaging** works through real PDFs exactly as at the value level. It even makes the layout *more* accurate (σ_w/√c), and still names every member.
-- **Rounding the operands** is harsher than rounding absolute positions (X2), for both sides: a `Td` operand is a relative move, so rounding it to 0.1 pt leaves a per-line error that accumulates down each text block (C8).
-  - At one decimal, the RMS shift is 0.13 pt. Rounding absolute positions to 0.1 pt would give √(σ_w² + 0.1²/12) ≈ 0.058 pt.
-  - The leaker's score drops to 0.14, still 1.6× the threshold.
-  - Rounding to whole points erases the watermark as far as this tracer can see, but only by moving text by 1.3 pt RMS and up to 5.6 pt: visibly broken typesetting.
-- **Grids.** PIC.pdf (LaTeX) stores almost no integer coordinates (0.04%), so the aligned-grid attack does not apply to it. Documents from generators that write integer coordinates are the open case.
+- **Rounding the operands hurts the absolute domain more than rounding absolute positions does** (X2). A `Td` operand is a relative move, so its rounding error accumulates down each text block (C8), and the absolute residual becomes a random walk.
+  - At one decimal, the leaker's absolute score falls to 0.12, just above its threshold. In the operand domain the same rounding is only independent noise per operand, and the leaker scores 0.86, 7.8× its threshold.
+  - At whole units, the leaker's operand score (0.078) is still 10× the largest innocent one (0.008), but it stays below the threshold (0.110). The fixed threshold does not narrow with the noise (X2), while the per-trace bound did and caught this copy. The attacker's copy is visibly broken anyway: lines moved by 1.3 pt RMS, up to 6.1 pt.
+- **Grids.** PIC.pdf (LaTeX) stores almost no integer coordinates (0.04%), so rounding to whole units does not restore its original layout. Documents whose coordinates are round numbers are the case of X5.
+
+## X5. Rounding back to the grid of round originals, and the dither
+
+![X5](evaluation/x5-dither.png)
+
+Many generators write integer coordinates (`72 740 Td`, `0 -13 Td`). Rounding a copy of such a document back to whole units restores the clean original exactly, since |w| < 0.5 pt. The watermark is not degraded but removed, and the δ ≈ 1 pt this needs is far below Eq 9's assumption of a grid unrelated to the originals.
+
+The opt-in dither (DECISIONS.md C9) adds a secret offset d ~ U(−A/2, A/2) to every coordinate before encryption, the same for all users. The published layout is then no longer on any grid the attacker knows; the store keeps the dithered layout as the original.
+
+The setup is a generated 40-page document with integer coordinates only (M = 4,960), 20 users, and 3 encryptions per width A, through the whole pipeline with c_max = 1. There are two attacks on the leaker's PDF:
+- its operands rounded to whole units;
+- its absolute positions rounded to whole points, with the differences written back.
+
+| A (pt) | operands rounded: caught | positions rounded: caught | margin, operands attack (absolute / operands domain) | margin, positions attack (absolute / operands domain) | shift RMS / max (pt) |
+|---:|---|---|---|---|---:|
+| 0 | erased (copy = original) | erased | — | — | 0.050 / 0.23 |
+| 0.25 | 0 / 3 | 0 / 3 | 0.06–0.22 / 0.10–0.16 | 0.06–0.22 / 0.10–0.16 | 0.088 / 0.34 |
+| 0.5 | 0 / 3 | 0 / 3 | 0.03–0.04 / 0.21–0.29 | ≤ 0.07 / ≤ 0.09 | 0.15 / 0.43 |
+| 0.75 | 0 / 3 | 0 / 3 | 0.01–0.02 / 0.50–0.57 | ≤ 0.06 / ≤ 0.06 | 0.22 / 0.55 |
+| 1 | 0 / 3 | 0 / 3 | 0.01–0.02 / 0.52–0.55 | 0.33–0.40 / 0.27–0.33 | 0.29 / 0.64 |
+| 1.5 | 0 / 3 | 0 / 3 | 0.01 / 0.50–0.54 | 0.37–0.39 / 0.30–0.35 | 0.44 / 0.90 |
+| 2 | 0 / 3 | 0 / 3 | 0.01–0.03 / 0.49–0.55 | 0.32–0.38 / 0.25–0.29 | 0.58 / 1.15 |
+
+The margin is the leaker's score divided by the threshold. Without an attack the leaker is caught with margins of 11.7 (absolute) and 9.5 (operands) at every A. No innocent user was accused in any run.
+
+- **Without the dither, rounding to the grid removes the watermark completely.** The attacked copy is identical to the original, and the tracer reports that the copy carries no watermark.
+- **The dither keeps the watermark, but not enough for this threshold.** The width needed follows subtractive-dither theory: only once A covers a whole grid cell is the rounding error independent of the watermark, and the attack then behaves like X2's unrelated grid at δ = 1 pt.
+  - Against operand rounding, the operand-domain dither d_i − d_{i−1} (triangular, width 2A) suffices from A = 0.75 pt.
+  - Against rounding absolute positions, the dither itself must cover the cell: A ≥ 1 pt.
+  - But δ = 1 pt is beyond δ\* for this M (X2: about 0.55 pt). The leaker's best margin levels off at about 0.5, and nobody is accused.
+  - The margin grows as √M. Catching the leaker would take about 4× more values for operand rounding (≈ 18,000 for this layout) and 7× more for position rounding.
+  - With the per-trace bound (not adopted; TODO.md, "Rigorous accusation threshold"), the same experiment caught both attacks from A = 1 pt with margins 1.9–2.9×, because that threshold narrows with the attacker's noise.
+- **The price is paid by every copy.** With A = 1 pt, coordinates move by 0.29 pt RMS and up to about 0.6 pt from their original positions: six times the watermark's σ_w, and beyond Eq 12's 0.15 pt envelope.
+  - The dither moves whole lines and text blocks (`Td`, `Tm`, `cm` translations). Glyph spacing within a line (kerning, `TJ`) is untouched, so the kerning argument behind Eq 12 does not apply directly.
+  - Lines and margins still become visibly less regular at A = 1 pt.
+- **So the dither stays opt-in and off by default** (DECISIONS.md C9). With the a-priori threshold it turns a complete erasure into a weak, sub-threshold trace; it becomes effective only for very long documents or with a threshold that adapts to the leak.
+
+## The operand domain's threshold
+
+`AccusationThreshold` takes the number of independent values M. In the operand domain, the scores are ⟨D r, D w_j⟩ / ⟨D r, D r⟩, and with i.i.d. watermark values an innocent score spreads as √(c/M_op), where M_op = tr(DᵀD)² / tr((DᵀD)²). Long chains give M_op ≈ 2M/3 (DᵀD is tridiagonal with 2 on the diagonal). Using M itself would underestimate the operand-domain spread by about √1.5 and multiply the false-accusation probability by about 500 (n = 20, ε = 10⁻⁶). The tracer therefore passes ⌊M_op⌋, and a unit test checks the spread on simulated chains.
 
 ## False accusations against ε
 
@@ -123,13 +165,13 @@ The threshold assumes an innocent spread of √(c/M); √(1.125 c/M) is measured
 
 - **If the scores are Gaussian**, the bound still holds with the measured spread (2.6·10⁻⁷ < ε), thanks to the slack between the Chernoff tail and the true Gaussian tail.
 - **As a proof it does not**: the Chernoff form with the measured spread exceeds ε by about 8×. In general the overshoot is up to (2n/ε)^0.11.
-- **The run cannot tell these apart.** With the measured spread, its 21,180 innocent scores were expected to produce about 2·10⁻⁵ false accusations in total, and 0 were observed. A calibration at ε = 10⁻² and 10⁻³ over many more scores would show whether the threshold holds.
+- **The run cannot tell these apart.** With the measured spread, its 22,263 innocent scores were expected to produce about 2·10⁻⁵ false accusations in total, and 0 were observed. A calibration at ε = 10⁻² and 10⁻³ over many more scores would show whether the threshold holds.
 - **c_max matters much more than the 6%.** A wrong c_max turns the bound into tens of percent of innocent users accused (X3).
 
 ## Reproducing
 
 ```bash
-uv run python evaluation/run.py       # ~11 min at production parameters
+uv run python evaluation/run.py       # ~13 min at production parameters
 uv run python evaluation/figures.py   # regenerates docs/evaluation/*.png
 ```
 

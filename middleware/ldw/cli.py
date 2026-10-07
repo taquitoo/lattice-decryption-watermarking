@@ -34,7 +34,9 @@ def _add_user(args) -> None:
 
 def _encrypt(args) -> None:
     source = Path(args.pdf)
-    payload = encrypt_document(Store(args.store), source.read_bytes(), source.name)
+    payload = encrypt_document(
+        Store(args.store), source.read_bytes(), source.name, dither=args.dither
+    )
     Path(args.output).write_bytes(payload.to_bytes())
     print(f"Document {payload.doc_id.hex}: payload written to {args.output}")
 
@@ -56,11 +58,26 @@ def _trace(args) -> None:
     )
     print(f"Document {result.doc_id}, {result.coordinates} layout values")
     print(
-        f"Threshold {result.threshold:.4f} (epsilon={args.epsilon}, c_max={args.c_max})"
+        f"P[any innocent user accused] <= {args.epsilon} "
+        f"for coalitions of up to {args.c_max} users"
     )
-    for user, score in sorted(result.scores.items(), key=lambda x: -x[1]):
-        mark = "  ACCUSED" if user in result.accused else ""
-        print(f"  {user:<20} {score:+.4f}{mark}")
+    if result.operand_scores is None:
+        print(f"  {'user':<20} {'score':>8}  (threshold {result.threshold:.4f})")
+        for user, score in sorted(result.scores.items(), key=lambda x: -x[1]):
+            mark = "  ACCUSED" if user in result.accused else ""
+            print(f"  {user:<20} {score:+.4f}{mark}")
+    else:
+        print(
+            f"  {'user':<20} {'absolute':>9} {'operands':>9}"
+            f"   (thresholds {result.threshold:.4f}, "
+            f"{result.operand_threshold:.4f})"
+        )
+        for user in sorted(result.scores, key=lambda u: -result.scores[u]):
+            mark = "  ACCUSED" if user in result.accused else ""
+            print(
+                f"  {user:<20} {result.scores[user]:+9.4f} "
+                f"{result.operand_scores[user]:+9.4f}{mark}"
+            )
     if not result.accused:
         print("No user accused.")
 
@@ -95,6 +112,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("store")
     p.add_argument("pdf")
     p.add_argument("-o", "--output", required=True)
+    p.add_argument(
+        "--dither",
+        type=float,
+        default=0.0,
+        metavar="PT",
+        help="secret per-coordinate offset width in points against rounding "
+        "to the original grid (default 0: off; see DECISIONS.md C9)",
+    )
     p.set_defaults(func=_encrypt)
 
     p = sub.add_parser("decrypt", help="decrypt a payload with a user key")

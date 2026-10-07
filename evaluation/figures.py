@@ -167,11 +167,50 @@ def collusion() -> None:
     plt.close(fig)
 
 
+def dither() -> None:
+    data = load("X5")
+    rows = data["rows"]
+    fig, (left, right) = plt.subplots(1, 2, figsize=(12.8, 3.8))
+    for i, attack in enumerate(
+        ["operands to whole units", "positions to whole points"]
+    ):
+        sub = [r for r in rows if r["attack"] == attack]
+        for r in sub:
+            best = 0.0
+            if not r["erased"]:
+                best = max(r["absolute_margin"], r["operand_margin"])
+            r["best"] = max(best, 1e-2)
+        xs, ys = _mean_by(sub, "amplitude", "best")
+        left.plot(xs, ys, marker="o", color=SERIES[i], label=f"leaker {attack}")
+    left.axhline(1, color=INK_2, linestyle="--", linewidth=1.5, label="threshold")
+    left.set_yscale("log")
+    left.set_ylim(0.01, 10)
+    left.set_xlabel("dither width A (pt)")
+    left.set_ylabel("leaker's best score / threshold")
+    left.set_title(f"X5. Rounding an integer-coordinate PDF, M = {data['M']:,}")
+    left.legend(loc="lower right")
+    sub = [r for r in rows if r["attack"] == "none"]
+    xs, rms = _mean_by(sub, "amplitude", "shift_rms")
+    _, worst = _mean_by(sub, "amplitude", "shift_max")
+    right.plot(xs, worst, marker="o", color=SERIES[1], label="largest shift")
+    right.plot(xs, rms, marker="o", color=SERIES[0], label="RMS shift")
+    right.axhline(0.15, color=MUTED, linewidth=1)
+    right.text(0, 0.16, "0.15 pt (Eq 12)", color=INK_2, fontsize=8, va="bottom")
+    right.set_xlabel("dither width A (pt)")
+    right.set_ylabel("displacement from the clean layout (pt)")
+    right.set_title("X5. What every user's copy pays")
+    right.legend(loc="upper left")
+    fig.tight_layout()
+    fig.savefig(FIGURES / "x5-dither.png", dpi=160)
+    plt.close(fig)
+
+
 def main() -> None:
     FIGURES.mkdir(parents=True, exist_ok=True)
     separation()
     quantization()
     collusion()
+    dither()
     print(f"figures in {FIGURES}")
 
 

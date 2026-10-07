@@ -184,6 +184,13 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Why:** With per-operand encoding, each `Td` gets independent noise and line i lands at its position plus n₁ + … + n_i: a random walk of σ_w·√i (≈ 0.35–0.6 pt after 50 lines, measured 0.38 pt σ in the first test run). Absolute encoding gives every line an error of σ_w (σ_w·√2 with a noisy `Tm` anchor) and every gap σ_w·√2, with no accumulation. Security is unchanged: the user sees value + own noise either way, and converting between absolute and relative is public arithmetic; tracing uses the same M independent values, so the §6 bounds still apply.
 - **Alternatives:** Per-operand (relative) encoding, accepting the drift (gaps perturbed by only σ_w, but absolute positions off by up to ~1–1.5 pt (3σ) at the bottom of long blocks). Leaving `Td` in the Syntax (no drift, but most text-heavy documents would lose most of their Signal).
 
+### C9. Optional secret grid dither against rounding to round originals *(2026-10-07; default open)*
+- **Decision:** `encrypt_document(..., dither=A)` and `ldw encrypt --dither A` add a secret offset d ~ U(−A/2, A/2) pt (from the system CSPRNG) to every Signal value before encryption. The store keeps m + d as the original (and `dither` in `meta.json`), so tracing is unchanged; d itself is never stored. A is limited to [0, 10] pt. **The default is 0 (off) until the user decides**, with the measurements of EVALUATION.md X5.
+- **Why:** When a document's coordinates are integers (common: `72 740 Td`, `0 -13 Td`), rounding a copy back to whole units restores the clean original exactly (|w| < 0.5 pt) and removes the watermark; Eq 9 assumes a grid unrelated to the originals. With A ≥ 1 pt (one grid cell), the rounding error becomes independent of the watermark (subtractive dither), and the attack degrades to X2's unrelated grid at δ = 1 pt. A = 0.75 pt suffices against operand rounding only (the operand-domain dither d_i − d_{i−1} is twice as wide).
+- **Limitation (2026-10-12):** with `AccusationThreshold` (A15), which does not narrow when the attacker adds noise, δ = 1 pt is beyond what tracing survives for ordinary document sizes (δ\* ≈ 0.55 pt at M ≈ 4,500, growing as M^(1/4); EVALUATION.md X2). Measured on a 4,960-value integer document (X5), the dither keeps the watermark (the leaker's score is ~10× the largest innocent one) but reaches only 0.5× the threshold against operand rounding and 0.35× against position rounding, so nobody is accused; the margin grows as √M. The dither was designed with the per-trace bound (TODO.md, "Rigorous accusation threshold"), under which the same attacks were caught from A = 1 pt (margins 1.9–2.9×). It is kept: it turns a complete erasure into a measurable trace, and becomes effective for long documents or with an adaptive threshold.
+- **Cost:** every copy moves by d as well: 0.29 pt RMS and up to ~0.7 pt at A = 1 (σ_w alone: 0.05 / 0.24 pt). The shift applies to line and block positions, not to glyph spacing within a line.
+- **Alternatives:** Always on with A = 1 pt (protects integer-coordinate documents, but every document pays the visible shift, including LaTeX output that does not need it). On only when the document's coordinates look gridded (automatic, but an attacker's grid need not be the one detected: 0.5 pt, 1/72 in). Dither only in the operand domain (independent noise per `Td` would accumulate down text blocks, C8). Larger σ_w instead (the watermark itself would have to exceed 0.5 pt, breaking Eq 12 for everyone). Leaving such documents unprotected (the attack is free and complete).
+
 ---
 
 ## D. Payload, keys and storage
@@ -242,6 +249,11 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Why:** Matches §6's model directly; print-and-scan needs coordinate estimation from images, a separate research problem.
 - **Alternatives (later, `TODO.md`):** Estimating positions from rendered or scanned pages.
 
+### E3. Score a leak in two domains: absolute positions and PDF operands *(implementer's choice, 2026-10-07)*
+- **Decision:** `trace_document` scores the residual twice: as absolute positions (what the Signal encodes, C8) and in the operand domain, D r with (D r)_i = r_i − r_prev(i) along each text-line chain, i.e. the PDF's own `Td` operands in points. Each domain gets ε/2; a user above either threshold is accused. The operand-domain score is computed by the engine on the residual Dᵀ D r (⟨Dᵀ D r, w_j⟩ = ⟨D r, D w_j⟩) and rescaled by ‖Dᵀ D r‖² / ‖D r‖² so that a leaker scores ≈ 1. Its threshold is `AccusationThreshold(M_op, n, ε/2, c_max)` with M_op = ⌊tr(DᵀD)² / tr((DᵀD)²)⌋, the number of values that gives an innocent operand-domain score the spread √(c/M_op) under A15's i.i.d. model (≈ 2M/3 for long chains; M would underestimate the spread by ~√1.5). Documents without chains use one domain with all of ε.
+- **Why:** An attacker edits the file, so noise lands in the operand domain. Rounding `Td` operands adds independent noise per operand, which accumulates down every text block in the absolute domain (a random walk): in X4, rounding PIC.pdf's operands to one decimal leaves the leaker at 1.3× the absolute-domain threshold but 7.8× the operand-domain one, and at whole units the operand score is still 10× the largest innocent one (0.078 vs 0.008), though below its threshold (0.110). Conversely, edits to absolute positions (X2) are best seen in the absolute domain. Splitting ε costs little: the thresholds grow by √(ln(4n/ε)/ln(2n/ε)) ≈ 2%.
+- **Alternatives:** Absolute domain only (misses operand rounding, the most natural file-level attack). Operand domain only (differencing doubles the watermark's variance per value but also the independent noise, and loses to absolute-position edits). Combining the two scores into one statistic (a weighted sum needs the attack's noise model, which the tracer does not know).
+
 ---
 
 ## F. Environment and distribution *(2026-10-02)*
@@ -292,7 +304,7 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 ---
 
 ## Open decisions (to be taken)
-- How to resist rounding to the original grid: when original coordinates are integers (common), rounding every coordinate to 1 pt removes the whole watermark, far below the δ of Eq 9. A secret sub-point dither added by the broadcaster is one candidate (see `TODO.md`).
+- The default dither width (C9): 0 (off, current), or e.g. 1 pt for every document or only for documents with gridded coordinates. Measurements in EVALUATION.md X5; with the a-priori threshold the dither does not get the leaker accused at ordinary document sizes (C9, limitation).
 - Untrusted-input limits for payloads and blobs (see `TODO.md`, "Hostile blob allocations").
 - Thread policy and parallelism (A19, A21).
 - Whether to watermark `TJ` kerning or annotations later (C1, C5).
