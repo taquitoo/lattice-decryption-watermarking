@@ -473,9 +473,9 @@ watermark of Section~6.3 and is covered by it.
 - **§8.2, add the three normalizations** that make σ_w hold on the page: values are converted to page points with the scale of the current transformation (a `Td` in a 12-pt text space would otherwise move by 0.6 pt) (C2); values beyond ±1024 pt get a coarse offset stored in the encrypted Syntax (C3); and each `Td` is encrypted as the line's absolute position within its text block, the client writing back differences, so the noise does not accumulate down the block (C8).
 - **§8.3, add:** the broadcaster signs the payload (item 7); the payload carries the engine parameters and a document identifier; optionally the dither of Section 6.2.
 - **§8.4, steps 1 and 3:** the client verifies the signature first, using the verification key bundled with its user key; it writes coordinates rounded to a fixed 10⁻⁶ pt step (item 8).
-- **§8.4, tracing:** the tracer finds the document by its embedded identifier or by the structure of the leaked file, scores both domains (item 16) and accuses with the threshold of item 12 for a coalition size the operator declares (`--c-max`).
+- **§8.4, tracing:** the tracer recognizes the document by a fingerprint of the leaked file's layout structure, with no marker in the PDF (tracing against each stored document that shares it), scores both domains (item 16) and accuses with the threshold of item 12 for a coalition size the operator declares (`--c-max`).
 
-**Evidence:** DECISIONS.md C1–C9, D1–D9, E3; `middleware/ldw/`.
+**Evidence:** DECISIONS.md C1–C9, D1–D9 (D5: the fingerprint), E3; `middleware/ldw/`.
 
 ## 26. §2.4, CKKS background [Clarify]
 

@@ -32,7 +32,7 @@ Fix (better than Bernstein): condition on what the tracer knows. Given `e1` (the
 - Paper: Eq 25 can then become this explicit bound, with no unspecified C_B.
 ### Review and improve the tests
 The tests were split into module tests (DECISIONS.md F6), but not yet reviewed as a whole. Review them, for example:
-- **Coverage:** measure it (gcov for the engine, coverage.py for the middleware) and fill the gaps; e.g. the hostile-payload paths in `payload.py`, `find_document` ambiguity, Form XObjects drawn at several scales.
+- **Coverage:** measure it (gcov for the engine, coverage.py for the middleware) and fill the gaps; e.g. the hostile-payload paths in `payload.py`, candidate tracing with more than one accusing document, Form XObjects drawn at several scales.
 - **Statistical checks:** OpenFHE's randomness is not seeded; two flaky checks were found so far (a max-shift bound and the key-path padding slots). Audit every statistical assertion for its failure rate and document it.
 - **Private internals:** several tests and X4/X5 use `signal._walk`, `_operands`, `_format`, `_write_back`; consider a small public API for rewriting Signal operands.
 - **A test framework for C++** (Catch2 or GoogleTest), if test cases and filtering are wanted beyond one executable per area.
@@ -47,6 +47,9 @@ X3 reports the fraction of members caught and the lowest member score, but `eval
 - `TJ` kerning, annotation appearance streams and path coordinates are not watermarked (C1, C5).
 - Text drawn with `T*`, `'` and `"` after a `TD` moves by the exact leading, so those lines carry only the noise of the operands before them.
 - Test on real-world PDFs from several generators (LaTeX, Word, browsers, scanners with OCR layers).
+
+### The protection is still detectable from the content streams
+Protected PDFs no longer carry `/LDWDocID` (DECISIONS.md D5), but the watermarked coordinates themselves give the protection away: they are written with a step of 10⁻⁶–10⁻⁵ pt (C7), i.e. 6 decimals in unscaled spaces (`72.023718 739.966035 Td`), unlike typical generator output (`72 740 Td`, or 2–4 decimals). Removing the id raises the bar for noticing, but anyone who opens a content stream sees it. Hiding it would need a write precision that mimics the generator (bounded below by C7's security invariant), so this is a trade-off to study, not a quick fix.
 
 ### Hostile inputs (residual)
 - `LoadTagged` turns impossible declared sizes (`std::bad_alloc`, `std::length_error`) into `std::invalid_argument`. A blob that declares a size that is huge but still allocatable can still cause a memory spike before it fails. The fix would be to check declared sizes against the blob's byte length before allocating.
@@ -147,3 +150,10 @@ The user asked to refactor the monolithic tests into module tests (DECISIONS.md 
 The user asked to validate two suspected inaccuracies; both held up.
 - **The threshold has no margin for guilty users.** The docs said coalition members are caught "while the threshold is below 1"; that only puts their *mean* score above it. Derived: a member's score spreads around 1 with variance (1 + 1/ℓ)(c − 1)/M, about the innocent spread, so every member is caught only while the threshold is at most 1/2 (c ≤ c*/4, Eq 26's margin); for an exact average the members' scores sum to c, so below 1 at least one is accused. Checked with a numpy model (25% of members caught at c*, 100% at c*/4) and the engine at N = 2048 (one member of 96 missed at threshold 0.68). Recorded in DECISIONS.md A14 ("Guilty users"; A15 itself unchanged); CLAUDE.md, README, EVALUATION.md X3, `engine.hpp` and `end_to_end.cpp` comments corrected; follow-up task "Measure coalition detection near both bounds".
 - **§2.5 describes the other MP12 variant.** It describes the statistical instantiation (uniform Ā, Leftover Hash Lemma); OpenFHE v1.5.1's `TrapdoorGen` builds the computational one, a = [1, â | g − (â r + e)], so Ā = [1, â], R = [e; r], pseudorandom by Ring-LWE; that Ā is the "+2" of ℓ = k + 2. Recorded as PAPER_CORRECTIONS.md item 28.
+
+### Structural fingerprint replaces the embedded document id (2026-10-09, `feature/shape-fingerprint`)
+Protected PDFs carried the document id as `/LDWDocID` (visible, trusted unchecked, and the count fallback could not separate documents with equal counts). How it was replaced (DECISIONS.md D5, revised):
+- **Fingerprint.** `signal.fingerprint` hashes the walk's shape (stream index, operator, operand index, k, chain link per slot); `signal.read` returns fingerprint, positions and chains from one walk, and `extract` uses it. `split` lost its `doc_id` parameter; `DOC_ID_KEY` and `document_id` are gone.
+- **Store and broadcaster.** `encrypt_document` stores `{"format": 1, "shape": …}` in `meta.json`; `Store.fingerprints()` rejects documents without a current fingerprint (re-encrypt).
+- **Tracing.** `find_document` returns every stored document with the leak's fingerprint; `trace_document` traces each at ε/k (the user's choice, so the bound still holds over all k traces) and returns the accusing one, `NoAccusation` (with the candidates and per-candidate results) when none accuses, or an error asking for `--doc-id` when several do. `TraceResult.candidates` lists the matches; the CLI prints both cases.
+- **Tests.** Fingerprint equal for original, Syntax and every copy; robust to metadata removal and re-saving (linearized, object streams) and to an inserted `q Q` (the edited copy still traces); different for same-count documents (operator, k, chain links); the same PDF encrypted twice traced to the right document and user; `NoAccusation` for an unrelated layout; a file of another structure rejected; stores without a current fingerprint rejected; no id anywhere in a protected copy; candidate traces share ε. 70 tests pass; `evaluation/run.py --quick --only X4 X5` still runs.

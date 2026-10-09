@@ -46,7 +46,7 @@ def encrypt_document(
     pk = store.public_key
     doc_id = uuid.uuid4()
 
-    syntax_pdf, manifest, values = signal.split(pdf_bytes, doc_id=doc_id.hex)
+    syntax_pdf, manifest, values = signal.split(pdf_bytes)
     if not values:
         raise ValueError("the document has no layout coordinates to watermark")
     if dither > 0:
@@ -74,5 +74,6 @@ def encrypt_document(
         payload.associated_data(),
     )
     payload.sign(store.signing_key)
-    store.add_document(doc_id.hex, record, values, manifest, name, dither)
+    fingerprint = signal.fingerprint(syntax_pdf)  # = the original's (D5)
+    store.add_document(doc_id.hex, record, values, manifest, name, fingerprint, dither)
     return payload

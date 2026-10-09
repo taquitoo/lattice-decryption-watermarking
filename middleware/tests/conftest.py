@@ -125,3 +125,48 @@ def round_operands(pdf_bytes: bytes, decimals: int = 0) -> bytes:
             ops[slot.operand] = signal._format(float(ops[slot.operand]), decimals)
         signal._write_back(pdf, streams)
         return signal._save(pdf)
+
+
+def resave_stripped(pdf_bytes: bytes) -> bytes:
+    """Delete the metadata and re-save linearized with object streams."""
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        if "/Info" in pdf.trailer:
+            del pdf.trailer.Info
+        if "/Metadata" in pdf.Root:
+            del pdf.Root.Metadata
+        out = io.BytesIO()
+        pdf.save(
+            out,
+            linearize=True,
+            object_stream_mode=pikepdf.ObjectStreamMode.generate,
+        )
+        return out.getvalue()
+
+
+def insert_noop(pdf_bytes: bytes) -> bytes:
+    """Prepend an invisible "q Q" to the first page's content stream."""
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        page = pdf.pages[0]
+        instructions = list(pikepdf.parse_content_stream(page))
+        noop = [
+            pikepdf.ContentStreamInstruction([], pikepdf.Operator("q")),
+            pikepdf.ContentStreamInstruction([], pikepdf.Operator("Q")),
+        ]
+        data = pikepdf.unparse_content_stream(noop + instructions)
+        page.obj.Contents = pdf.make_stream(data)
+        out = io.BytesIO()
+        pdf.save(out)
+        return out.getvalue()
+
+
+def uncompressed(pdf_bytes: bytes) -> bytes:
+    """The PDF with every stream and object written in plain text."""
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        out = io.BytesIO()
+        pdf.save(
+            out,
+            compress_streams=False,
+            stream_decode_level=pikepdf.StreamDecodeLevel.all,
+            object_stream_mode=pikepdf.ObjectStreamMode.disable,
+        )
+        return out.getvalue()

@@ -23,10 +23,17 @@ independent noise to every position, and the client writes back differences.
 
 Range (C3): values with |p| > OFFSET_STEP get a coarse offset o, a multiple of
 OFFSET_STEP, kept in the manifest; the Signal carries p - o.
+
+Fingerprint (D5): a hash of the traversal's shape (which operand of which
+operator in which stream, with its unit k and its chain link). It is the same
+for the original, the Syntax PDF and every user's copy, and it covers exactly
+what extraction depends on, so the tracer can recognize a leaked document
+without any marker in the file.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import math
@@ -36,6 +43,8 @@ from decimal import Decimal
 import pikepdf
 
 MANIFEST_FORMAT = 1
+# Version of the fingerprint's definition; stored next to each fingerprint
+FINGERPRINT_FORMAT = 1
 OFFSET_STEP = 1024.0
 # Rounding step of each written watermarked value, in page points (DECISIONS.md
 # C7). A security invariant, not only a size choice: a published copy is an
@@ -47,8 +56,6 @@ OFFSET_STEP = 1024.0
 WRITE_STEP = 1e-6
 # Lower bound the step must never go below (tested)
 MIN_SAFE_STEP = 1e-9
-# Info dictionary key holding the document id (DECISIONS.md D5)
-DOC_ID_KEY = "/LDWDocID"
 
 _IDENTITY = (1.0, 0.0, 0.0, 1.0)
 
@@ -262,12 +269,58 @@ def _offsets(manifest: dict, count: int) -> list[float]:
     return offsets
 
 
-def split(pdf_bytes: bytes, doc_id: str | None = None):
+def _fingerprint(streams: list[_Stream], slots: list[_Slot]) -> str:
+    """SHA-256 (hex) of the walk's shape: for each slot in order, its stream
+    index, operator, operand index, unit k and chain link. Nothing else in the
+    file enters it: no operand values (the watermark lives there), no
+    instruction positions (an inserted no-op must not change it)."""
+    h = hashlib.sha256()
+    for slot in slots:
+        operator = streams[slot.stream].instructions[slot.instruction][1]
+        prev = "-" if slot.prev is None else slot.prev
+        h.update(
+            f"{slot.stream} {operator} {slot.operand} {slot.k:.9g} {prev}\n".encode()
+        )
+    return h.hexdigest()
+
+
+def fingerprint(pdf_bytes: bytes) -> str:
+    """The structural fingerprint of a PDF (format FINGERPRINT_FORMAT)."""
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        return _fingerprint(*_walk(pdf))
+
+
+@dataclass(frozen=True)
+class Layout:
+    """What the tracer needs from a leaked PDF, from a single walk."""
+
+    fingerprint: str
+    positions: list[float]  # each value in page points (no coarse offsets)
+    chains: list[int | None]  # as chains()
+
+    def signal(self, manifest: dict) -> list[float]:
+        """The Signal (p - o per value) for a stored document's manifest."""
+        offsets = _offsets(manifest, len(self.positions))
+        return [p - o for p, o in zip(self.positions, offsets)]
+
+
+def read(pdf_bytes: bytes) -> Layout:
+    """Fingerprint, positions and chains of a PDF, parsing it once."""
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        streams, slots = _walk(pdf)
+        return Layout(
+            _fingerprint(streams, slots),
+            _positions(streams, slots),
+            [slot.prev for slot in slots],
+        )
+
+
+def split(pdf_bytes: bytes):
     """Split a PDF into (syntax_pdf, manifest, signal).
 
-    syntax_pdf has every Signal operand replaced by 0 (and the document id in
-    its Info dictionary when given); signal is the list of normalized values
-    p - o, and manifest records their count and the coarse offsets o.
+    syntax_pdf has every Signal operand replaced by 0; signal is the list of
+    normalized values p - o, and manifest records their count and the coarse
+    offsets o.
     """
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
         streams, slots = _walk(pdf)
@@ -281,8 +334,6 @@ def split(pdf_bytes: bytes, doc_id: str | None = None):
         for slot in slots:
             _operands(streams, slot)[slot.operand] = 0
         _write_back(pdf, streams)
-        if doc_id is not None:
-            pdf.docinfo[DOC_ID_KEY] = doc_id
         manifest = {"format": MANIFEST_FORMAT, "count": len(slots), "offsets": offsets}
         return _save(pdf), manifest, signal
 
@@ -310,10 +361,7 @@ def inject(syntax_pdf: bytes, manifest: dict, signal: list[float]) -> bytes:
 
 def extract(pdf_bytes: bytes, manifest: dict) -> list[float]:
     """Read the Signal (p - o per value) back out of a decrypted or leaked PDF."""
-    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
-        streams, slots = _walk(pdf)
-        offsets = _offsets(manifest, len(slots))
-        return [p - o for p, o in zip(_positions(streams, slots), offsets)]
+    return read(pdf_bytes).signal(manifest)
 
 
 def chains(pdf_bytes: bytes) -> list[int | None]:
@@ -328,13 +376,6 @@ def count(pdf_bytes: bytes) -> int:
     """Number of Signal values the traversal finds in a PDF."""
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
         return len(_walk(pdf)[1])
-
-
-def document_id(pdf_bytes: bytes) -> str | None:
-    """The document id from the Info dictionary, if present."""
-    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
-        value = pdf.docinfo.get(DOC_ID_KEY)
-        return str(value) if value is not None else None
 
 
 def dump_manifest(manifest: dict) -> bytes:

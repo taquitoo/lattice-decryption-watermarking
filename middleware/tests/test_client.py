@@ -1,12 +1,14 @@
 """Client decryption: exact Syntax, a small watermark, per-user copies, wrong
 keys rejected (paper §5.2)."""
 
+import io
 import statistics
 
+import pikepdf
 import pymupdf
 import pytest
 
-from conftest import SMALL_CONFIG, USERS, word_origins
+from conftest import SMALL_CONFIG, USERS, uncompressed, word_origins
 from ldw import (
     Credential,
     Store,
@@ -22,6 +24,23 @@ def test_syntax_is_recovered_exactly(document, copies):
         with pymupdf.open(stream=pdf) as copy:
             assert [p.get_text() for p in copy] == text
             assert [[f[1:] for f in p.get_fonts()] for p in copy] == fonts
+
+
+def test_copies_carry_no_document_id(document, payload, copies):
+    """No marker in protected PDFs: the tracer recognizes the document by its
+    structure (DECISIONS.md D5)."""
+    with pikepdf.open(io.BytesIO(document)) as pdf:
+        info = {str(k) for k in pdf.docinfo.keys()}
+    doc_id = payload.doc_id
+    for pdf_bytes in copies.values():
+        with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+            assert {str(k) for k in pdf.docinfo.keys()} == info
+            assert "/Metadata" not in pdf.Root
+        plain = uncompressed(pdf_bytes)
+        assert b"LDW" not in plain
+        for form in (doc_id.hex, str(doc_id), doc_id.hex.upper()):
+            assert form.encode() not in plain
+        assert doc_id.bytes not in plain
 
 
 def test_layout_carries_a_small_watermark(document, copies):

@@ -6,7 +6,13 @@ import pikepdf
 import pymupdf
 import pytest
 
-from conftest import make_pdf, text_document, word_origins
+from conftest import (
+    insert_noop,
+    make_pdf,
+    resave_stripped,
+    text_document,
+    word_origins,
+)
 from ldw import signal
 
 TEXT = b"BT /F1 10 Tf 3 4 Td (x) Tj ET"
@@ -127,12 +133,53 @@ def test_out_of_range_values_get_coarse_offsets():
     assert b"1 0 0 1 3000 -2500 cm" in contents
 
 
-def test_document_id_and_count():
+def test_count_and_fingerprint_of_split():
     pdf = text_document(pages=2, lines=3)
-    syntax, manifest, values = signal.split(pdf, doc_id="0123")
-    assert signal.document_id(syntax) == "0123"
-    assert signal.document_id(pdf) is None
+    syntax, manifest, values = signal.split(pdf)
     assert signal.count(syntax) == manifest["count"] == len(values) == 16
+    fp = signal.fingerprint(pdf)
+    assert len(fp) == 64 and int(fp, 16) >= 0
+    assert signal.fingerprint(syntax) == fp
+    assert signal.read(syntax).fingerprint == fp
+
+
+def test_same_count_different_documents_have_different_fingerprints():
+    # Same number of Signal values, different operator / unit k / chain links
+    pairs = [
+        (make_pdf([b"q 1 0 0 1 10 20 cm Q"]), make_pdf([b"BT 10 20 Td ET"])),
+        (
+            make_pdf([b"BT 12 0 0 12 0 0 Tm 1 2 Td ET"]),
+            make_pdf([b"BT 10 0 0 10 0 0 Tm 1 2 Td ET"]),
+        ),
+        (make_pdf([b"BT 1 2 Td 3 4 Td ET"]), make_pdf([b"BT 1 2 Td ET BT 3 4 Td ET"])),
+        (text_document(pages=2, lines=3), make_pdf([b"BT 1 2 Td ET"] * 8)),
+    ]
+    for a, b in pairs:
+        assert signal.count(a) == signal.count(b)
+        assert signal.fingerprint(a) != signal.fingerprint(b)
+
+
+def test_fingerprint_survives_resaving_without_metadata():
+    syntax, _, _ = signal.split(text_document(pages=3, lines=5))
+    with pikepdf.open(io.BytesIO(syntax)) as pdf:
+        pdf.docinfo["/Title"] = "a title"
+        out = io.BytesIO()
+        pdf.save(out)
+    titled = out.getvalue()
+    resaved = resave_stripped(titled)
+    assert resaved != titled
+    assert signal.fingerprint(resaved) == signal.fingerprint(syntax)
+
+
+def test_fingerprint_ignores_an_inserted_noop():
+    """The shape covers only what extraction depends on: an invisible "q Q"
+    shifts every instruction index but changes no slot (D5)."""
+    pdf = text_document(pages=2, lines=3)
+    edited = insert_noop(pdf)
+    assert signal.fingerprint(edited) == signal.fingerprint(pdf)
+    assert signal.extract(edited, signal.split(pdf)[1]) == pytest.approx(
+        signal.split(pdf)[2]
+    )
 
 
 def test_structure_mismatch_is_rejected():

@@ -8,7 +8,8 @@
     STORE/documents/<doc_id>/signal.rec    SignalRecord (e1 per block)
     STORE/documents/<doc_id>/original.bin  original Signal (dithered, C9), f64 LE
     STORE/documents/<doc_id>/manifest.json Signal manifest (count, offsets)
-    STORE/documents/<doc_id>/meta.json     name, count, dither, creation time
+    STORE/documents/<doc_id>/meta.json     name, count, dither, creation time,
+                                           structural fingerprint (D5)
 
 Blobs are not encrypted at rest; protecting the directory is the operator's job.
 """
@@ -28,6 +29,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from ldw_engine import Engine, MasterKey, PublicKey, SignalRecord, UserKey
 
+from . import signal
 from .credential import Credential
 
 _USER_ID = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -183,8 +185,11 @@ class Store:
         original: list[float],
         manifest: dict,
         name: str,
+        fingerprint: str,
         dither: float = 0.0,
     ) -> None:
+        """Record a document for tracing; `fingerprint` is signal.fingerprint()
+        of its Syntax PDF (D5)."""
         d = self._doc_dir(doc_id)
         d.mkdir()
         _write_private(d / "signal.rec", record.to_bytes())
@@ -194,6 +199,7 @@ class Store:
             "name": name,
             "count": len(original),
             "dither": dither,
+            "fingerprint": {"format": signal.FINGERPRINT_FORMAT, "shape": fingerprint},
             "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
         (d / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
@@ -205,6 +211,24 @@ class Store:
             for d in sorted((self.path / "documents").iterdir())
             if (d / "meta.json").is_file()
         }
+
+    def fingerprints(self) -> dict[str, str]:
+        """Every stored document's structural fingerprint by id (D5). A
+        document stored without one, or with another FINGERPRINT_FORMAT,
+        is an error: re-encrypt it."""
+        out = {}
+        for doc_id, meta in self.documents().items():
+            fp = meta.get("fingerprint")
+            if (
+                not isinstance(fp, dict)
+                or fp.get("format") != signal.FINGERPRINT_FORMAT
+            ):
+                raise ValueError(
+                    f"stored document {doc_id} has no structural fingerprint of "
+                    f"format {signal.FINGERPRINT_FORMAT}; re-encrypt it"
+                )
+            out[doc_id] = fp["shape"]
+        return out
 
     def document(self, doc_id: str) -> tuple[SignalRecord, list[float], dict]:
         """(signal record, original Signal, manifest) of a stored document."""

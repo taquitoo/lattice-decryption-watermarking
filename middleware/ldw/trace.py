@@ -8,11 +8,17 @@ domain but stays per-operand in the operand domain, and vice versa for edits
 to absolute positions. Each domain gets half of epsilon, so the probability
 of accusing any innocent user stays at most epsilon (for coalitions of up to
 c_max users, A15).
+
+The tracer recognizes the leaked document by its structural fingerprint
+(DECISIONS.md D5): no marker is written into protected PDFs. Several stored
+documents can share a fingerprint (the same PDF broadcast twice, or documents
+built from one template); the leak is then traced against each of them, and
+only the one whose records produce an accusation is reported.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from . import signal
 from .store import Store
@@ -25,29 +31,39 @@ class TraceResult:
     threshold: float  # AccusationThreshold for `scores` (DECISIONS.md A15)
     accused: list[str]  # users above a threshold in either domain, best first
     coordinates: int  # M, the number of layout values compared
+    epsilon: float  # bound on the probability of accusing any innocent user
+    c_max: int  # the coalition size the thresholds assume (A15)
     # The same in the operand domain (None when the document has no
     # text-line chains, and then `scores` uses all of epsilon)
     operand_scores: dict[str, float] | None = None
     operand_threshold: float | None = None
+    # Stored documents whose structure matches the leak (just doc_id when the
+    # caller named the document)
+    candidates: list[str] = field(default_factory=list)
 
 
-def find_document(store: Store, leaked_pdf: bytes) -> str:
-    """The stored document a leaked PDF comes from: its embedded id if it is
-    still there, else the unique stored document with the same Signal length."""
-    embedded = signal.document_id(leaked_pdf)
-    documents = store.documents()
-    if embedded in documents:
-        return embedded
-    count = signal.count(leaked_pdf)
-    matches = [d for d, meta in documents.items() if meta["count"] == count]
-    if len(matches) == 1:
-        return matches[0]
-    if not matches:
-        raise ValueError(f"no stored document has {count} layout values")
-    raise ValueError(
-        f"{len(matches)} stored documents have {count} layout values; "
-        f"pass the document id ({', '.join(matches)})"
+@dataclass
+class NoAccusation:
+    """Several stored documents match the leak's structure and none of them
+    produces an accusation. `results` holds the trace against each (each at
+    epsilon / len(candidates))."""
+
+    candidates: list[str]
+    results: dict[str, TraceResult]
+    accused: list[str] = field(default_factory=list)  # always empty
+    doc_id: None = None
+
+
+def find_document(store: Store, leaked_pdf: bytes | signal.Layout) -> list[str]:
+    """The stored documents whose structural fingerprint matches the leaked
+    PDF's (D5), in id order; at least one, or ValueError."""
+    layout = (
+        leaked_pdf if isinstance(leaked_pdf, signal.Layout) else signal.read(leaked_pdf)
     )
+    matches = [d for d, fp in store.fingerprints().items() if fp == layout.fingerprint]
+    if not matches:
+        raise ValueError("no stored document matches this file's structure")
+    return matches
 
 
 def _operand_residual(residual: list[float], prev: list[int | None]):
@@ -89,7 +105,7 @@ def trace_document(
     epsilon: float = 1e-6,
     c_max: int = 1,
     batch_size: int = 64,
-) -> TraceResult:
+) -> TraceResult | NoAccusation:
     """Score every user against a leaked copy.
 
     epsilon bounds the probability of accusing any innocent user, for
@@ -97,11 +113,66 @@ def trace_document(
     split evenly between the two domains. User keys are loaded and scored
     batch_size at a time (about 2 MB each at production parameters); the
     scores do not depend on the batching.
+
+    Without doc_id, the document is found by its structural fingerprint
+    (D5). If several stored documents match, the leak is traced against each:
+    the one that produces an accusation is returned, NoAccusation if none
+    does, and ValueError (pass doc_id) if more than one does. Each of k
+    candidate traces uses epsilon / k, so the bound still holds over all of
+    them (union bound).
     """
-    if doc_id is None:
-        doc_id = find_document(store, leaked_pdf)
+    layout = signal.read(leaked_pdf)
+    n = store.user_count()
+    if not n:
+        raise ValueError("the store has no users")
+    if doc_id is not None:
+        result = _trace(store, layout, doc_id, n, epsilon, c_max, batch_size)
+        result.candidates = [doc_id]
+        return result
+
+    candidates = find_document(store, layout)
+    if len(candidates) == 1:
+        result = _trace(store, layout, candidates[0], n, epsilon, c_max, batch_size)
+        result.candidates = candidates
+        return result
+    results, errors = {}, []
+    for d in candidates:
+        try:
+            results[d] = _trace(
+                store, layout, d, n, epsilon / len(candidates), c_max, batch_size
+            )
+        except ValueError as e:  # the leak equals this candidate's original
+            errors.append(e)
+    if not results:
+        raise errors[0]
+    for result in results.values():
+        result.candidates = candidates
+        result.epsilon = epsilon  # the bound over all candidate traces
+    accusing = [d for d, r in results.items() if r.accused]
+    if len(accusing) == 1:
+        return results[accusing[0]]
+    if not accusing:
+        return NoAccusation(candidates, results)
+    raise ValueError(
+        f"the leak produces accusations against {len(accusing)} stored "
+        f"documents with the same structure; pass the document id "
+        f"({', '.join(accusing)})"
+    )
+
+
+def _trace(
+    store: Store,
+    layout: signal.Layout,
+    doc_id: str,
+    n: int,
+    epsilon: float,
+    c_max: int,
+    batch_size: int,
+) -> TraceResult:
+    """Trace a leak (already walked) against one stored document, scoring the
+    store's n users batch_size at a time."""
     record, original, manifest = store.document(doc_id)
-    leaked = signal.extract(leaked_pdf, manifest)
+    leaked = layout.signal(manifest)
     residual = [a - b for a, b in zip(leaked, original)]  # Eq 6
     if not any(residual):
         raise ValueError(
@@ -110,11 +181,8 @@ def trace_document(
             "see DECISIONS.md C9)"
         )
 
-    n = store.user_count()
-    if not n:
-        raise ValueError("the store has no users")
     engine, msk = store.engine, store.master_key
-    prev = signal.chains(leaked_pdf)
+    prev = layout.chains
     has_chains = any(q is not None for q in prev)
     eps = epsilon / 2 if has_chains else epsilon
 
@@ -155,6 +223,8 @@ def trace_document(
         threshold,
         sorted(accused, key=lambda u: -margin(u)),
         len(residual),
+        epsilon,
+        c_max,
         operand_scores,
         operand_threshold,
     )

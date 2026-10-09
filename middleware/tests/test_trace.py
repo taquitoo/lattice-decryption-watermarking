@@ -1,13 +1,24 @@
-"""Tracing a leaked PDF (paper §6; DECISIONS.md A15, E3)."""
+"""Tracing a leaked PDF (paper §6; DECISIONS.md A15, D5, E3)."""
 
-import io
+import json
+import random
 
-import pikepdf
 import pytest
 
-from conftest import USERS, round_operands
+from conftest import (
+    SMALL_CONFIG,
+    USERS,
+    insert_noop,
+    resave_stripped,
+    round_operands,
+    text_document,
+)
 from ldw import (
+    NoAccusation,
+    Payload,
     Store,
+    decrypt_document,
+    encrypt_document,
     signal,
     trace_document,
 )
@@ -31,16 +42,112 @@ def test_trace_averaging_coalition(store, payload, copies):
     assert sorted(result.accused) == ["alice", "bob"]
 
 
-def test_trace_without_embedded_id(store, payload, copies):
-    with pikepdf.open(io.BytesIO(copies["carol"])) as pdf:
-        del pdf.docinfo[signal.DOC_ID_KEY]
-        out = io.BytesIO()
-        pdf.save(out)
-    stripped = out.getvalue()
-    assert signal.document_id(stripped) is None
-    result = trace_document(store, stripped)
+def test_every_copy_has_the_documents_fingerprint(store, payload, document, copies):
+    stored = store.fingerprints()[payload.doc_id.hex]
+    assert stored == signal.fingerprint(document)
+    for pdf in copies.values():
+        assert signal.fingerprint(pdf) == stored
+
+
+def test_trace_after_stripping_metadata_and_resaving(store, payload, copies):
+    result = trace_document(store, resave_stripped(copies["carol"]))
     assert result.doc_id == payload.doc_id.hex
+    assert result.candidates == [payload.doc_id.hex]
     assert result.accused == ["carol"]
+
+
+def test_trace_after_an_inserted_noop(store, payload, copies):
+    edited = insert_noop(copies["dave"])
+    assert signal.fingerprint(edited) == signal.fingerprint(copies["dave"])
+    result = trace_document(store, edited)
+    assert result.doc_id == payload.doc_id.hex
+    assert result.accused == ["dave"]
+
+
+def test_a_file_with_no_matching_structure_is_rejected(store):
+    with pytest.raises(ValueError, match="no stored document matches"):
+        trace_document(store, text_document(pages=1, lines=4))
+
+
+@pytest.fixture(scope="module")
+def twice(tmp_path_factory, document):
+    """A store holding the same PDF encrypted twice, and alice's and bob's
+    copies of each."""
+    s = Store.create(tmp_path_factory.mktemp("twice") / "s", SMALL_CONFIG)
+    for user in ("alice", "bob"):
+        s.add_user(user)
+    credentials = s.credentials()
+    docs = []
+    for _ in range(2):
+        payload = encrypt_document(s, document, "same.pdf")
+        blob = payload.to_bytes()
+        copies = {
+            u: decrypt_document(Payload.from_bytes(blob), c)
+            for u, c in credentials.items()
+        }
+        docs.append((payload.doc_id.hex, copies))
+    return s, docs
+
+
+def test_the_same_pdf_twice_is_traced_through_candidates(twice):
+    s, docs = twice
+    ids = sorted(d for d, _ in docs)
+    assert len(set(s.fingerprints().values())) == 1
+    for doc_id, copies in docs:
+        for user, pdf in copies.items():
+            result = trace_document(s, pdf)
+            assert result.doc_id == doc_id
+            assert result.candidates == ids
+            assert result.accused == [user]
+
+
+def test_candidate_traces_share_epsilon(twice):
+    """Two candidate traces at epsilon / 2 each keep the overall bound."""
+    s, docs = twice
+    doc_id, copies = docs[0]
+    leak = copies["alice"]
+    shared = trace_document(s, leak, epsilon=1e-6)
+    alone = trace_document(s, leak, doc_id=doc_id, epsilon=5e-7)
+    assert shared.doc_id == doc_id and shared.epsilon == 1e-6
+    assert shared.threshold == pytest.approx(alone.threshold, rel=1e-12)
+    assert shared.threshold > trace_document(s, leak, doc_id=doc_id).threshold
+
+
+def test_no_accusation_lists_the_candidates_tried(twice):
+    s, docs = twice
+    doc_id, copies = docs[0]
+    _, original, manifest = s.document(doc_id)
+    rng = random.Random(3)
+    noise = [v + rng.gauss(0, 1) for v in original]
+    unrelated = signal.inject(copies["alice"], manifest, noise)
+    result = trace_document(s, unrelated)
+    assert isinstance(result, NoAccusation)
+    assert result.accused == []
+    assert result.candidates == sorted(d for d, _ in docs)
+    assert sorted(result.results) == result.candidates
+    # Naming the document still traces against it alone
+    named = trace_document(s, unrelated, doc_id=doc_id)
+    assert named.candidates == [doc_id] and named.accused == []
+
+
+def test_stored_documents_need_a_current_fingerprint(tmp_path, document):
+    s = Store.create(tmp_path / "s", SMALL_CONFIG)
+    s.add_user("alice")
+    payload = encrypt_document(s, document, "doc.pdf")
+    copy = decrypt_document(payload, s.credentials()["alice"])
+    meta_path = s.path / "documents" / payload.doc_id.hex / "meta.json"
+    meta = json.loads(meta_path.read_text())
+    assert meta["fingerprint"] == {
+        "format": signal.FINGERPRINT_FORMAT,
+        "shape": signal.fingerprint(document),
+    }
+    for broken in (None, {**meta["fingerprint"], "format": 0}):
+        changed = {k: v for k, v in meta.items() if k != "fingerprint"}
+        if broken is not None:
+            changed["fingerprint"] = broken
+        meta_path.write_text(json.dumps(changed))
+        with pytest.raises(ValueError, match="re-encrypt"):
+            trace_document(s, copy)
 
 
 def test_rounding_to_the_original_grid_erases_the_watermark(store, copies):

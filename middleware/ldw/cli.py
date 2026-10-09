@@ -11,7 +11,7 @@ from .broadcast import encrypt_document
 from .client import decrypt_document
 from .payload import Payload
 from .store import Store
-from .trace import trace_document
+from .trace import NoAccusation, trace_document
 
 
 def _init(args) -> None:
@@ -56,7 +56,23 @@ def _trace(args) -> None:
         epsilon=args.epsilon,
         c_max=args.c_max,
     )
+    if isinstance(result, NoAccusation):
+        print(
+            f"The file's structure matches {len(result.candidates)} stored "
+            f"documents ({', '.join(result.candidates)}); traced against each."
+        )
+        print(
+            f"P[any innocent user accused] <= {args.epsilon} "
+            f"for coalitions of up to {args.c_max} users"
+        )
+        print("No user accused.")
+        return
     print(f"Document {result.doc_id}, {result.coordinates} layout values")
+    if len(result.candidates) > 1:
+        print(
+            f"(the structure matches {len(result.candidates)} stored documents; "
+            "this is the one whose records produce an accusation)"
+        )
     print(
         f"P[any innocent user accused] <= {args.epsilon} "
         f"for coalitions of up to {args.c_max} users"

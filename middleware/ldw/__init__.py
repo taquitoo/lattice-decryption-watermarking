@@ -8,10 +8,11 @@ from .client import decrypt_document
 from .credential import Credential
 from .payload import Payload
 from .store import Store
-from .trace import TraceResult, trace_document
+from .trace import NoAccusation, TraceResult, trace_document
 
 __all__ = [
     "Credential",
+    "NoAccusation",
     "Payload",
     "Store",
     "TraceResult",
