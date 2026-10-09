@@ -343,3 +343,4 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - Untrusted-input limits for payloads and blobs (see `TODO.md`, "Hostile blob allocations").
 - Thread policy and parallelism (A19, A21).
 - Whether to watermark `TJ` kerning or annotations later (C1, C5).
+- Written precision: about 6 decimals at k = 1 today (C7) vs at most 3 decimals with a 0.01 pt step cap and error feedback (measured; TODO.md, "Written precision: fewer decimals").

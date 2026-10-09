@@ -18,6 +18,9 @@ If a leaker re-sets the coordinates independently of the copy they received (re-
 ### Print-and-scan leaks
 Tracing currently assumes a digital leak: the leaked PDF file, re-parsed with the same traversal (DECISIONS.md E1). Recovering coordinates from a printed or rendered copy needs position estimation from images.
 
+### Structure-preserving watermark (future)
+Independent per-coordinate shifts destroy the layout's regularity (constant leading, aligned line starts, repeated steps). That both reveals the watermark and lets a blind attacker restore the original by snapping values back onto the regular structure ("Experiments: blind regularity snapping and detectability"). A possible direction: shift whole lines or blocks coherently, so that line spacing and margins stay regular and leave nothing obvious to snap back. Trade-off: fewer independent watermarked values (a smaller M), so weaker tracing and smaller traceable coalitions (Eq 10). Related: "Resist rounding to round originals without visible cost", whose secret dither (C9) protects against rounding to a grid the attacker knows but not, by itself, against snapping to the layout's internal regularity; C9's "Why no invisible variant" and EVALUATION.md X6 show the same limit for rigid per-block offsets.
+
 ### Apply the paper corrections
 `docs/PAPER_CORRECTIONS.md` lists 28 corrections to `PIC.pdf` with replacement text (LaTeX) and evidence. Apply them to the paper's source (the PDF in `docs/` is not edited); item 15 states the dither's limitation.
 
@@ -36,7 +39,7 @@ The tests were split into module tests (DECISIONS.md F6), but not yet reviewed a
 - **Coverage:** measure it (gcov for the engine, coverage.py for the middleware) and fill the gaps; e.g. the hostile-payload paths in `payload.py`, candidate tracing with more than one accusing document, Form XObjects drawn at several scales.
 - **Statistical checks:** done (DECISIONS.md F9, see "Completed"); keep new checks to the same rule.
 - **Slow checks:** the slow tier exists (F8); run it, and `evaluation/run.py --quick`, in CI once CI exists.
-- **Real-world PDFs:** the corpus (DECISIONS.md F7) covers eight producers; add more as gaps appear ("Middleware coverage gaps").
+- **Real-world PDFs:** the corpus (DECISIONS.md F7) covers eight producers; add more as gaps appear ("Middleware coverage gaps"). None of them uses large operand units (k ≈ 8–40, font size in `Tm`): every corpus value has k = 1 except Chromium's (0.24–1). Add a producer that does before the written precision can be decided ("Written precision: fewer decimals").
 - **Private internals:** several tests and X4/X5 use `signal._walk`, `_operands`, `_format`, `_write_back`; consider a small public API for rewriting Signal operands.
 - **A test framework for C++** (Catch2 or GoogleTest), if test cases and filtering are wanted beyond one executable per area.
 
@@ -60,6 +63,31 @@ Found with the corpus (EVALUATION.md, X2, 2026-10-12). Rounding `reportlab-integ
 *Waits for the decision on the trace threshold ("Rigorous accusation threshold"): the bounds to measure depend on which threshold is used.*
 X3 reports the fraction of members caught and the lowest member score, but `evaluation/common.py` predicts only the members' mean score (`guilty_mean`), not their spread. Add the predicted member std √((1 + 1/ℓ)(c − 1)/M) (DECISIONS.md A14, "Guilty users") and the every-member bound c*/4 = M/(8 ln(2n/ε)) next to c*. Then measure detection rates densely around both bounds, with enough records per point to estimate the miss rate at c*/4. Report "at least one member accused" separately: for an exact average it is guaranteed below c*. Update EVALUATION.md X3 and the figure.
 
+### Written precision: fewer decimals (open decision)
+Watermarked operands are written with about 6 decimals at k = 1 (C7: a step in [10⁻⁶, 10⁻⁵) pt), while pdfTeX writes at most 3 and a copy's /Producer still says pdfTeX: an easy giveaway (90% of PIC.pdf's written Signal operands have 6 decimals). Writing 3 decimals was measured (2026-10-09, scratch script with the real engine, same decrypted values for every variant):
+
+| Case | Rule | Added error, RMS / max (pt) | Leaker score |
+|---|---|---|---|
+| PIC.pdf (all k = 1), production | today | 1.4e-6 / 5.8e-6 | 1.0000 |
+| PIC.pdf | 3 decimals, no feedback | 1.5e-3 / 6.5e-3 | 0.9985 |
+| PIC.pdf | 3 decimals, error feedback | 2.9e-4 / 5.0e-4 | 0.9999 |
+| 300-line `Td` chain, k = 12 (N = 2048) | 3 decimals, no feedback | 5.8e-2 / 0.15 | 0.69 |
+| 300-line `Td` chain, k = 12 | 3 decimals, error feedback | 3.5e-3 / 6.0e-3 | 0.998 |
+| `cm 4` × `Tm 10`, k = 40 | 3 decimals, error feedback | 1.2e-2 / 2.0e-2 | 0.981 |
+
+- **Findings.** Without error feedback, rounding each written difference independently makes the absolute error a random walk down a text-line chain (C8). With feedback (each difference computed from the previous position as it will be read back), every position carries one rounding error. The added error is then about k·10⁻³/√12, so a 0.005 pt budget (10% of σ_w) breaks above k ≈ 17; generators that put the font size in `Tm` and write `Td` in em units have k ≈ 8–30. The σ of the shifts is unchanged (0.0498 pt on PIC.pdf), and the written decimals go from {6: 90%} to {3: 90%, 2: 8%}, the shape of the original.
+- **Candidate design** (preferred if adopted): at most D decimals (default 3), chosen by the broadcaster (`ldw encrypt --decimals`, carried in the Signal manifest with a MANIFEST_FORMAT bump, so every copy is written alike); never a step coarser than 0.01 pt (extra decimals for k > 10); never a step below C7's floor; `inject` with error feedback. Alternative: match each document's own precision automatically (the maximum decimals of the original's Signal operands).
+- **Security.** Coarser rounding only adds noise to the passive key-leakage equations, so it is safer (C7's floor stays). The active, chosen-ciphertext attack does not depend on precision (the attacker scales the crafted ciphertext above any step) and stays closed only by the signature check before decryption (D8); precision never replaces it.
+- **Before deciding:** measure on real documents. The corpus (DECISIONS.md F7) now provides them, but all its values have k = 1 except Chromium's (0.24–1), so it still lacks the large units (k ≈ 8–30) where 3 decimals would break the 0.005 pt budget; add such a producer first ("Review and improve the tests"). The corpus also shows what each producer writes: pdfTeX, XeTeX and LuaTeX at most 3 decimals, LibreOffice 2–3, Chromium 0–7, Ghostscript up to 5, ReportLab whole numbers. Error feedback is worth adopting either way: today it would remove the (≈ 10⁻⁶ pt) accumulation along chains.
+
+### Experiments: blind regularity snapping and detectability
+Next to quantization (Eq 9, X2) and averaging collusion (Eq 10, X3) in the experiments of "Tracing and evaluation experiments" (Completed), add an attack that needs no keys and no original:
+- **Method.** For each operand type (e.g. `Td` tx, `Td` ty, `cm` e/f), group the leaked copy's values into clusters (sorted values with gaps below 0.15), and replace every cluster of at least 3 values by its median. Parameters: the gap and the minimum cluster size.
+- **Preliminary result (PIC.pdf, Gaussian σ = 0.05 pt shifts standing in for the watermark; M = 4,532, n = 3, ε = 10⁻⁶, threshold 0.083).** The original has 744 of its 2,206 `Td` line steps exactly −11.955 (319 distinct values); a copy has 2,203 distinct. Snapping only the line steps (ty) dropped the leaker's score from 1.000 to 0.015, at a residual of 0.28 pt std (whole lines moving by about 0.1 mm); also snapping tx gave 0.000 at 1.8 pt.
+- **To measure on real documents:** the leaker's score against the attacker's distortion, per operand type, in both tracing domains (E3), before and after any precision change ("Written precision: fewer decimals").
+- **Detectability, to evaluate alongside:** metadata (removed, D5), number precision compared with the /Producer's usual output, and layout regularity (distinct values per operand type).
+- **Threat model.** Unless these experiments show otherwise, the threat model should state that the scheme resists careless leakers, not an informed adversary with code (PAPER_CORRECTIONS.md item 27; "Structure-preserving watermark (future)").
+
 ### Middleware coverage gaps
 - A Form XObject drawn at several scales gets k from its first use only, so its physical σ_w is exact only there (DECISIONS.md C5).
 - `TJ` kerning, annotation appearance streams and path coordinates are not watermarked (C1, C5).
@@ -67,7 +95,7 @@ X3 reports the fraction of members caught and the lowest member score, but `eval
 - Test on more real-world PDFs: the corpus (F7) has LaTeX, LibreOffice, Chromium, ReportLab and Ghostscript output; still missing are Word, PDFs with OCR layers and annotation-heavy files.
 
 ### The protection is still detectable from the content streams
-Protected PDFs no longer carry `/LDWDocID` (DECISIONS.md D5), but the watermarked coordinates themselves give the protection away: they are written with a step of 10⁻⁶–10⁻⁵ pt (C7), i.e. 6 decimals in unscaled spaces (`72.023718 739.966035 Td`), unlike typical generator output (`72 740 Td`, or 2–4 decimals). Removing the id raises the bar for noticing, but anyone who opens a content stream sees it. Hiding it would need a write precision that mimics the generator (bounded below by C7's security invariant), so this is a trade-off to study, not a quick fix.
+Protected PDFs no longer carry `/LDWDocID` (DECISIONS.md D5), but the watermarked coordinates themselves give the protection away: they are written with a step of 10⁻⁶–10⁻⁵ pt (C7), i.e. 6 decimals in unscaled spaces (`72.023718 739.966035 Td`), unlike typical generator output (`72 740 Td`, or 2–4 decimals). Removing the id raises the bar for noticing, but anyone who opens a content stream sees it. Hiding it would need a write precision that mimics the generator (bounded below by C7's security invariant): see "Written precision: fewer decimals (open decision)", with measurements, and the layout-regularity giveaway in "Experiments: blind regularity snapping and detectability".
 
 ### Hostile inputs (residual)
 - `LoadTagged` turns impossible declared sizes (`std::bad_alloc`, `std::length_error`) into `std::invalid_argument`. A blob that declares a size that is huge but still allocatable can still cause a memory spike before it fails. The fix would be to check declared sizes against the blob's byte length before allocating.
