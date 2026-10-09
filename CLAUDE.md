@@ -82,8 +82,8 @@ Lint/format runs through pre-commit (`uv run pre-commit run --all-files`; it onl
   - `ExpectedWatermark(record, usk_j, msk)` returns `−<e1, g_j>/Δ` decoded to slots, deriving `g_j = s_j − s` from the master key.
 - **A whole document:** `EncryptSignal` / `DecryptSignal` / `ExpectedWatermark` also have overloads that take a `SignalCiphertext` / `SignalRecord` (`{length, blocks}`). They split into D = ⌈length/(N/2)⌉ blocks and return exactly `length` values.
 - **Tracing:**
-  - `TraceScores(leakedResidual, signalRecord, users, msk)` returns S_j = <w_leak, w_exp,j>/<w_leak, w_leak> for each user. It is about 1 for a single leaker, and also about 1 for each member of an averaging coalition; innocent users get about N(0, c/M).
-  - `AccusationThreshold(M, n, ε, cMax)` = √(2 ln(2n/ε))·√(cMax/M), a Gaussian tail with a union bound over n users. It is a concrete stand-in for Eq 25, whose constant C_B the paper leaves unspecified. Guilty users are caught while the threshold is below 1, i.e. cMax < M/(2 ln(2n/ε)), mirroring Eq 10.
+  - `TraceScores(leakedResidual, signalRecord, users, msk)` returns S_j = <w_leak, w_exp,j>/<w_leak, w_leak> for each user. It is about 1 for a single leaker, and also about 1 for each member of an averaging coalition; innocent users get about N(0, (1 + 1/ℓ)c/M).
+  - `AccusationThreshold(M, n, ε, cMax)` = √(2 ln(2n/ε))·√(cMax/M), a Gaussian tail with a union bound over n users. It is a concrete stand-in for Eq 25, whose constant C_B the paper leaves unspecified. It bounds false accusations only. Below 1 it puts a colluder's *mean* score above it, at c* = M/(2 ln(2n/ε)), where about half the members are caught. A member's score itself spreads around 1 with std ≈ √((1 + 1/ℓ)(c − 1)/M), about the innocent spread. So every member is caught (Gaussian approximation, with the same ε) only while the threshold is at most 1/2, i.e. c ≤ c*/4 = M/(8 ln(2n/ε)): ≈ 36 for PIC.pdf (n = 3), ≈ 530 for the paper's example. That is the margin of Eq 26/27 (A14, "Guilty users"). For a pure average, members' scores sum to exactly c, so below 1 at least one member is always accused.
 - **Configuration:**
   - The constructor validates `PKEConfig` and throws `std::invalid_argument` for any of: `M ≠ 2N`, N not a power of two, `numTowers ≠ 1`, `bitSize` outside (log₂M, 60], a base that isn't a power of two, `sigma ≤ 0`, `balanced`, or `scale ≤ 0`.
   - `Width()` gives ℓ = ⌈log₂q / log₂base⌉ + 2. `Setup` checks that OpenFHE's trapdoor agrees.
@@ -163,9 +163,9 @@ Lint/format runs through pre-commit (`uv run pre-commit run --all-files`; it onl
 
 ## Corrections the paper needs
 
-`docs/PAPER_CORRECTIONS.md` is the complete list (27 items, with replacement LaTeX and evidence); do not edit `PIC.pdf`. The ones that matter when reading the paper next to the code:
+`docs/PAPER_CORRECTIONS.md` is the complete list (28 items, with replacement LaTeX and evidence); do not edit `PIC.pdf`. The ones that matter when reading the paper next to the code:
 - **Eq 1** applies Δ twice; **Eq 13** misses the slot factor √(N/2) and uses the digit count instead of the width: Δ = N√(ℓ/2)σ_err σ_g/σ_w with ℓ = 8, which matches the calibrated 1.136e14.
 - **Eqs 7 and 11** omit the minus sign of Eq 3 (the traitor's score would come out negative).
-- **§4.1 / §8.1:** a is not uniform (a₀ = 1, gadget part pseudorandom); the modulus is 58-bit, not 50; a, c₀ have ℓ = k + 2 = 8 polynomials and a block 9.
+- **§4.1 / §8.1:** a is not uniform (a₀ = 1, gadget part pseudorandom); the modulus is 58-bit, not 50; a, c₀ have ℓ = k + 2 = 8 polynomials and a block 9. **§2.5** describes MP12's statistical instantiation (uniform Ā, Leftover Hash Lemma). OpenFHE uses the computational one, Ā = [1, â] and R = [e; r], pseudorandom by Ring-LWE; that 2-column Ā is the "+2".
 - **§6.2 / Eq 9** equates a standard deviation with the signal: against the fixed threshold δ* = σ_w √(12 (√M/z − 1)) grows as M^(1/4) (0.55 pt for PIC.pdf, not 11.7), and it assumes a grid unrelated to the originals; **§6.3 / Eq 25**'s constant is C_B = √2 with A15's threshold (√(2(1 + 1/ℓ)) ≈ 1.5 with the measured spread), and c_max must be fixed in advance.
 - **Security gaps the paper must add:** published decryptions leak the key unless rounded (C7) and unless payloads are signed (D8).

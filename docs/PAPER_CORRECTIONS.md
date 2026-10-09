@@ -42,6 +42,7 @@ Notation used below: k = ⌈log_b q⌉ is the number of gadget digits (the paper
 | 25 | §8.2–§8.4 | Update | pikepdf, units, offsets, chains, precision, signatures, credential, two-domain tracing |
 | 26 | §2.4 | Clarify | the CKKS background uses the opposite sign convention to §4 |
 | 27 | §6 (new) | Gap | the threat model: tracing assumes the leaked layout is derived from the leaker's copy; re-typesetting defeats it |
+| 28 | §2.5 | Error | describes MP12's statistical (uniform Ā, LHL) instantiation; OpenFHE uses the Ring-LWE one, Ā = [1, â], R = [e; r] |
 
 ---
 
@@ -277,7 +278,7 @@ Update the example of §6.3 ("on the order of 10³ malicious users"): with M = 1
 - That threshold would be rigorous and would need no $c_{\max}$. It also follows the attacker's noise, so quantization would have to reach $\delta \approx \sigma_w\sqrt{12M}/z$ instead of item 14's $M^{1/4}$ scaling, and the dither of item 15 would work.
 - It was implemented and evaluated on a branch, but not adopted. If it is adopted, Eq 25 becomes this explicit bound, with no unspecified $C_B$.
 
-**Why:** C_B was never specified, so Eq 25 could not be evaluated. The threshold above makes it concrete, and the need to declare c_max is a property of any such a-priori threshold, which the paper should state.
+**Why:** C_B was never specified, so Eq 25 could not be evaluated. The threshold above makes it concrete, and the need to declare c_max is a property of any such a-priori threshold, which the paper should state. Keep the margin of Eq 26: a member's score spreads around 1 with standard deviation √((1 + 1/ℓ)(c − 1)/M), about the innocent spread, so the threshold reaching 1 at c\* catches only about half the members (DECISIONS.md A14, "Guilty users").
 
 **Evidence:**
 - DECISIONS.md A15.
@@ -514,3 +515,31 @@ discrete fingerprinting codes and their collusion bounds.
 **Why:** States what the guarantee covers (no false accusation for leaks derived from copies, as in the model of Section 6.3, and for independently re-set layouts) and what it cannot cover (leaks not derived from a copy), so readers do not take "nobody accused" for "nobody leaked". Partial re-typesetting degrades gracefully: the kept coordinates still carry the watermark.
 
 **Evidence:** DECISIONS.md A15; EVALUATION.md X2 (independent noise beyond δ\*; the innocent spread narrows as noise grows), X5–X6 (predictable originals); TODO.md, "Report leaks that are not derived from a watermarked copy".
+
+## 28. §2.5, Trapdoors: the instantiation used [Error]
+
+**Paper:** "The MP12 construction generates a public matrix A by concatenating a uniform random matrix Ā with a second block that hides the gadget G using the trapdoor R: A = [Ā | G − ĀR]. By the Leftover Hash Lemma (LHL) [24], the product ĀR is statistically indistinguishable from a uniform distribution …"
+
+That is MP12's *statistical* instantiation. The scheme uses the *computational* one. §8.1 builds on OpenFHE's `trapdoor-dcrtpoly` utilities, and its `TrapdoorGen` (v1.5.1, `src/core/lib/lattice/trapdoor-dcrtpoly.cpp`) returns a = [1, â | g − (â r + e)] with â uniform and r, e ∈ R^k discrete Gaussian. So Ā = [1, â] has only two columns, and the trapdoor is R = [e; r] (a · [e; r; I] = g). The mask â r_i + e_i is pseudorandom by Ring-LWE, not statistically uniform: the LHL would need a much wider Ā, and therefore a wider a and larger ciphertexts.
+
+**Replace with:**
+
+```latex
+The MP12 construction generates a public matrix
+$\mathbf{A} = [\,\bar{\mathbf{A}} \mid \mathbf{G} - \bar{\mathbf{A}}\mathbf{R}\,]$
+that hides the gadget $\mathbf{G}$ behind a short trapdoor $\mathbf{R}$. MP12
+gives two instantiations: a statistical one, with a wide uniform
+$\bar{\mathbf{A}}$ and $\bar{\mathbf{A}}\mathbf{R}$ close to uniform by the
+Leftover Hash Lemma~\cite{LHL}, and a computational one, which we use. In the
+ring setting it takes $\bar{\mathbf{a}} = [\,1 \mid \hat a\,]$ with $\hat a$
+uniform and a Gaussian trapdoor $\mathbf{R} = [\,\mathbf{e};\, \mathbf{r}\,]$,
+so that
+$\mathbf{a} = [\,1 \mid \hat a \mid \mathbf{g}^\top - (\hat a\,\mathbf{r}^\top + \mathbf{e}^\top)\,]$.
+Each masked entry $\hat a r_i + e_i$ is a Ring-LWE sample, so $\mathbf{a}$ is
+pseudorandom under Ring-LWE, a computational assumption, and the trapdoor
+costs only two extra columns.
+```
+
+**Why:** The paper's justification (statistical masking) is not what is instantiated, and the trapdoor's secrecy rests on Ring-LWE in (r, e). The 2-column Ā is where the "+2" of ℓ = k + 2 comes from: §4.1 (item 3), §7.3 / Eq 15 (item 21, which counts only G's k columns) and §8 (item 23) describe the same structure from the other side, so this item does not repeat them. The code matches OpenFHE: `Width()` = ⌈log₂q/log₂b⌉ + 2, `Setup` checks it against `TrapdoorGen`, and the stored trapdoor rows r, e are 1 × (ℓ − 2).
+
+**Evidence:** OpenFHE v1.5.1 `RLWETrapdoorUtility<DCRTPoly>::TrapdoorGen`; `engine/src/engine.cpp` (`Width`, `Setup`), `engine/src/serialization.cpp` (master key loader); DECISIONS.md A22 and EVALUATION.md "Security estimate" (the trapdoor instance is Ring-LWE in rᵢ).

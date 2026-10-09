@@ -199,8 +199,10 @@ public:
   //   S_j = <w_leak, w_exp,j> / <w_leak, w_leak>
   // for each user, where leakedResidual = w_leak is the leaked layout minus
   // the original (Eq 6). The score is ~1 for a single leaker and also ~1 for
-  // every member of a coalition that averaged its copies; innocent users are
-  // ~N(0, c/M) for a coalition of size c and M = leakedResidual.size().
+  // every member of a coalition that averaged its copies (spread
+  // sqrt((1 + 1/l)(c - 1)/M) around it); innocent users are about
+  // N(0, (1 + 1/l) c/M) for a coalition of size c, with
+  // M = leakedResidual.size().
   std::vector<double> TraceScores(const std::vector<double> &leakedResidual,
                                   const SignalRecord &record,
                                   const std::vector<UserSecretKey> &users,
@@ -210,9 +212,12 @@ public:
   //   sqrt(2 ln(2n / epsilon)) * sqrt(cMax / M),
   // bounds the probability of accusing any innocent user by ~epsilon for
   // coalitions of up to cMax users. A concrete stand-in for Eq 25, whose
-  // constant C_B the paper leaves unspecified. Guilty users (score ~1) are
-  // caught while the threshold is < 1, i.e. cMax < M / (2 ln(2n / epsilon)),
-  // mirroring Eq 10.
+  // constant C_B the paper leaves unspecified. It bounds false accusations
+  // only. Mirrors Eq 10: at 1, the members' mean score meets the threshold
+  // and about half of them are caught (their scores sum to exactly c, so
+  // below 1 at least one is accused); every member is caught only up to about
+  // 1/2, i.e. cMax <= M / (8 ln(2n / epsilon)) (Eq 26's margin, DECISIONS.md
+  // A14).
   static double AccusationThreshold(size_t M, size_t n, double epsilon,
                                     size_t cMax);
 

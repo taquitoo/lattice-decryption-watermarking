@@ -82,7 +82,7 @@ c users average their copies (w_leak = (1/c) Σ w_k). The 50 users outside the c
 | 16,384 | 192 | 100% | 0.69 | 0.72 | 0.26 | 0 | 28 / 33 of 100 | |
 | 16,384 | 256 | 94% | 0.80 | 0.61 | 0.30 | 0 | 33 / 35 of 100 | ≈ 405 |
 
-- **Where the coalition escapes.** Every member's expected score is 1 (A14), and the threshold grows as √c, so the members' mean score meets it at c\* = M/z² = M/(2 ln(2n/ε)), where about half the members are caught. c\* depends on n = 50 + c, which is why it drifts with c. Measured and predicted c\* agree.
+- **Where the coalition escapes.** Every member's expected score is 1 (A14), and the threshold grows as √c, so the members' mean score meets it at c\* = M/z² = M/(2 ln(2n/ε)), where about half the members are caught. c\* depends on n = 50 + c, which is why it drifts with c. Measured and predicted c\* agree. Each member's score spreads around 1 by about √((1 + 1/ℓ)(c − 1)/M), so every member is caught only up to about c\*/4 (DECISIONS.md A14, "Guilty users"); here every member was caught up to c = 32 at M = 4,096.
 - **Innocent users were never accused with the right c_max**, also with 256 colluders. The largest innocent score stays below the threshold by a factor of 1.6 or more.
 - **Underestimating c_max breaks the false-accusation bound.** With c_max = 1, the threshold z/√M stays fixed while innocent scores spread as √(1.125 c/M), and from c = 8 on 2–33% of innocent users are accused. The prediction (dashed lines; 50 · P(N(0, 1.125 c/M) > τ) per trace) matches the measurement. c_max is a promise the tracer has to make in advance; the threshold cannot detect that it was broken.
 - **Comparison with Eq 10 (= Eq 27).** Eq 10 has the same form, c_max < M / (4 C_B² ln(2n/ε)).

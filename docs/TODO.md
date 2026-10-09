@@ -19,7 +19,7 @@ If a leaker re-sets the coordinates independently of the copy they received (re-
 Tracing currently assumes a digital leak: the leaked PDF file, re-parsed with the same traversal (DECISIONS.md E1). Recovering coordinates from a printed or rendered copy needs position estimation from images.
 
 ### Apply the paper corrections
-`docs/PAPER_CORRECTIONS.md` lists 27 corrections to `PIC.pdf` with replacement text (LaTeX) and evidence. Apply them to the paper's source (the PDF in `docs/` is not edited); item 15 states the dither's limitation.
+`docs/PAPER_CORRECTIONS.md` lists 28 corrections to `PIC.pdf` with replacement text (LaTeX) and evidence. Apply them to the paper's source (the PDF in `docs/` is not edited); item 15 states the dither's limitation.
 
 ## Precise tasks
 
@@ -38,6 +38,9 @@ The tests were split into module tests (DECISIONS.md F6), but not yet reviewed a
 - **A test framework for C++** (Catch2 or GoogleTest), if test cases and filtering are wanted beyond one executable per area.
 - **Slow checks:** run `evaluation/run.py --quick` (or a pytest `slow` marker) in CI once CI exists.
 - **Real-world PDFs:** fixtures from several generators (see "Middleware coverage gaps").
+
+### Measure coalition detection near both bounds
+X3 reports the fraction of members caught and the lowest member score, but `evaluation/common.py` predicts only the members' mean score (`guilty_mean`), not their spread. Add the predicted member std √((1 + 1/ℓ)(c − 1)/M) (DECISIONS.md A14, "Guilty users") and the every-member bound c*/4 = M/(8 ln(2n/ε)) next to c*. Then measure detection rates densely around both bounds, with enough records per point to estimate the miss rate at c*/4. Report "at least one member accused" separately: for an exact average it is guaranteed below c*. Update EVALUATION.md X3 and the figure.
 
 ### Middleware coverage gaps
 - A Form XObject drawn at several scales gets k from its first use only, so its physical σ_w is exact only there (DECISIONS.md C5).
@@ -139,3 +142,8 @@ The user asked to refactor the monolithic tests into module tests (DECISIONS.md 
 - **Python:** `middleware/tests/test_end_to_end.py` was split into one file per module (`test_payload`, `test_credential`, `test_client`, `test_broadcast`, `test_trace`, `test_cli`); the shared fixtures (`document`, `payload`, `copies`) and `round_operands` moved to `conftest.py`. New: `test_store.py` (file modes, reopening, user ids, stores without a signing key, unknown documents) and a broadcaster check for documents with nothing to watermark.
 - **A flake found and fixed:** the key-path check required all 1,024 slots to round exactly; at σ_w ≈ 0.08 one slot exceeded 0.5 about once in 40 runs. It now checks the 32 slots that hold K, which is what the middleware uses.
 - **Follow-up:** "Review and improve the tests".
+
+### Guilty-user margin and the §2.5 trapdoor variant validated (2026-10-09, `docs/threat-model`)
+The user asked to validate two suspected inaccuracies; both held up.
+- **The threshold has no margin for guilty users.** The docs said coalition members are caught "while the threshold is below 1"; that only puts their *mean* score above it. Derived: a member's score spreads around 1 with variance (1 + 1/ℓ)(c − 1)/M, about the innocent spread, so every member is caught only while the threshold is at most 1/2 (c ≤ c*/4, Eq 26's margin); for an exact average the members' scores sum to c, so below 1 at least one is accused. Checked with a numpy model (25% of members caught at c*, 100% at c*/4) and the engine at N = 2048 (one member of 96 missed at threshold 0.68). Recorded in DECISIONS.md A14 ("Guilty users"; A15 itself unchanged); CLAUDE.md, README, EVALUATION.md X3, `engine.hpp` and `end_to_end.cpp` comments corrected; follow-up task "Measure coalition detection near both bounds".
+- **§2.5 describes the other MP12 variant.** It describes the statistical instantiation (uniform Ā, Leftover Hash Lemma); OpenFHE v1.5.1's `TrapdoorGen` builds the computational one, a = [1, â | g − (â r + e)], so Ā = [1, â], R = [e; r], pseudorandom by Ring-LWE; that Ā is the "+2" of ℓ = k + 2. Recorded as PAPER_CORRECTIONS.md item 28.

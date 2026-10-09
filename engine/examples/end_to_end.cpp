@@ -101,7 +101,8 @@ int main() {
   // Averaging c copies divides each member's watermark by c, but the
   // normalized score stays ~1 for every member (DECISIONS.md A14). Innocent
   // scores spread like sqrt(c / M), which the threshold above covers for up to
-  // cMax = 3 colluders (A15).
+  // cMax = 3 colluders (A15). Below 1 it catches at least one member, and
+  // every member reliably only while it stays below about 1/2 (Eq 26).
   std::vector<double> averaged(layout.size());
   for (size_t i = 0; i < layout.size(); ++i) {
     averaged[i] = (aliceLayout[i] + leaked[i]) / 2 - layout[i];
