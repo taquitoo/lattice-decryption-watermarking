@@ -96,6 +96,7 @@ def test_signal_path_matches_expected_watermark(keys, signal):
         decrypted = engine.decrypt_signal(usk, ct)
         assert len(decrypted) == len(values)
         residual = [d - v for d, v in zip(decrypted, values)]
+        # sigma_w ~ 0.08: |w| > 1 pt is a > 12-sigma event per slot (F9)
         assert 0 < max(abs(r) for r in residual) < 1
         expected = engine.expected_watermark(record, usk, msk)
         assert max(abs(r - e) for r, e in zip(residual, expected)) < 1e-4
@@ -180,6 +181,7 @@ def test_objects_carry_their_engine_parameters(keys, signal):
     rescaled.load_master_key(msk.to_bytes())
     rescaled.encrypt_signal(pk, [1.0])  # a key made by `engine`
     rescaled.user_keygen(pk, msk)
+    # sigma_w ~ 0.04 at scale 2^41: 0.5 is a > 12-sigma margin (F9)
     assert rescaled.decrypt_signal(usk, rescaled.encrypt_signal(pk, [5.0])[0])[
         0
     ] == pytest.approx(5, abs=0.5)

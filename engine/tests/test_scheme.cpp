@@ -57,6 +57,8 @@ int main() {
   std::cout << "    rms(w1) = " << rms1 << " pt, max|w1| = " << MaxAbs(w1)
             << " pt" << std::endl;
   Check(rms1 > 0, "watermark is non-zero");
+  // sigma_w ~ 0.08: P(any of 1,024 slots > 1 pt) ~ 3e-12, even with the
+  // heavy-tailed slot variance (F9)
   Check(MaxAbs(w1) < 1.0, "watermark stays small relative to the coordinates");
 
   // 7. Blocking: a signal longer than N/2 is split and reassembled

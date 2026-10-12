@@ -32,19 +32,35 @@ int main() {
   Check(rejects([](PKEConfig &c) { c.scale = 0; }), "scale <= 0 is rejected");
 
   // 11. CalibrateScale: the returned Delta yields sigma_w ~ target on fresh
-  // keys and ciphertexts
+  // keys and ciphertexts. CalibrateScale measures one record of N/2 slots, and
+  // the check averages kRecords more, so the ratio's relative spread is
+  // sqrt(r_cal^2 + r_test^2) with r = RelStdOfSampleStd(slots, kurtosis); the
+  // bound is TwoSidedZ() of that (F9: about +-14% here; the old fixed 10% was
+  // a 2.9-sigma bound and failed about once in 200 runs)
   std::cout << "[+] CalibrateScale" << std::endl;
   PKEConfig calibrated = config;
   calibrated.scale = CryptoEngine::CalibrateScale(config);
   CryptoEngine calEngine(calibrated);
   auto [calPk, calMsk] = calEngine.Setup();
   UserSecretKey calUser = calEngine.UserKeyGen(calPk, calMsk);
-  std::vector<double> calW = calEngine.ExpectedWatermark(
-      calEngine.Encrypt(calPk, {}).second, calUser, calMsk);
-  double calSigma = std::sqrt(Dot(calW, calW) / calW.size());
+  const int kRecords = 8;
+  double sumSq = 0, count = 0;
+  for (int r = 0; r < kRecords; ++r) {
+    std::vector<double> w = calEngine.ExpectedWatermark(
+        calEngine.Encrypt(calPk, {}).second, calUser, calMsk);
+    sumSq += Dot(w, w);
+    count += w.size();
+  }
+  double calSigma = std::sqrt(sumSq / count);
+  double slots = static_cast<double>(calEngine.SlotCount());
+  double kurt = SlotKurtosis(calEngine.Width());
+  double rCal = RelStdOfSampleStd(slots, kurt);
+  double rTest = RelStdOfSampleStd(slots * kRecords, kurt);
+  double tolerance = TwoSidedZ() * std::sqrt(rCal * rCal + rTest * rTest);
   std::cout << "    calibrated Delta = " << calibrated.scale
-            << ", sigma_w = " << calSigma << " pt" << std::endl;
-  Check(calSigma > 0.045 && calSigma < 0.055,
-        "calibrated Delta gives sigma_w within 10% of 0.05 pt");
+            << ", sigma_w = " << calSigma << " pt (tolerance "
+            << 100 * tolerance << "%)" << std::endl;
+  Check(std::fabs(calSigma / 0.05 - 1) < tolerance,
+        "calibrated Delta gives sigma_w = 0.05 pt within the derived bound");
   return Finish("config");
 }

@@ -87,12 +87,18 @@ target_link_libraries(crypto_engine PUBLIC OpenMP::OpenMP_CXX)
 if(BUILD_ENGINE_TESTS)
     # One executable per area (DECISIONS.md F6); shared helpers in
     # tests/test_util.hpp. Each exits 0 when all its checks pass.
-    foreach(area config scheme tracing serialization production)
+    # Tiers (DECISIONS.md F8): `ctest -L fast` (the default run, a few
+    # seconds) and `ctest -L slow` (production-size statistics).
+    foreach(area config scheme tracing serialization production statistics)
         add_executable(test_${area} tests/test_${area}.cpp)
         target_compile_options(test_${area} PRIVATE -Wall -Wextra)
         target_link_libraries(test_${area} PRIVATE crypto_engine)
         add_test(NAME ${area} COMMAND test_${area})
-        set_tests_properties(${area} PROPERTIES TIMEOUT 60)
+        if(area STREQUAL "statistics")
+            set_tests_properties(${area} PROPERTIES TIMEOUT 600 LABELS slow)
+        else()
+            set_tests_properties(${area} PROPERTIES TIMEOUT 60 LABELS fast)
+        endif()
     endforeach()
 endif()
 

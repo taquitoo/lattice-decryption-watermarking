@@ -23,6 +23,10 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["engine/python/tests", "middleware/tests"]
 cache_dir = "build/pytest_cache"   # keep generated files under build/
+# Tiers (DECISIONS.md F8): the default run skips `slow` tests; run them with
+# `uv run pytest -m slow`, or everything with `uv run pytest -m ""`
+markers = ["slow: long statistical or production-size tests, excluded by default"]
+addopts = ["-m", "not slow"]
 
 [tool.ruff]
 cache-dir = "build/ruff_cache"

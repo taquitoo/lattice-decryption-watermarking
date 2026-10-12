@@ -28,7 +28,9 @@ def test_trace_single_leaker(store, copies):
     for user, pdf in copies.items():
         result = trace_document(store, pdf)
         assert result.accused == [user]
-        assert result.scores[user] == pytest.approx(1, abs=0.15)
+        # The leaker's residual is its own watermark up to e_sys/Delta: the
+        # score is 1 to within ~1e-6 (std 5e-7 over 150 runs), not a statistic
+        assert result.scores[user] == pytest.approx(1, abs=1e-3)
 
 
 def test_trace_averaging_coalition(store, payload, copies):
@@ -199,6 +201,7 @@ def test_operand_count_matches_the_operand_domain_spread():
     for _ in range(400):  # innocent users
         dw, _ = _operand_residual([rng.gauss(0, 1) for _ in prev], prev)
         scores.append(sum(a * b for a, b in zip(d, dw)) / norm)
+    # Seeded simulation: deterministic, not a statistical check (F9)
     assert statistics.pstdev(scores) * m_op**0.5 == pytest.approx(1, abs=0.15)
 
 

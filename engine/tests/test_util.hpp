@@ -81,6 +81,33 @@ inline std::vector<double> Sub(const std::vector<double> &x,
   return d;
 }
 
+// Statistical checks (DECISIONS.md F9): OpenFHE's randomness cannot be
+// seeded, so every bound is derived for a false-failure probability of at most
+// kCheckFailure per check (a run has fewer than ten such checks).
+constexpr double kCheckFailure = 1e-7;
+
+// z with P(|Z| > z) = p for a standard normal Z (5.33 for kCheckFailure)
+inline double TwoSidedZ(double p = kCheckFailure) {
+  double lo = 0, hi = 40;
+  for (int i = 0; i < 200; ++i) {
+    double mid = (lo + hi) / 2;
+    (std::erfc(mid / std::sqrt(2.0)) > p ? lo : hi) = mid;
+  }
+  return hi;
+}
+
+// Relative standard deviation of a sample standard deviation over n
+// independent values with kurtosis E[x^4]/E[x^2]^2 (delta method)
+inline double RelStdOfSampleStd(double n, double kurtosis) {
+  return std::sqrt((kurtosis - 1) / (4 * n));
+}
+
+// Kurtosis of one watermark slot: given e1 the slot is Gaussian with a
+// variance that is a chi-square with 2l degrees of freedom, so 3 (1 + 1/l)
+inline double SlotKurtosis(size_t width) {
+  return 3 * (1 + 1.0 / static_cast<double>(width));
+}
+
 // Small ring for fast tests. User noise at N = 2048 is ~3e9 per coefficient,
 // ~32x that per slot, so Delta = 2^40 gives sigma_w ~ 0.08.
 inline PKEConfig SmallConfig() {

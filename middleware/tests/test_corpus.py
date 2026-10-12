@@ -18,6 +18,12 @@ MANIFEST = json.loads((CORPUS / "manifest.json").read_text())
 DOCUMENTS = MANIFEST["documents"]
 # Documents with enough layout values to trace (the scan has only 2)
 WATERMARKED = [n for n, d in DOCUMENTS.items() if d["signal_count"] > 50]
+# Documents of several ciphertext blocks take seconds each: slow tier (F8)
+SLOW = {n for n, d in DOCUMENTS.items() if d["blocks"] > 1}
+
+
+def _tiered(names: list[str]) -> list:
+    return [pytest.param(n, marks=pytest.mark.slow) if n in SLOW else n for n in names]
 
 
 def _load_describe():
@@ -64,7 +70,7 @@ def test_the_corpus_covers_what_it_should():
     assert len(set(fingerprints)) == len(fingerprints)
 
 
-@pytest.mark.parametrize("name", list(DOCUMENTS))
+@pytest.mark.parametrize("name", _tiered(list(DOCUMENTS)))
 def test_each_pdf_matches_the_manifest(name):
     """What the traversal finds in a real document (count, units, offsets,
     chains, fingerprint) is pinned: a change shows up here first."""
@@ -79,7 +85,7 @@ def test_each_pdf_matches_the_manifest(name):
         assert value == entry[key], key
 
 
-@pytest.mark.parametrize("name", WATERMARKED)
+@pytest.mark.parametrize("name", _tiered(WATERMARKED))
 def test_split_and_inject_restore_the_syntax(name):
     data = _pdf(name)
     syntax, manifest, values = signal.split(data)
@@ -93,7 +99,7 @@ def test_split_and_inject_restore_the_syntax(name):
     assert _text(restored) == _text(data)
 
 
-@pytest.mark.parametrize("name", WATERMARKED)
+@pytest.mark.parametrize("name", _tiered(WATERMARKED))
 def test_a_leaked_copy_is_traced_to_its_user(store, name):
     data = _pdf(name)
     payload = encrypt_document(store, data, f"{name}.pdf")

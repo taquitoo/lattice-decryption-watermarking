@@ -22,6 +22,9 @@ int main() {
   std::cout << "    sigma_w = " << sigmaW
             << " pt, max coordinate = " << prod.MaxAbsValue() << " pt"
             << std::endl;
+  // One record of 16,384 slots: the sample std varies by ~0.6% (kurtosis
+  // 3.375), plus the default Delta's +-1% calibration, so 10% is a margin of
+  // more than 5 sigma (false-failure probability < 1e-7, F9)
   Check(sigmaW > 0.045 && sigmaW < 0.055, "sigma_w is within 10% of 0.05 pt");
   Check(prod.MaxAbsValue() > 1191, "A3 page coordinates (1191 pt) fit");
 

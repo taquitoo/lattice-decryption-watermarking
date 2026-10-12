@@ -9,6 +9,7 @@ import pymupdf
 import pytest
 
 from conftest import SMALL_CONFIG, USERS, uncompressed, word_origins
+from stat_bounds import Z, max_abs_bound, rel_std_of_std, slot_kurtosis
 from ldw import (
     Credential,
     Store,
@@ -54,11 +55,17 @@ def test_layout_carries_a_small_watermark(document, copies):
         # Absolute positions move by sigma_w ~ 0.08 pt (N = 2048, Delta = 2^40)
         # in both axes: relative Td chains do not accumulate noise (C8)
         for shifts in (dx, dy):
-            assert 0.05 < statistics.pstdev(shifts) < 0.12
+            # sigma_w = 0.0835 at these parameters (CalibrateScale); a sample
+            # std over n shifts varies by rel_std_of_std (~2.5%), so the
+            # window is more than 10 of those wide (F9)
+            sigma = statistics.pstdev(shifts)
+            spread = Z * rel_std_of_std(len(shifts), slot_kurtosis())
+            assert 0.05 < sigma < 0.12
             # The per-slot variance is a scale mixture (a chi-square with 2l
-            # degrees of freedom given e1), so the largest of ~2,400 shifts
-            # reaches 6 sigma_w now and then (0.50 pt seen 1 run in ~70)
-            assert max(abs(s) for s in shifts) < 0.7
+            # degrees of freedom given e1), so the largest shift has heavy
+            # tails (0.50 pt seen 1 run in ~70): bound it for 8 such checks
+            limit = max_abs_bound(sigma * (1 + spread), 8 * len(shifts))
+            assert max(abs(s) for s in shifts) < limit
 
 
 def test_users_get_different_copies(copies):

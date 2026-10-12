@@ -34,19 +34,16 @@ Fix (better than Bernstein): condition on what the tracer knows. Given `e1` (the
 ### Review and improve the tests
 The tests were split into module tests (DECISIONS.md F6), but not yet reviewed as a whole. Review them, for example:
 - **Coverage:** measure it (gcov for the engine, coverage.py for the middleware) and fill the gaps; e.g. the hostile-payload paths in `payload.py`, candidate tracing with more than one accusing document, Form XObjects drawn at several scales.
-- **Statistical checks:** OpenFHE's randomness is not seeded; three flaky checks were found so far (a max-shift bound, the key-path padding slots, and `test_config`'s `CalibrateScale` check of σ_w within 10%, which failed once on 2026-10-12 and then passed 206 times in a row). Audit every statistical assertion for its failure rate and document it (see "Test tiers and explicit statistical bounds").
-- **Slow checks:** run `evaluation/run.py --quick` (or a pytest `slow` marker) in CI once CI exists.
+- **Statistical checks:** done (DECISIONS.md F9, see "Completed"); keep new checks to the same rule.
+- **Slow checks:** the slow tier exists (F8); run it, and `evaluation/run.py --quick`, in CI once CI exists.
 - **Real-world PDFs:** the corpus (DECISIONS.md F7) covers eight producers; add more as gaps appear ("Middleware coverage gaps").
 - **Private internals:** several tests and X4/X5 use `signal._walk`, `_operands`, `_format`, `_write_back`; consider a small public API for rewriting Signal operands.
 - **A test framework for C++** (Catch2 or GoogleTest), if test cases and filtering are wanted beyond one executable per area.
 
-### Test tiers and explicit statistical bounds (deferred)
-Every statistical check runs on each test run. Plan:
-- **Fast and slow tiers:** a pytest `slow` marker, excluded by default (`-m "not slow"` in the configuration), and CTest labels `fast` and `slow` (`ctest -L fast`). Keep the default run at a few seconds.
+### Large populations and the threshold calibration (deferred)
 - **Large populations:** many innocent scores per check by reusing users across many encryptions, e.g. about 1,000 users × 100 records at production parameters (10⁵ scores), since key generation (~0.8 s each) dominates.
 - **Calibration of `AccusationThreshold`:** measure the false-accusation rate at ε = 10⁻² and 10⁻³, where it is observable, against the documented expectation that the threshold underestimates the innocent spread (√(1/M) assumed, √(1.125/M) measured; EVALUATION.md, "False accusations against ε").
 - **A manual scale test:** memory with streamed keys (`iter_users`, peak ≈ batch_size × 2 MB) and time per trace for a large store (5,000 users, about 10 GB of keys). Not part of any automatic tier.
-- **Explicit false-failure probabilities:** derive every statistical bound in a test with a stated false-failure probability (aim ≤ 10⁻⁶ per run), since OpenFHE's randomness cannot be seeded; replace ad-hoc margins such as `CalibrateScale`'s 10%.
 - **CI later,** with a published dev image (F1) so CI does not rebuild OpenFHE.
 
 ### Small documents: the threshold does not hold (decision for the user)
@@ -189,3 +186,23 @@ The tests and the evaluation used synthetic PDFs and the paper itself. How a cor
 - **Manifest and tests:** `corpus/manifest.py` writes `corpus/manifest.json`; `middleware/tests/test_corpus.py` checks hashes and traversal results against it, re-injects every Signal (same decoded streams, same text), traces a leaked copy of each document to its user, checks that one Form XObject is drawn more than once, and that the scan cannot convict anyone.
 - **Found on the way:** re-splitting an injected Chromium PDF reorders a stream dictionary's keys (same content, different bytes), so the test compares decoded streams; the Gaussian threshold does not hold for small documents ("Small documents", a decision for the user).
 - **Evaluation:** X2 now uses `latex-article`, `reportlab-integer` (whole-number originals, so the aligned grid is the originals' grid) and a synthetic block; X4 uses `latex-article`. Both rerun in full (EVALUATION.md).
+
+### Test tiers and explicit statistical bounds (2026-10-12, `feature/test-tiers`)
+Every statistical check ran on each test run with ad-hoc margins, and three had flaked. How it was addressed (DECISIONS.md F8, F9):
+- **Tiers:** pytest marker `slow` excluded by default (fast tier about 10 s, 93 tests; slow tier 5 tests: the multi-block corpus document and the helpers' seeded simulations); CTest labels `fast` (the five areas, about 4 s) and `slow`.
+- **New slow test `test_statistics`:** production parameters, 24 users, 30 records: σ_w = 0.0501 pt (bound ±1.6%), innocent std 0.00828 against the model √((1 + 1/ℓ)/M) = 0.00829 (bound ±14%), every leaker at 1 within 2·10⁻⁹. About 35 s.
+- **Helpers:** `middleware/tests/stat_bounds.py` (with `test_stat_bounds.py` checking them against seeded simulations) and the matching functions in `engine/tests/test_util.hpp`.
+- **Every statistical assertion and its false-failure probability per run:**
+
+  | check | before | now |
+  |---|---|---|
+  | `test_config`: CalibrateScale σ_w | ±10%, one record: ~5·10⁻³ (failed 1 in ~200) | 8 records, derived ±13.6%: 10⁻⁷ |
+  | `test_production`: σ_w ±10% | ~16σ: < 10⁻¹⁵ | unchanged, comment added |
+  | `test_scheme`: max |w| < 1 pt | ~3·10⁻¹² | unchanged, comment added |
+  | `test_client`: 0.05 < σ < 0.12 | > 15σ | unchanged, comment added |
+  | `test_client`: max shift < 0.7 pt (8 checks, ~10⁴ shifts) | 6·10⁻⁶ | `max_abs_bound` (≈ 0.8 pt): 10⁻⁷ |
+  | `test_broadcast`: dither std rel 10% | 7.8σ: ~10⁻¹⁴ | derived ±6.8%: 10⁻⁷ |
+  | `test_broadcast`: leaker operand score > 0.1, innocents < 0.05 | 3.6σ and 4.5σ: ~2·10⁻⁴ | measured mean/std ± 5.33σ (> 0.083, < 0.059): 10⁻⁷ each |
+  | `test_trace`: leaker score ±0.15 | not statistical (std 5·10⁻⁷) | ±10⁻³, comment |
+  | `test_bindings`: max residual < 1, decrypted value ±0.5 | > 12σ | unchanged, comments |
+  | `test_trace` (M_op spread), `test_stat_bounds` | seeded | deterministic, comments |
