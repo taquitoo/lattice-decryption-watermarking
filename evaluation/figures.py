@@ -20,7 +20,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import FIGURES, load  # noqa: E402
+from common import FIGURES, RESULTS, load  # noqa: E402
 
 SURFACE = "#fcfcfb"
 INK = "#0b0b0b"
@@ -205,12 +205,68 @@ def dither() -> None:
     plt.close(fig)
 
 
+def calibration() -> None:
+    """X7: the tail of innocent scores, normalized by the spread the threshold
+    assumes (sqrt(c/M)), against the Gaussian it assumes and the measured
+    spread sqrt(1 + 1/l)."""
+    import math
+
+    data = load("X7")
+    z = sorted(abs(v) for row in data["rows"] for v in row["z"])
+    n = len(z)
+    width = data["width"]
+    ts = [0.5 * i for i in range(1, 13)]
+    measured = []
+    for t in ts:
+        # fraction of |z| above t (binary search on the sorted list)
+        lo, hi = 0, n
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if z[mid] > t:
+                hi = mid
+            else:
+                lo = mid + 1
+        measured.append((n - lo) / n)
+    assumed = [math.erfc(t / math.sqrt(2)) for t in ts]
+    model = [math.erfc(t / math.sqrt(2 * (1 + 1 / width))) for t in ts]
+    fig, ax = plt.subplots(figsize=(6.4, 3.6))
+    shown = [(t, m) for t, m in zip(ts, measured) if m > 0]
+    ax.plot(
+        *zip(*shown),
+        marker="o",
+        color=SERIES[0],
+        label=f"measured ({n:,} innocent scores)",
+    )
+    ax.plot(
+        ts,
+        assumed,
+        color=INK_2,
+        linestyle="--",
+        linewidth=1.5,
+        label="assumed: N(0, c/M)",
+    )
+    ax.plot(
+        ts, model, color=SERIES[1], linewidth=1.5, label="model: N(0, (1 + 1/l) c/M)"
+    )
+    ax.set_yscale("log")
+    ax.set_ylim(max(0.5 / n, 1e-9), 1.2)
+    ax.set_xlabel("|innocent score| / sqrt(c/M)")
+    ax.set_ylabel("fraction above")
+    ax.set_title("X7. The innocent tail against the threshold's assumption")
+    ax.legend(loc="lower left")
+    fig.tight_layout()
+    fig.savefig(FIGURES / "x7-calibration.png", dpi=160)
+    plt.close(fig)
+
+
 def main() -> None:
     FIGURES.mkdir(parents=True, exist_ok=True)
     separation()
     quantization()
     collusion()
     dither()
+    if (RESULTS / "X7.json").is_file():  # X7 is not part of the default run
+        calibration()
     print(f"figures in {FIGURES}")
 
 

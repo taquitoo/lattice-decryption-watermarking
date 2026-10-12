@@ -111,8 +111,9 @@ def trace_document(
     epsilon bounds the probability of accusing any innocent user, for
     coalitions of up to c_max users that averaged their copies (A15); it is
     split evenly between the two domains. User keys are loaded and scored
-    batch_size at a time (about 2 MB each at production parameters); the
-    scores do not depend on the batching.
+    batch_size at a time (a key is about 2 MB at production parameters, and
+    peak memory is about 100 MB + 6 MB x batch_size: EVALUATION.md, "Scale");
+    the scores do not depend on the batching.
 
     Without doc_id, the document is found by its structural fingerprint
     (D5). If several stored documents match, the leak is traced against each:

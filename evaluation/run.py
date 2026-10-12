@@ -1,12 +1,14 @@
 """Run the evaluation experiments and save their results (DECISIONS.md G1).
 
-    uv run python evaluation/run.py                 # everything, full sizes
+    uv run python evaluation/run.py                 # X1-X6, full sizes
     uv run python evaluation/run.py --quick         # small sizes, a smoke test
     uv run python evaluation/run.py --only X2 X3    # selected experiments
+    uv run python evaluation/run.py --only X7       # the calibration (~45 min)
     uv run python evaluation/figures.py             # figures from the results
 
-Results go to build/evaluation/<experiment>.json. The full run takes about
-11 minutes (666 s on 2026-10-12; mostly the 306 user keys, ~0.75 s each at N = 2^15).
+Results go to build/evaluation/<experiment>.json. The default run takes about
+20 minutes, mostly the 306 user keys (~0.75 s each at N = 2^15) and X2's three
+datasets. X7 keeps its 1,000 users in build/evaluation/X7-store between runs.
 """
 
 from __future__ import annotations
@@ -45,6 +47,8 @@ FULL = {
     "X4": {"users": 20},
     "X5": {"users": 20, "amplitudes": [0, 0.25, 0.5, 0.75, 1, 1.5, 2], "records": 3},
     "X6": {"blocks": 80, "per_block": 50, "users": 20},
+    # Not in the default run (about 45 minutes): run with --only X7
+    "X7": {"users": 1000, "Ms": [256, 4096], "records": 40, "coalition": 4},
 }
 QUICK = {
     "X1": {"Ms": [64, 1024], "innocents": 5, "records": 1},
@@ -53,13 +57,15 @@ QUICK = {
     "X4": {"users": 4},
     "X5": {"users": 4, "amplitudes": [0, 1], "records": 1},
     "X6": {"blocks": 8, "per_block": 50, "users": 4},
+    "X7": {"users": 8, "Ms": [256], "records": 2, "coalition": 2},
 }
+DEFAULT = [x for x in FULL if x != "X7"]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--quick", action="store_true", help="small sizes")
-    parser.add_argument("--only", nargs="+", choices=list(FULL), default=list(FULL))
+    parser.add_argument("--only", nargs="+", choices=list(FULL), default=DEFAULT)
     args = parser.parse_args()
     sizes = QUICK if args.quick else FULL
     suffix = "-quick" if args.quick else ""
@@ -87,6 +93,10 @@ def main() -> None:
         shutil.rmtree(store, ignore_errors=True)
     if "X6" in args.only:
         save("X6" + suffix, experiments.invisible_offsets(pop, **sizes["X6"]))
+    if "X7" in args.only:
+        # The users are kept between runs: generating 1,000 keys takes ~15 min
+        store = RESULTS / ("X7-store" + suffix)
+        save("X7" + suffix, experiments.calibration(store, **sizes["X7"]))
     log(f"total {time.time() - start:.0f} s")
 
 

@@ -17,10 +17,12 @@ uv run python evaluation/figures.py          # docs/evaluation/*.png from the re
 | X4 `pdf_attacks` | The real pipeline on the corpus's LaTeX article: the leaker re-saves the PDF with fewer decimals, or 2–3 users average their PDFs | §5, §6 |
 | X5 `dither` | An integer-coordinate PDF rounded back to its grid (operands or absolute positions), for dither widths A = 0 to 2 pt, with the displacement every copy pays | §6.2 (DECISIONS.md C9) |
 | X6 `invisible_offsets` | Whether an offset that keeps every text block's internal alignment (a rigid shift per block, invisible) protects integer coordinates against rounding, and against an attacker who snaps each block back onto the grid | §6.2 (DECISIONS.md C9) |
+| X7 `calibration` | Not in the default run (`--only X7`, about 50 min): false accusations of `AccusationThreshold` over about 10⁵ innocent scores (1,000 users reused across 120 records at M = 256 and 4,096, single leakers and 4-user coalitions), and the innocent tail against the threshold's Gaussian assumption | §6.3 (DECISIONS.md A15, G3) |
 
 - `common.py`: the population of users, tracing helpers, the corpus loader, and the closed-form predictions (innocent spread, δ*, c*).
 - `experiments.py`: the experiments; `run.py` runs them and writes `build/evaluation/<X>.json` (git-ignored).
 - `figures.py`: the figures in `docs/evaluation/`.
+- `scale.py`: a manual scale test (not in `run.py`): a 5,000-user store (about 10 GB of keys, deleted afterwards), the time and peak memory of tracing with several batch sizes.
 - `security_estimate.py`: the lattice-estimator run (SageMath, in Docker; instructions in its docstring), reported in EVALUATION.md, "Security estimate".
 
 Every trace accuses with `AccusationThreshold` (DECISIONS.md A15) and records its false accusations. Lattice randomness comes from OpenFHE and is not seeded, so numbers vary slightly between runs; the attacks' randomness is seeded. X2 and X4 use the test corpus (`corpus/`, DECISIONS.md F7).

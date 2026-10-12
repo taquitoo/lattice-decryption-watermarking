@@ -40,11 +40,8 @@ The tests were split into module tests (DECISIONS.md F6), but not yet reviewed a
 - **Private internals:** several tests and X4/X5 use `signal._walk`, `_operands`, `_format`, `_write_back`; consider a small public API for rewriting Signal operands.
 - **A test framework for C++** (Catch2 or GoogleTest), if test cases and filtering are wanted beyond one executable per area.
 
-### Large populations and the threshold calibration (deferred)
-- **Large populations:** many innocent scores per check by reusing users across many encryptions, e.g. about 1,000 users × 100 records at production parameters (10⁵ scores), since key generation (~0.8 s each) dominates.
-- **Calibration of `AccusationThreshold`:** measure the false-accusation rate at ε = 10⁻² and 10⁻³, where it is observable, against the documented expectation that the threshold underestimates the innocent spread (√(1/M) assumed, √(1.125/M) measured; EVALUATION.md, "False accusations against ε").
-- **A manual scale test:** memory with streamed keys (`iter_users`, peak ≈ batch_size × 2 MB) and time per trace for a large store (5,000 users, about 10 GB of keys). Not part of any automatic tier.
-- **CI later,** with a published dev image (F1) so CI does not rebuild OpenFHE.
+### CI (later)
+Run the fast tiers on every push and the slow tiers nightly, with a published dev image (F1) so CI does not rebuild OpenFHE (see also "Distribution and environment").
 
 ### Small documents: the threshold does not hold (decision for the user)
 Found with the corpus (2026-10-12). For an innocent user, S_j = ⟨w_leak, w_j⟩/‖w_leak‖² is, given w_leak, normal with standard deviation σ_w/‖w_leak‖, and ‖w_leak‖² is σ_w² times a χ² with M degrees of freedom; so S_j·√M is a Student t with M degrees of freedom (under A15's i.i.d. model), not a standard normal, so `AccusationThreshold`'s Gaussian tail underestimates false accusations when M is small. Per innocent user, at z = 6.07 (n = 51, ε = 10⁻⁶): P = 8·10⁻⁶ at M = 16, 4·10⁻⁸ at M = 64, 2·10⁻⁹ at M = 256, against the 6·10⁻¹⁰ the Gaussian gives; the per-trace bound ε/2 = 5·10⁻⁷ is exceeded below M ≈ 100–200. The corpus's image-only scan has M = 2: an innocent score exceeds the threshold about 1.5% of the time (simulated), while the leaker (score ≈ 1, threshold ≈ 4) can never be accused. Options to decide:
@@ -88,7 +85,7 @@ The engine is declared single-threaded (see the note above `CryptoEngine` in `en
 OpenFHE parallelizes with OpenMP internally, and at N = 2^15 that slows the small operations. At the default of 12 threads, Encrypt takes about 90 ms and Decrypt about 13 ms; with `OMP_NUM_THREADS=1`, about 55 ms and 7 ms. KeyGen gains slightly from threads. Benchmark on a quiet machine (WSL2 timings are noisy), then choose a thread policy, especially for the client, where decryption runs.
 
 ### Bindings overhead (later, efficiency)
-Tracing no longer holds every user key at once (see "Completed": streaming user keys); peak memory is about batch_size × 2 MB. What remains for very large stores: the key files on disk are still n × 2 MB (≈ 20 GB for 10,000 users), and every trace reads all of them. A compact key storage is possible future work, e.g. storing each user's GaussSamp seed instead of s_i and re-deriving keys on demand (needs a deterministic, seedable sampler) or compressing the offsets g_i (small coefficients, far below q). Do not cache all loaded keys in `Store`: that would make the n × 2 MB peak permanent.
+Tracing no longer holds every user key at once (see "Completed": streaming user keys); peak memory is about 100 MB + 6 MB × batch_size (measured with 5,000 users, EVALUATION.md "Scale"): each key's credential bytes, blob and loaded object coexist while it loads. What remains for very large stores: the key files on disk are still n × 2 MB (≈ 20 GB for 10,000 users), and every trace reads all of them. A compact key storage is possible future work, e.g. storing each user's GaussSamp seed instead of s_i and re-deriving keys on demand (needs a deterministic, seedable sampler) or compressing the offsets g_i (small coefficients, far below q). Do not cache all loaded keys in `Store`: that would make the n × 2 MB peak permanent.
 
 ### Non-frameability and verifiable accusations (later, non-priority)
 Tracing evidence rests on secrets only the broadcaster holds (the master key, every user's key, the encryption records), so the broadcaster could fabricate a "leaked" copy carrying any user's watermark: an accused user cannot prove innocence, and a third party must trust the broadcaster. Possible directions:
@@ -129,7 +126,7 @@ Objects and blobs only recorded the ring (N, q), so engines with the same ring b
 ### Streaming user keys while tracing (2026-10-12, `feature/python-api`)
 A loaded `UserKey` is 8 polynomials × 32,768 coefficients × 8 bytes ≈ 2 MB, and `Store.users()` loaded every user into one dict for `trace_scores`, so tracing peaked at n × 2 MB (≈ 20 GB for 10,000 users). How it was fixed:
 - **Store.** `user_ids()` and `user_count()` list users from the file names without reading keys; `user_key(id)` and `credential(id)` load one; `iter_users(batch_size=64)` yields `(id, UserKey)` lists in id order, without keeping a batch alive while the next one loads. `users()` is gone; `credentials()` stays for small stores, with a memory warning. `public_key` and `master_key` stay cached (one each).
-- **Tracing.** `trace_document(..., batch_size=64)` scores each batch with `trace_scores`, merges the scores and releases the batch before the next; the threshold uses the total number of users (it does not depend on the keys). Peak memory ≈ batch_size × 2 MB.
+- **Tracing.** `trace_document(..., batch_size=64)` scores each batch with `trace_scores`, merges the scores and releases the batch before the next; the threshold uses the total number of users (it does not depend on the keys). Peak memory ≈ batch_size × 2 MB (measured later with 5,000 users: about 100 MB + 6 MB × batch_size, see "Large populations, calibration and scale").
 - **Tests.** Batch sizes 1, 2 and all users give bit-identical scores, threshold and accused list; a tracking wrapper checks that each batch is released before the next one loads (it fails if the tracer keeps a reference); `user_ids`, `user_count`, batch shapes and invalid arguments.
 
 ### Tracing and evaluation experiments (2026-10-07, `feature/evaluation`)
@@ -207,3 +204,10 @@ Every statistical check ran on each test run with ad-hoc margins, and three had 
   | `test_trace`: rounding to the original grid, "alice not accused" | failed in ~7% of runs (21 of 300 copies had 1–2 operands off by one unit: a concentrated residual, see "Concentrated residuals") | no accusation asserted; the operand residual equals round(D w) exactly (deterministic), "no watermark" iff it is zero, and at most 2·`binomial_bound` (≈ 74 of 1,224) operands are off: 10⁻⁷ |
   | `test_bindings`: max residual < 1, decrypted value ±0.5 | > 12σ | unchanged, comments |
   | `test_trace` (M_op spread), `test_stat_bounds` | seeded | deterministic, comments |
+
+### Large populations, calibration and scale (2026-10-12, `feature/threshold-calibration`)
+How the threshold was calibrated and tracing measured at scale (DECISIONS.md G3):
+- **X7** (`evaluation/experiments.py`, `run.py --only X7`, 41 min): 1,000 users in an on-disk store reused across 120 records (M = 256 and 4,096, single leakers and 4-user coalitions), every residual prepared first and the users streamed once. 119,760 innocent scores: their spread is 1.056–1.064 × √(c/M) (model √(1 + 1/ℓ) = 1.061), and their tail follows the model to about 10⁻⁴; one false accusation at ε = 10⁻² (M = 256), none at 10⁻³ or 10⁻⁶. EVALUATION.md, X7, with a figure.
+- **Slow test** `engine/python/tests/test_calibration.py` (N = 2048, 200 users, about 3 min): the spread against the model and the false accusations at ε = 10⁻² against a Poisson bound, for single leakers and 4-user coalitions.
+- **Scale** (`evaluation/scale.py`, manual): 5,000 users (9.8 GiB of keys, generated by 4 spawned processes in 21.5 min, deleted afterwards). A trace takes about 110 s whatever the batch size (about 220 s extrapolated to 10,000 users); peak memory 153 MB, 441 MB and 1.6 GB for batches of 16, 64 and 256, i.e. about 6 MB per key in a batch, three times the key's size on disk (CLAUDE.md, trace.py and "Bindings overhead" corrected).
+- **Found on the way:** forking worker processes after the parent has created an engine deadlocks in OpenMP; the scale script spawns its workers instead.

@@ -6,6 +6,8 @@ X3  averaging coalitions (Eq 10): which members are caught as c grows
 X4  real PDF (corpus: latex-article): attacks applied to the decrypted file
 X5  grid dither: an integer-coordinate PDF rounded back to its grid
 X6  invisible offsets: rigid per-block shifts against a grid-snapping attacker
+X7  calibration: false accusations over ~10^5 innocent scores (not in the
+    default run: about 45 minutes)
 
 Every trace accuses with AccusationThreshold (A15) and records how many
 innocent users it accused.
@@ -20,6 +22,7 @@ import io
 import math
 import random
 import statistics
+import time
 
 from common import (
     EPSILON,
@@ -516,3 +519,96 @@ def invisible_offsets(pop: Population, blocks: int, per_block: int, users: int) 
         rows.append(row)
         log(f"X6 {variant}: {row}")
     return {"M": M, "blocks": blocks, "users": users, "rows": rows}
+
+
+def calibration(
+    store_path,
+    users: int,
+    Ms: list[int],
+    records: int,
+    coalition: int,
+    batch_size: int = 64,
+) -> dict:
+    """X7: how often AccusationThreshold accuses innocent users, measured over
+    many innocent scores (DECISIONS.md G3).
+
+    A store of `users` users lives on disk at store_path and is reused across
+    runs (key generation dominates). Every case encrypts `records` fresh
+    layouts; the leak is one user's copy (c = 1, for each M in Ms) or the
+    average of `coalition` users' copies (at the largest M). All residuals and
+    records are prepared first, then the users are streamed once in batches
+    (Store.iter_users) and each batch scores every residual, so each key is
+    loaded once. Every innocent score is kept, normalized by the threshold's
+    assumed spread sqrt(c/M), for the tail comparison in EVALUATION.md.
+    """
+    from pathlib import Path
+
+    from ldw import Store
+
+    path = Path(store_path)
+    store = Store(path) if (path / "config.json").is_file() else Store.create(path, {})
+    have = store.user_count()
+    if have < users:
+        log(f"X7: generating {users - have} user keys (have {have})")
+        start = time.time()
+        for i in range(have, users):
+            store.add_user(f"u{i:05d}")
+        log(f"  done in {time.time() - start:.0f} s")
+    ids = store.user_ids()
+    n = len(ids)
+    engine, pk, msk = store.engine, store.public_key, store.master_key
+    rng = random.Random(7)
+
+    cases = [(M, 1) for M in Ms] + [(max(Ms), coalition)]
+    traces = []  # (M, c, members, residual, record)
+    for M, c in cases:
+        for r in range(records):
+            values = _layout(M, rng)
+            ct, record = engine.encrypt_signal(pk, values)
+            members = [ids[(len(traces) * c + k) % n] for k in range(c)]
+            copies = [engine.decrypt_signal(store.user_key(m), ct) for m in members]
+            average = [sum(col) / c for col in zip(*copies)]
+            traces.append((M, c, members, residual(average, values), record))
+    log(f"X7: {len(traces)} traces prepared, scoring {n} users")
+
+    scores: list[dict[str, float]] = [{} for _ in traces]
+    start = time.time()
+    for b, batch in enumerate(store.iter_users(batch_size)):
+        keys = [k for _, k in batch]
+        for t, (_, _, _, w, record) in enumerate(traces):
+            scores[t].update(
+                zip((u for u, _ in batch), engine.trace_scores(w, record, keys, msk))
+            )
+        del batch, keys
+        log(f"  batch {b + 1}: {time.time() - start:.0f} s")
+
+    epsilons = [1e-2, 1e-3, 1e-6]
+    rows = []
+    for (M, c, members, _, _), by_user in zip(traces, scores):
+        innocent = [s for u, s in by_user.items() if u not in members]
+        thresholds = {
+            str(eps): engine.accusation_threshold(M, n, eps, c) for eps in epsilons
+        }
+        rows.append(
+            {
+                "M": M,
+                "c": c,
+                "members": [by_user[m] for m in members],
+                "innocent_std": statistics.pstdev(innocent),
+                "innocent_max": max(innocent),
+                "thresholds": thresholds,
+                "false_accusations": {
+                    e: sum(s > tau for s in innocent) for e, tau in thresholds.items()
+                },
+                # normalized by the assumed spread sqrt(c/M)
+                "z": [round(s * math.sqrt(M / c), 4) for s in innocent],
+            }
+        )
+    return {
+        "users": n,
+        "width": engine.width,
+        "epsilons": epsilons,
+        "cases": [{"M": M, "c": c} for M, c in cases],
+        "records": records,
+        "rows": rows,
+    }

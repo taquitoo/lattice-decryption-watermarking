@@ -11,6 +11,7 @@ Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ 
 ## Summary
 
 - **29 false accusations in 651 traces (30,439 innocent scores), all from one attack: rounding a document with whole-number coordinates to multiples of 0.4 pt** (X2). That rounding erases the watermark everywhere except on the few values where |w| > 0.2 pt, so the residual is concentrated on a handful of values while the threshold assumes it is spread over all M. Innocent scores then have a heavy-tailed, much wider distribution, and 6–12 of 50 innocent users were accused in each of the 3 traces. Every other trace had no false accusation, as expected (about 2·10⁻⁵ predicted in total). See "Concentrated residuals" below; it is a decision for the user (TODO.md).
+- **The calibration (X7, 119,760 innocent scores with 1,000 users) confirms the threshold's known gap and shows no worse one:** innocent scores spread as √((1 + 1/ℓ) c/M) (measured 1.056–1.064 × the assumed spread, model 1.061), and their tail follows that model down to about 10⁻⁴. At ε = 10⁻² one innocent user was accused in 40 traces at M = 256 (the bound allows 0.4 expected; the model predicts 0.06); none at ε = 10⁻³ or 10⁻⁶.
 - **No false accusation otherwise**, including coalitions of up to 256 users and every other attack. Given the measured spread, those runs cannot tell a rate of ε apart from one 10× larger. See "False accusations against ε" below.
 - **A single leaker is caught in any document with M ≥ 64 watermarked values.** Real documents have thousands (the corpus's 12-page LaTeX article: 1,908; PIC.pdf: 4,532).
 - **The closed-form predictions match the measurements** (scores, crossover points) to within a few percent.
@@ -185,6 +186,49 @@ The largest innocent score was at most 0.06× the threshold in every case, and n
 - **The invisible offset only stops a naive attacker.** An attacker who knows the layout is regular undoes it without visible change, and the copy loses its watermark again. The per-value dither keeps a trace after both attacks (3–6× the largest innocent score), but with `AccusationThreshold` no variant reaches the threshold at this M (X5).
 - **This is general.** Rounding to a grid is one case of *predicting* the original layout and snapping the copy onto the prediction. Any offset that preserves the layout's regularity can be estimated and removed the same way; only an offset that breaks the regularity (and is therefore visible) survives. The watermark can only survive on coordinates whose originals the attacker cannot predict to within its size (TODO.md, "Resist rounding to round originals without visible cost").
 
+## X7. Calibration: false accusations over 10⁵ innocent scores
+
+![X7](evaluation/x7-calibration.png)
+
+`run.py --only X7` (not in the default run; 2,485 s on 2026-10-12, of which 805 s generated the keys). The setup (DECISIONS.md G3):
+- 1,000 users in an on-disk store, reused across records;
+- 40 fresh records each at M = 256 and M = 4,096 with a single leaker, and 40 at M = 4,096 with 4-user averaging coalitions (c_max = 4);
+- 119,760 innocent scores in all, each normalized by the spread the threshold assumes, √(c/M).
+
+| case | innocent std / √(c/M) | largest \|z\| | false accusations at ε = 10⁻² / 10⁻³ / 10⁻⁶ | expected at ε = 10⁻² (assumed / measured-spread model) |
+|---|---:|---:|---|---:|
+| M = 256, c = 1 | 1.064 | 5.16 | 1 / 0 / 0 | 0.016 / 0.064 |
+| M = 4,096, c = 1 | 1.063 | 4.82 | 0 / 0 / 0 | 0.016 / 0.064 |
+| M = 4,096, c = 4 | 1.056 | 4.21 | 0 / 0 / 0 | 0.016 / 0.064 |
+
+The model √(1 + 1/ℓ) = 1.061. The thresholds were z = 4.94, 5.39 and 6.54 standard deviations of the assumed spread (n = 1,000).
+
+| \|z\| above | measured | assumed N(0, 1) | model N(0, 1 + 1/ℓ) |
+|---:|---:|---:|---:|
+| 2 | 5.97·10⁻² | 4.55·10⁻² | 5.93·10⁻² |
+| 3 | 4.83·10⁻³ | 2.70·10⁻³ | 4.68·10⁻³ |
+| 4 | 1.34·10⁻⁴ | 6.33·10⁻⁵ | 1.62·10⁻⁴ |
+| 4.5 | 3.3·10⁻⁵ (4 scores) | 6.8·10⁻⁶ | 2.2·10⁻⁵ |
+| 5 | 8·10⁻⁶ (1 score) | 5.7·10⁻⁷ | 2.4·10⁻⁶ |
+
+- **The spread is √((1 + 1/ℓ) c/M), in every case**, for single leakers and coalitions alike: the 6% excess documented in A15's TODO is real and the only systematic one. The tail follows the model to 10⁻⁴; beyond, the counts (4 and 1 scores) are too few to tell the model from a slightly heavier tail. The single score above 5 came from M = 256, where the Student-t effect of a finite M is expected to start showing (TODO.md, "Small documents").
+- **False accusations:** the one at ε = 10⁻² (M = 256) is compatible with the bound (ε per trace allows 0.4 in 40 traces) and somewhat above the model's 0.06 (a Poisson chance of 6%). Nothing was accused at ε = 10⁻³ or 10⁻⁶, as expected.
+- **What this settles:** with residuals spread over all values, `AccusationThreshold` errs by the factor 1 + 1/ℓ in the variance and by nothing else that 10⁵ scores can see. At ε = 10⁻⁶ the bound still holds in practice (see "False accusations against ε" below). Small documents and concentrated residuals remain the open problems (X2, TODO.md).
+- **A smaller version runs in the slow test tier** (`engine/python/tests/test_calibration.py`: N = 2048, 200 users, 75 records). It checks the spread against the model and the false accusations at ε = 10⁻² against a Poisson bound, each with a false-failure probability of 10⁻⁷.
+
+## Scale: 5,000 users
+
+`evaluation/scale.py` (manual, not in `run.py`; 2026-10-12): a store of 5,000 users at production parameters, 9.8 GiB of keys generated by 4 spawned processes in 1,290 s (about 1 s per key per process), then one leaked copy of the corpus's LaTeX article (M = 1,908, two tracing domains) traced in a fresh process per batch size. The keys were deleted afterwards.
+
+| batch size | time per trace | peak memory | leaker accused |
+|---:|---:|---:|---|
+| 16 | 114 s | 153 MB | yes, alone |
+| 64 | 109 s | 441 MB | yes, alone |
+| 256 | 110 s | 1,595 MB | yes, alone |
+
+- **Time grows with the users, not with the batch size:** about 22 ms per user (an `ExpectedWatermark` per domain plus loading the key), so about 220 s for 10,000 users.
+- **Memory grows with the batch, not with the users:** about 100 MB + 6 MB × batch_size. A key is 2 MB on disk, but while it loads its credential bytes, its blob and the loaded object coexist. The default batch of 64 keeps a trace under 0.5 GB for any number of users.
+
 ## The operand domain's threshold
 
 `AccusationThreshold` takes the number of independent values M. In the operand domain, the scores are ⟨D r, D w_j⟩ / ⟨D r, D r⟩, and with i.i.d. watermark values an innocent score spreads as √(c/M_op), where M_op = tr(DᵀD)² / tr((DᵀD)²). Long chains give M_op ≈ 2M/3 (DᵀD is tridiagonal with 2 on the diagonal). Using M itself would underestimate the operand-domain spread by about √1.5 and multiply the false-accusation probability by about 500 (n = 20, ε = 10⁻⁶). The tracer therefore passes ⌊M_op⌋, and a unit test checks the spread on simulated chains.
@@ -201,7 +245,7 @@ The threshold assumes an innocent spread of √(c/M); √(1.125 c/M) is measured
 
 - **If the scores are Gaussian**, the bound still holds with the measured spread (2.6·10⁻⁷ < ε), thanks to the slack between the Chernoff tail and the true Gaussian tail.
 - **As a proof it does not**: the Chernoff form with the measured spread exceeds ε by about 8×. In general the overshoot is up to (2n/ε)^0.11.
-- **The run cannot tell these apart.** With the measured spread, its innocent scores (30,439, less the 150 of the three concentrated-residual traces) were expected to produce about 2·10⁻⁵ false accusations in total, and 0 were observed. A calibration at ε = 10⁻² and 10⁻³ over many more scores would show whether the threshold holds (TODO.md, "Test tiers and explicit statistical bounds").
+- **X1–X6 cannot tell these apart.** With the measured spread, their innocent scores (30,439, less the 150 of the three concentrated-residual traces) were expected to produce about 2·10⁻⁵ false accusations in total, and 0 were observed. X7 measured the tail directly over 119,760 scores: it follows the 1 + 1/ℓ model to about 10⁻⁴.
 - **The model's assumption is the weak point, not the 6%.** It holds for residuals spread over all M values; concentrated residuals (X2, the 0.4 pt aligned grid) and small documents (the corpus scan, M = 2) break it outright, and a wrong c_max does too (X3).
 
 ## Security estimate
@@ -224,7 +268,9 @@ The scheme's hardness assumptions at production parameters, with the lattice est
 ## Reproducing
 
 ```bash
-uv run python evaluation/run.py       # ~20 min at production parameters (X2 now has three datasets)
+uv run python evaluation/run.py       # X1–X6, ~20 min at production parameters
+uv run python evaluation/run.py --only X7   # the calibration, ~45 min (keys kept in build/evaluation/X7-store)
+uv run python evaluation/scale.py     # manual: 5,000 users, ~10 GB of keys, deleted afterwards
 uv run python evaluation/figures.py   # regenerates docs/evaluation/*.png
 # security estimate (SageMath in Docker; see evaluation/security_estimate.py)
 git clone https://github.com/malb/lattice-estimator build/lattice-estimator
