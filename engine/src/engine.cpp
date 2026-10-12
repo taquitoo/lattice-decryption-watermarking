@@ -130,6 +130,11 @@ double CryptoEngine::MaxAbsValue() const {
   return q / 2 / m_config.scale - 1;
 }
 
+EngineParams CryptoEngine::Params() const {
+  return {m_config.N, m_ringParams->GetModulus().ConvertToInt<uint64_t>(),
+          m_config.base, m_config.sigma, m_config.scale};
+}
+
 DCRTPoly CryptoEngine::Encode(const std::vector<double> &values) const {
   size_t slots = SlotCount();
   if (values.size() > slots) {

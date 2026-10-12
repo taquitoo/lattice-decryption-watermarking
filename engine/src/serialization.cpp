@@ -4,6 +4,8 @@
 #include "cereal/types/string.hpp"
 #include "cereal/types/vector.hpp"
 
+#include <cstdio>
+#include <cstdlib>
 #include <new>
 #include <sstream>
 #include <stdexcept>
@@ -38,11 +40,65 @@ template <class Archive> void serialize(Archive &ar, SignalRecord &obj) {
   ar(length, obj.blocks);
   obj.length = length;
 }
+template <class Archive> void serialize(Archive &ar, EngineParams &p) {
+  ar(p.N, p.q, p.base, p.sigma, p.scale);
+}
 
 namespace {
 
-// Bump when the layout of any serialized struct changes
-constexpr uint32_t kFormatVersion = 1;
+// Shortest decimal text that reads back as exactly `x`
+std::string ShortestText(double x) {
+  char buf[32];
+  for (int precision = 1; precision <= 17; ++precision) {
+    std::snprintf(buf, sizeof(buf), "%.*g", precision, x);
+    if (std::strtod(buf, nullptr) == x) {
+      break;
+    }
+  }
+  return buf;
+}
+
+} // namespace
+
+void CheckParams(const EngineParams &object, const EngineParams &engine,
+                 ParamKind kind, const std::string &what) {
+  auto fail = [&](const char *name, const std::string &have,
+                  const std::string &want) {
+    throw std::invalid_argument(what + " was made with " + name + " " + have +
+                                ", this engine uses " + want);
+  };
+  if (object.N != engine.N) {
+    fail("N", std::to_string(object.N), std::to_string(engine.N));
+  }
+  if (object.q != engine.q) {
+    fail("q", std::to_string(object.q), std::to_string(engine.q));
+  }
+  if (object.base != engine.base) {
+    fail("base", std::to_string(object.base), std::to_string(engine.base));
+  }
+  if (object.sigma != engine.sigma) {
+    fail("sigma", ShortestText(object.sigma), ShortestText(engine.sigma));
+  }
+  // Keys do not depend on Delta (DECISIONS.md B2)
+  if (kind == ParamKind::Data && object.scale != engine.scale) {
+    fail("scale", ShortestText(object.scale), ShortestText(engine.scale));
+  }
+}
+
+namespace {
+
+// Bump when the layout of any serialized struct changes. Version 2 added the
+// parameters block after the version (DECISIONS.md A17).
+constexpr uint32_t kFormatVersion = 2;
+
+template <class T> constexpr ParamKind KindOf() { return ParamKind::Data; }
+template <> constexpr ParamKind KindOf<PublicKey>() { return ParamKind::Key; }
+template <> constexpr ParamKind KindOf<UserSecretKey>() {
+  return ParamKind::Key;
+}
+template <> constexpr ParamKind KindOf<MasterSecretKey>() {
+  return ParamKind::Key;
+}
 
 template <class T> const char *TypeTag();
 template <> const char *TypeTag<PublicKey>() { return "ldw.PublicKey"; }
@@ -59,18 +115,22 @@ template <> const char *TypeTag<EncryptionRecord>() {
 }
 template <> const char *TypeTag<SignalRecord>() { return "ldw.SignalRecord"; }
 
-template <class T> std::string SaveTagged(const T &obj) {
+template <class T>
+std::string SaveTagged(const T &obj, const EngineParams &params) {
   std::ostringstream os(std::ios::binary);
   {
     cereal::BinaryOutputArchive ar(os);
-    ar(std::string(TypeTag<T>()), kFormatVersion, obj);
+    EngineParams p = params;
+    ar(std::string(TypeTag<T>()), kFormatVersion, p, obj);
   }
   return os.str();
 }
 
-// Loads the raw object; its matrices still lack allocators and its
-// polynomials are unchecked until the engine adopts them
-template <class T> T LoadTagged(const std::string &bytes) {
+// Loads the raw object after checking its parameters against the loading
+// engine's; its matrices still lack allocators and its polynomials are
+// unchecked until the engine adopts them
+template <class T>
+T LoadTagged(const std::string &bytes, const EngineParams &engine) {
   std::istringstream is(bytes, std::ios::binary);
   // Default-initialize: `T obj{}` would copy-list-initialize the Matrix members
   // through their explicit constructor. Every field is overwritten by the load.
@@ -88,6 +148,11 @@ template <class T> T LoadTagged(const std::string &bytes) {
       throw std::invalid_argument("unsupported format version " +
                                   std::to_string(version));
     }
+    EngineParams params;
+    ar(params);
+    // "ldw.PublicKey" -> "the PublicKey blob"
+    CheckParams(params, engine, KindOf<T>(),
+                std::string("the ") + (TypeTag<T>() + 4) + " blob");
     ar(obj);
   } catch (const cereal::Exception &e) {
     throw std::invalid_argument(std::string("malformed ") + TypeTag<T>() +
@@ -106,13 +171,49 @@ template <class T> T LoadTagged(const std::string &bytes) {
 
 } // namespace
 
-std::string Serialize(const PublicKey &obj) { return SaveTagged(obj); }
-std::string Serialize(const UserSecretKey &obj) { return SaveTagged(obj); }
-std::string Serialize(const MasterSecretKey &obj) { return SaveTagged(obj); }
-std::string Serialize(const Ciphertext &obj) { return SaveTagged(obj); }
-std::string Serialize(const SignalCiphertext &obj) { return SaveTagged(obj); }
-std::string Serialize(const EncryptionRecord &obj) { return SaveTagged(obj); }
-std::string Serialize(const SignalRecord &obj) { return SaveTagged(obj); }
+std::string Serialize(const PublicKey &obj, const EngineParams &params) {
+  return SaveTagged(obj, params);
+}
+std::string Serialize(const UserSecretKey &obj, const EngineParams &params) {
+  return SaveTagged(obj, params);
+}
+std::string Serialize(const MasterSecretKey &obj, const EngineParams &params) {
+  return SaveTagged(obj, params);
+}
+std::string Serialize(const Ciphertext &obj, const EngineParams &params) {
+  return SaveTagged(obj, params);
+}
+std::string Serialize(const SignalCiphertext &obj, const EngineParams &params) {
+  return SaveTagged(obj, params);
+}
+std::string Serialize(const EncryptionRecord &obj, const EngineParams &params) {
+  return SaveTagged(obj, params);
+}
+std::string Serialize(const SignalRecord &obj, const EngineParams &params) {
+  return SaveTagged(obj, params);
+}
+
+std::string CryptoEngine::Serialize(const PublicKey &obj) const {
+  return ldw::Serialize(obj, Params());
+}
+std::string CryptoEngine::Serialize(const UserSecretKey &obj) const {
+  return ldw::Serialize(obj, Params());
+}
+std::string CryptoEngine::Serialize(const MasterSecretKey &obj) const {
+  return ldw::Serialize(obj, Params());
+}
+std::string CryptoEngine::Serialize(const Ciphertext &obj) const {
+  return ldw::Serialize(obj, Params());
+}
+std::string CryptoEngine::Serialize(const SignalCiphertext &obj) const {
+  return ldw::Serialize(obj, Params());
+}
+std::string CryptoEngine::Serialize(const EncryptionRecord &obj) const {
+  return ldw::Serialize(obj, Params());
+}
+std::string CryptoEngine::Serialize(const SignalRecord &obj) const {
+  return ldw::Serialize(obj, Params());
+}
 
 DCRTPoly CryptoEngine::AdoptPoly(const DCRTPoly &poly) const {
   if (!poly.GetParams() || *poly.GetParams() != *m_ringParams) {
@@ -189,19 +290,19 @@ CryptoEngine::AdoptRecord(const EncryptionRecord &loaded) const {
 }
 
 PublicKey CryptoEngine::DeserializePublicKey(const std::string &bytes) const {
-  PublicKey loaded = LoadTagged<PublicKey>(bytes);
+  PublicKey loaded = LoadTagged<PublicKey>(bytes, Params());
   return PublicKey{AdoptMatrix(loaded.a, 1, m_width), AdoptPoly(loaded.b)};
 }
 
 UserSecretKey
 CryptoEngine::DeserializeUserSecretKey(const std::string &bytes) const {
-  UserSecretKey loaded = LoadTagged<UserSecretKey>(bytes);
+  UserSecretKey loaded = LoadTagged<UserSecretKey>(bytes, Params());
   return UserSecretKey{AdoptMatrix(loaded.s_i, m_width, 1)};
 }
 
 MasterSecretKey
 CryptoEngine::DeserializeMasterSecretKey(const std::string &bytes) const {
-  MasterSecretKey loaded = LoadTagged<MasterSecretKey>(bytes);
+  MasterSecretKey loaded = LoadTagged<MasterSecretKey>(bytes, Params());
   // The trapdoor rows hold one entry per gadget digit: l - 2
   return MasterSecretKey{
       AdoptMatrix(loaded.s, m_width, 1),
@@ -210,12 +311,12 @@ CryptoEngine::DeserializeMasterSecretKey(const std::string &bytes) const {
 }
 
 Ciphertext CryptoEngine::DeserializeCiphertext(const std::string &bytes) const {
-  return AdoptCiphertext(LoadTagged<Ciphertext>(bytes));
+  return AdoptCiphertext(LoadTagged<Ciphertext>(bytes, Params()));
 }
 
 SignalCiphertext
 CryptoEngine::DeserializeSignalCiphertext(const std::string &bytes) const {
-  SignalCiphertext loaded = LoadTagged<SignalCiphertext>(bytes);
+  SignalCiphertext loaded = LoadTagged<SignalCiphertext>(bytes, Params());
   CheckBlockCount(loaded.length, loaded.blocks.size());
   SignalCiphertext ct{loaded.length, {}};
   for (const Ciphertext &block : loaded.blocks) {
@@ -226,12 +327,12 @@ CryptoEngine::DeserializeSignalCiphertext(const std::string &bytes) const {
 
 EncryptionRecord
 CryptoEngine::DeserializeEncryptionRecord(const std::string &bytes) const {
-  return AdoptRecord(LoadTagged<EncryptionRecord>(bytes));
+  return AdoptRecord(LoadTagged<EncryptionRecord>(bytes, Params()));
 }
 
 SignalRecord
 CryptoEngine::DeserializeSignalRecord(const std::string &bytes) const {
-  SignalRecord loaded = LoadTagged<SignalRecord>(bytes);
+  SignalRecord loaded = LoadTagged<SignalRecord>(bytes, Params());
   CheckBlockCount(loaded.length, loaded.blocks.size());
   SignalRecord record{loaded.length, {}};
   for (const EncryptionRecord &block : loaded.blocks) {

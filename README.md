@@ -139,8 +139,9 @@ double tau = ldw::CryptoEngine::AccusationThreshold(layout.size(), users.size(),
                                                     1e-6 /* false accusation */, 3 /* max colluders */);
 // accuse every user j with scores[j] > tau
 
-// Persistence: every key, ciphertext and record serializes to bytes
-std::string blob = ldw::Serialize(pk);
+// Persistence: every key, ciphertext and record serializes to bytes, with the
+// engine parameters it needs; another engine rejects it if they differ
+std::string blob = engine.Serialize(pk);
 ldw::PublicKey pk2 = engine.DeserializePublicKey(blob);
 ```
 

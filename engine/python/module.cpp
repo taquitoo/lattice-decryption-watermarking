@@ -2,11 +2,13 @@
 //
 // Keys, ciphertexts and records are opaque Python objects wrapping the C++
 // structs (DECISIONS.md B2): engine methods take and return them, so nothing
-// is re-parsed between calls. Each has to_bytes() (ldw::Serialize) and comes
-// back with the matching Engine.load_* method, which runs the engine's
-// hardened loader. Objects remember the ring they belong to, and every method
-// rejects an object from a different ring. std::invalid_argument surfaces as
-// ValueError.
+// is re-parsed between calls. Each has to_bytes() (ldw::Serialize with the
+// parameters it carries) and comes back with the matching Engine.load_*
+// method, which runs the engine's hardened loader. Objects remember the
+// parameters of the engine that made them (N, q, base, sigma, Delta), and
+// every method rejects an object made with parameters it depends on that
+// differ from the engine's (ldw::CheckParams: keys ignore Delta). Both
+// std::invalid_argument and these checks surface as ValueError.
 //
 // The GIL stays held: the engine is not thread-safe (see engine.hpp).
 
@@ -15,7 +17,6 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
-#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -36,23 +37,26 @@ ldw::PKEConfig MakeConfig(uint32_t N, uint32_t bitSize, int64_t base,
   return config;
 }
 
-// The ring an object lives on: ring dimension and modulus
-struct Ring {
-  uint32_t N;
-  uint64_t q;
-  bool operator==(const Ring &o) const { return N == o.N && q == o.q; }
-};
-
-Ring RingOf(const lbcrypto::DCRTPoly &poly) {
-  return {poly.GetRingDimension(),
-          poly.GetParams()->GetModulus().ConvertToInt<uint64_t>()};
-}
-
-// An engine object as Python sees it: the C++ value plus its ring
+// An engine object as Python sees it: the C++ value plus the parameters of
+// the engine that made (or loaded) it
 template <typename T> struct Handle {
   T value;
-  Ring ring;
+  ldw::EngineParams params;
 };
+
+// Keys do not depend on Delta; ciphertexts and records do (DECISIONS.md B2)
+template <typename T> constexpr ldw::ParamKind KindOf() {
+  return ldw::ParamKind::Data;
+}
+template <> constexpr ldw::ParamKind KindOf<ldw::PublicKey>() {
+  return ldw::ParamKind::Key;
+}
+template <> constexpr ldw::ParamKind KindOf<ldw::UserSecretKey>() {
+  return ldw::ParamKind::Key;
+}
+template <> constexpr ldw::ParamKind KindOf<ldw::MasterSecretKey>() {
+  return ldw::ParamKind::Key;
+}
 
 using PublicKey = Handle<ldw::PublicKey>;
 using MasterKey = Handle<ldw::MasterSecretKey>;
@@ -64,36 +68,34 @@ using SignalRecord = Handle<ldw::SignalRecord>;
 py::bytes Bytes(const std::string &blob) { return py::bytes(blob); }
 
 template <typename T> py::bytes ToBytes(const Handle<T> &h) {
-  return Bytes(ldw::Serialize(h.value));
+  return Bytes(ldw::Serialize(h.value, h.params));
 }
 
-std::string RingText(const Ring &r) {
-  std::ostringstream os;
-  os << "N = " << r.N << ", q = " << r.q;
-  return os.str();
+std::string ParamsText(const ldw::EngineParams &p, ldw::ParamKind kind) {
+  std::string text =
+      "N = " + std::to_string(p.N) + ", q = " + std::to_string(p.q) +
+      ", base = " + std::to_string(p.base) +
+      ", sigma = " + py::str(py::float_(p.sigma)).cast<std::string>();
+  if (kind == ldw::ParamKind::Data) {
+    text += ", scale = " + py::str(py::float_(p.scale)).cast<std::string>();
+  }
+  return text;
 }
 
 // Python-facing wrapper over ldw::CryptoEngine
 class PyEngine {
 public:
   explicit PyEngine(const ldw::PKEConfig &config)
-      : m_engine(config),
-        m_ring{
-            config.N,
-            m_engine.GetRingParams()->GetModulus().ConvertToInt<uint64_t>()} {}
+      : m_engine(config), m_params(m_engine.Params()) {}
 
   template <typename T>
   const T &Use(const Handle<T> &h, const char *what) const {
-    if (!(h.ring == m_ring)) {
-      throw std::invalid_argument(
-          std::string(what) + " belongs to a ring (" + RingText(h.ring) +
-          ") other than this engine's (" + RingText(m_ring) + ")");
-    }
+    ldw::CheckParams(h.params, m_params, KindOf<T>(), what);
     return h.value;
   }
 
   template <typename T> Handle<T> Wrap(T value) const {
-    return {std::move(value), m_ring};
+    return {std::move(value), m_params};
   }
 
   py::tuple Setup() {
@@ -183,23 +185,24 @@ public:
 
 private:
   ldw::CryptoEngine m_engine;
-  Ring m_ring;
+  ldw::EngineParams m_params;
 };
 
 // Registers an opaque object type: no Python constructor, to_bytes(), and a
-// repr naming the ring
+// repr naming the parameters it depends on
 template <typename T>
 py::class_<Handle<T>> Opaque(py::module_ &m, const char *name,
                              const char *doc) {
   py::class_<Handle<T>> cls(m, name, doc);
   cls.def("to_bytes", &ToBytes<T>,
-          "Serialize to bytes (type tag, format version, binary archive). "
+          "Serialize to bytes (type tag, format version, the engine "
+          "parameters the object was made with, binary archive). "
           "Load them back with the matching Engine.load_* method. The bytes "
           "are not encrypted: protecting secret keys and records is the "
           "caller's job.")
       .def("__repr__", [name](const Handle<T> &h) {
-        return std::string("<ldw_engine.") + name + " " + RingText(h.ring) +
-               ">";
+        return std::string("<ldw_engine.") + name + " " +
+               ParamsText(h.params, KindOf<T>()) + ">";
       });
   return cls;
 }
@@ -356,7 +359,9 @@ PYBIND11_MODULE(_native, m) {
           "    ValueError: M, n or c_max is 0, or epsilon is outside (0, 1).")
       .def("load_public_key", &PyEngine::LoadPublicKey, py::arg("data"),
            "Load a PublicKey from to_bytes() output; ValueError if it is "
-           "malformed, of another type, or from another ring.")
+           "malformed, of another type, or made with engine parameters this "
+           "engine does not accept (N, q, base, sigma; also scale for "
+           "ciphertexts and records).")
       .def("load_master_key", &PyEngine::LoadMasterKey, py::arg("data"),
            "Load a MasterKey from to_bytes() output (checked like "
            "load_public_key).")

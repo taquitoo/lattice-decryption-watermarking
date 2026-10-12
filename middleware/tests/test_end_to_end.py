@@ -123,6 +123,20 @@ def test_wrong_key_is_rejected(store, tmp_path, payload):
         decrypt_document(payload, foreign.to_bytes())
 
 
+def test_credential_from_another_store_is_rejected(tmp_path, store, payload):
+    """A user key made with other engine parameters (here the gadget base,
+    which keeps the same width) fails with a clear message, not garbage."""
+    other = Store.create(tmp_path / "other", {**SMALL_CONFIG, "base": 2048})
+    credential = Credential.from_bytes(other.add_user("mallory"))
+    # Pretend it was issued by this payload's broadcaster, so the signature
+    # check passes and the parameter check is what stops it
+    signed = Credential(store.broadcaster_key, credential.user_key).to_bytes()
+    with pytest.raises(
+        ValueError, match="another store.*base 2048, this engine uses 1024"
+    ):
+        decrypt_document(payload, signed)
+
+
 def test_recipient_cannot_forge_a_payload(store, payload):
     """A recipient knows K and can re-tag C_syn around a crafted c_sig, which
     passes AES-GCM; only the broadcaster's signature stops it (D8)."""

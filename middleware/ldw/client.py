@@ -20,7 +20,13 @@ def decrypt_document(payload: Payload, credential: bytes) -> bytes:
     cred = Credential.from_bytes(credential)
     payload.verify(cred.broadcaster_key)
     engine = Engine(**payload.config)
-    user_key = engine.load_user_key(cred.user_key)
+    try:
+        user_key = engine.load_user_key(cred.user_key)
+    except ValueError as e:
+        raise ValueError(
+            "this credential's user key does not fit the payload's engine "
+            f"parameters (a key from another store?): {e}"
+        ) from e
 
     c_key = engine.load_ciphertext(payload.c_key)
     slots = engine.decrypt_key(user_key, c_key)[:KEY_BYTES]

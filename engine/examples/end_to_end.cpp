@@ -97,7 +97,7 @@ int main() {
   }
 
   // --- Persistence: serialize and reload the public key ----------------------
-  std::string blob = ldw::Serialize(pk);
+  std::string blob = engine.Serialize(pk);
   ldw::PublicKey pk2 = engine.DeserializePublicKey(blob);
   std::printf("public key blob: %.2f MB, reloaded width %zu\n",
               blob.size() / 1e6, pk2.a.GetCols());

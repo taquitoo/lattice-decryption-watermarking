@@ -128,12 +128,69 @@ def test_bad_blobs_and_objects_raise(keys, signal):
         engine.decrypt_signal(pk, ct)
     # Objects and blobs from another ring are rejected
     other = Engine(N=1024, scale=2.0**40)
-    with pytest.raises(ValueError, match="ring"):
+    with pytest.raises(ValueError, match="made with N 2048, this engine uses 1024"):
         other.decrypt_signal(users[0], ct)
-    with pytest.raises(ValueError, match="ring"):
+    with pytest.raises(ValueError, match="N 2048"):
         other.trace_scores([0.1] * record.length, record, users, msk)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="N 2048"):
         other.load_user_key(users[0].to_bytes())
+
+
+def test_objects_carry_their_engine_parameters(keys, signal):
+    """Base 2^11 keeps width 8 with a 58-bit q, so only the parameters tell
+    the engines apart (DECISIONS.md A17, B2); keys ignore the scale."""
+    engine, pk, msk, users = keys
+    _, ct, record = signal
+    wide = Engine(**SMALL_CONFIG, base=2048)
+    assert wide.width == engine.width
+    wpk, wmsk = wide.setup()
+    wuser = wide.user_keygen(wpk, wmsk)
+    wct, wrecord = wide.encrypt_signal(wpk, [1.0, 2.0])
+    assert "base = 2048" in repr(wmsk)
+    # Objects across engines, both ways, naming the base and both values
+    with pytest.raises(
+        ValueError, match="master_key was made with base 2048, this engine uses 1024"
+    ):
+        engine.user_keygen(pk, wmsk)
+    with pytest.raises(
+        ValueError, match="user_key was made with base 1024, this engine uses 2048"
+    ):
+        wide.decrypt_signal(users[0], wct)
+    with pytest.raises(ValueError, match="base"):
+        engine.decrypt_signal(wuser, ct)
+    with pytest.raises(ValueError, match="base"):
+        engine.expected_watermark(wrecord, users[0], msk)
+    # Blobs too
+    for load, obj in (
+        (engine.load_master_key, wmsk),
+        (engine.load_public_key, wpk),
+        (engine.load_user_key, wuser),
+        (engine.load_signal_ciphertext, wct),
+        (engine.load_signal_record, wrecord),
+    ):
+        with pytest.raises(ValueError, match="base 2048, this engine uses 1024"):
+            load(obj.to_bytes())
+    with pytest.raises(ValueError, match="base 1024, this engine uses 2048"):
+        wide.load_master_key(msk.to_bytes())
+
+    # Another scale: keys work as objects and as bytes, ciphertexts and
+    # records do not
+    rescaled = Engine(N=2048, scale=2.0**41)
+    usk = rescaled.load_user_key(users[0].to_bytes())
+    rescaled.load_master_key(msk.to_bytes())
+    rescaled.encrypt_signal(pk, [1.0])  # a key made by `engine`
+    rescaled.user_keygen(pk, msk)
+    assert rescaled.decrypt_signal(usk, rescaled.encrypt_signal(pk, [5.0])[0])[
+        0
+    ] == pytest.approx(5, abs=0.5)
+    with pytest.raises(ValueError, match="scale"):
+        rescaled.decrypt_signal(users[0], ct)
+    with pytest.raises(ValueError, match="scale"):
+        rescaled.expected_watermark(record, users[0], msk)
+    with pytest.raises(ValueError, match="scale"):
+        rescaled.load_signal_ciphertext(ct.to_bytes())
+    with pytest.raises(ValueError, match="scale"):
+        rescaled.load_signal_record(record.to_bytes())
 
 
 def test_invalid_config_and_values():

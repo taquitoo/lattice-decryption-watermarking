@@ -217,13 +217,13 @@ int main() {
   // same parameters and behaves bit-identically
   std::cout << "[+] Serialization" << std::endl;
   CryptoEngine engine2(config);
-  std::string pkBlob = ldw::Serialize(pk);
-  std::string mskBlob = ldw::Serialize(msk);
-  std::string uskBlob = ldw::Serialize(users[leaker]);
-  std::string keyCtBlob = ldw::Serialize(keyCt);
-  std::string keyRecordBlob = ldw::Serialize(keyRecord);
-  std::string sigCtBlob = ldw::Serialize(sigCt);
-  std::string sigRecordBlob = ldw::Serialize(sigRecord);
+  std::string pkBlob = engine.Serialize(pk);
+  std::string mskBlob = engine.Serialize(msk);
+  std::string uskBlob = engine.Serialize(users[leaker]);
+  std::string keyCtBlob = engine.Serialize(keyCt);
+  std::string keyRecordBlob = engine.Serialize(keyRecord);
+  std::string sigCtBlob = engine.Serialize(sigCt);
+  std::string sigRecordBlob = engine.Serialize(sigRecord);
   std::cout << "    sizes (bytes): pk " << pkBlob.size() << ", msk "
             << mskBlob.size() << ", usk " << uskBlob.size() << ", ciphertext "
             << keyCtBlob.size() << ", record " << keyRecordBlob.size()
@@ -261,6 +261,11 @@ int main() {
         "a blob of the wrong type is rejected");
   Check(ThrowsInvalid([&] { prod.DeserializeUserSecretKey(uskBlob); }),
         "a blob from a different ring is rejected");
+  Check(ThrowsInvalid([&] {
+          prod.DeserializeUserSecretKey(
+              ldw::Serialize(users[leaker], prod.Params()));
+        }),
+        "with forged matching parameters, its polynomials are still rejected");
   Check(ThrowsInvalid([&] {
           engine2.DeserializeSignalCiphertext(
               sigCtBlob.substr(0, sigCtBlob.size() / 2));
@@ -373,19 +378,88 @@ int main() {
   Check(engine2.Width() == 8 && narrow.Width() == 6,
         "Width() matches the trapdoor (8 for b = 2^10, 6 for b = 2^15)");
   Check(ThrowsInvalid([&, &k = narrowPk] {
-          engine2.DeserializePublicKey(ldw::Serialize(k));
+          engine2.DeserializePublicKey(narrow.Serialize(k));
         }),
-        "a public key of the wrong width is rejected");
+        "a public key from another base is rejected (parameters)");
+  // With forged matching parameters, the shapes are still checked
+  Check(ThrowsInvalid([&, &k = narrowPk] {
+          engine2.DeserializePublicKey(ldw::Serialize(k, engine2.Params()));
+        }),
+        "a public key of the wrong width is rejected (shape)");
   Check(ThrowsInvalid([&, &k = narrowMsk] {
-          engine2.DeserializeMasterSecretKey(ldw::Serialize(k));
+          engine2.DeserializeMasterSecretKey(
+              ldw::Serialize(k, engine2.Params()));
         }),
-        "a master key of the wrong width is rejected");
+        "a master key of the wrong width is rejected (shape)");
+
+  // Parameters that leave every shape unchanged (DECISIONS.md A17): base 2^11
+  // also gives width 8 with a 58-bit q, so only the parameters block catches
+  // it; a different Delta must reject ciphertexts and records, not keys
+  PKEConfig base11 = config;
+  base11.base = 1 << 11;
+  CryptoEngine wide(base11);
+  Check(wide.Width() == engine2.Width(),
+        "base 2^11 has the same width as 2^10");
+  auto [widePk, wideMsk] = wide.Setup();
+  UserSecretKey wideUser = wide.UserKeyGen(widePk, wideMsk);
+  auto [wideCt, wideRecord] = wide.EncryptSignal(widePk, {1.0, 2.0});
+  auto rejectedWithBase = [](auto load) {
+    try {
+      load();
+    } catch (const std::invalid_argument &e) {
+      return std::string(e.what()).find("base") != std::string::npos;
+    }
+    return false;
+  };
+  Check(rejectedWithBase([&] {
+          engine2.DeserializeMasterSecretKey(wide.Serialize(wideMsk));
+        }) &&
+            rejectedWithBase([&] {
+              engine2.DeserializePublicKey(wide.Serialize(widePk));
+            }) &&
+            rejectedWithBase([&] {
+              engine2.DeserializeUserSecretKey(wide.Serialize(wideUser));
+            }) &&
+            rejectedWithBase([&] {
+              engine2.DeserializeSignalCiphertext(wide.Serialize(wideCt));
+            }) &&
+            rejectedWithBase([&] {
+              engine2.DeserializeSignalRecord(wide.Serialize(wideRecord));
+            }),
+        "blobs from base 2^11 are rejected by a base-2^10 engine, naming the "
+        "base");
+  Check(rejectedWithBase([&] { wide.DeserializeMasterSecretKey(mskBlob); }) &&
+            rejectedWithBase([&] { wide.DeserializeUserSecretKey(uskBlob); }) &&
+            rejectedWithBase(
+                [&] { wide.DeserializeSignalRecord(sigRecordBlob); }),
+        "and blobs from base 2^10 by a base-2^11 engine");
+
+  PKEConfig otherScale = config;
+  otherScale.scale = 2 * config.scale;
+  CryptoEngine rescaled(otherScale);
+  bool keysLoad = true;
+  try {
+    rescaled.DeserializePublicKey(pkBlob);
+    rescaled.DeserializeMasterSecretKey(mskBlob);
+    rescaled.DeserializeUserSecretKey(uskBlob);
+  } catch (const std::exception &) {
+    keysLoad = false;
+  }
+  Check(keysLoad, "keys load into an engine that differs only in Delta");
+  Check(ThrowsInvalid([&] { rescaled.DeserializeCiphertext(keyCtBlob); }) &&
+            ThrowsInvalid(
+                [&] { rescaled.DeserializeEncryptionRecord(keyRecordBlob); }) &&
+            ThrowsInvalid(
+                [&] { rescaled.DeserializeSignalCiphertext(sigCtBlob); }) &&
+            ThrowsInvalid(
+                [&] { rescaled.DeserializeSignalRecord(sigRecordBlob); }),
+        "ciphertexts and records from another Delta are rejected");
 
   // Overwrite the outer length prefix of the key's matrix data (after the
-  // 8-byte tag length, the tag, our 4-byte version and Matrix's 4-byte class
-  // version) with an impossible size
+  // 8-byte tag length, the tag, our 4-byte version, the 36-byte parameters
+  // block and Matrix's 4-byte class version) with an impossible size
   std::string hostile = uskBlob;
-  size_t lengthOffset = 8 + std::strlen("ldw.UserSecretKey") + 4 + 4;
+  size_t lengthOffset = 8 + std::strlen("ldw.UserSecretKey") + 4 + 36 + 4;
   uint64_t huge = 0x7fffffffffffffffULL;
   std::memcpy(&hostile[lengthOffset], &huge, sizeof(huge));
   Check(ThrowsInvalid([&] { engine2.DeserializeUserSecretKey(hostile); }),

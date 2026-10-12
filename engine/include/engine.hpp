@@ -34,6 +34,27 @@ struct PKEConfig {
   double scale = 1.136e14;
 };
 
+// The engine parameters an object depends on (DECISIONS.md A17, B2). Keys
+// (PublicKey, UserSecretKey, MasterSecretKey) depend on N, q, the gadget base
+// and sigma: the trapdoor decomposes in the base itself, not only in its
+// width. Ciphertexts and records also depend on the scale Delta, which they
+// are encoded and decoded with. Keys stay usable across engines that differ
+// only in Delta, so recalibrating Delta does not invalidate them.
+struct EngineParams {
+  uint32_t N = 0;
+  uint64_t q = 0;
+  int64_t base = 0;
+  double sigma = 0;
+  double scale = 0;
+};
+enum class ParamKind { Key, Data };
+// Throws std::invalid_argument naming the first parameter `object` differs in
+// from `engine` among those that matter for `kind`, e.g. "user_key was made
+// with base 2048, this engine uses 1024". Doubles compare exactly: they always
+// come from the same configuration (a store's config.json, a payload header).
+void CheckParams(const EngineParams &object, const EngineParams &engine,
+                 ParamKind kind, const std::string &what);
+
 // Cryptographic Structures
 struct PublicKey {
   lbcrypto::Matrix<lbcrypto::DCRTPoly> a; // Public vector (1 x l)
@@ -195,10 +216,21 @@ public:
   static double AccusationThreshold(size_t M, size_t n, double epsilon,
                                     size_t cMax);
 
-  // Deserialization (see Serialize below). Each checks the blob's type tag and
-  // format version, the expected matrix shapes (width Width()), and that every
-  // polynomial is one tower of N coefficients below this engine's q. Throws
-  // std::invalid_argument on any mismatch or malformed input.
+  // Serialization with this engine's parameters (see ldw::Serialize below)
+  std::string Serialize(const PublicKey &obj) const;
+  std::string Serialize(const UserSecretKey &obj) const;
+  std::string Serialize(const MasterSecretKey &obj) const;
+  std::string Serialize(const Ciphertext &obj) const;
+  std::string Serialize(const SignalCiphertext &obj) const;
+  std::string Serialize(const EncryptionRecord &obj) const;
+  std::string Serialize(const SignalRecord &obj) const;
+
+  // Deserialization. Each checks the blob's type tag and format version, its
+  // parameters against this engine's (CheckParams: N, q, base and sigma for
+  // keys, also Delta for ciphertexts and records), the expected matrix shapes
+  // (width Width()), and that every polynomial is one tower of N coefficients
+  // below this engine's q. Throws std::invalid_argument on any mismatch or
+  // malformed input.
   PublicKey DeserializePublicKey(const std::string &bytes) const;
   UserSecretKey DeserializeUserSecretKey(const std::string &bytes) const;
   MasterSecretKey DeserializeMasterSecretKey(const std::string &bytes) const;
@@ -209,6 +241,8 @@ public:
 
   // Getters
   const PKEConfig &GetConfig() const { return m_config; }
+  // N, q, base, sigma and Delta, as written into blobs and checked on load
+  EngineParams Params() const;
   size_t SlotCount() const { return m_config.N / 2; }
   // Width l of a, c0, s, s_i and e1 (6 gadget digits + 2 with the defaults)
   size_t Width() const { return m_width; }
@@ -222,16 +256,19 @@ public:
   }
 };
 
-// Serialization to self-describing binary blobs (OpenFHE cereal binary archive,
-// prefixed with a type tag and format version). The engine does not encrypt
-// them: protecting MasterSecretKey, UserSecretKey and record blobs at rest is
+// Serialization to self-describing binary blobs: a type tag, the format
+// version, the parameters the object was made with (DECISIONS.md A17), then
+// the OpenFHE cereal binary archive. `params` must be the parameters of the
+// engine that made the object; CryptoEngine::Serialize passes its own, and the
+// Python objects pass the parameters they carry. The engine does not encrypt
+// blobs: protecting MasterSecretKey, UserSecretKey and record blobs at rest is
 // the caller's responsibility.
-std::string Serialize(const PublicKey &obj);
-std::string Serialize(const UserSecretKey &obj);
-std::string Serialize(const MasterSecretKey &obj);
-std::string Serialize(const Ciphertext &obj);
-std::string Serialize(const SignalCiphertext &obj);
-std::string Serialize(const EncryptionRecord &obj);
-std::string Serialize(const SignalRecord &obj);
+std::string Serialize(const PublicKey &obj, const EngineParams &params);
+std::string Serialize(const UserSecretKey &obj, const EngineParams &params);
+std::string Serialize(const MasterSecretKey &obj, const EngineParams &params);
+std::string Serialize(const Ciphertext &obj, const EngineParams &params);
+std::string Serialize(const SignalCiphertext &obj, const EngineParams &params);
+std::string Serialize(const EncryptionRecord &obj, const EngineParams &params);
+std::string Serialize(const SignalRecord &obj, const EngineParams &params);
 
 } // namespace ldw
