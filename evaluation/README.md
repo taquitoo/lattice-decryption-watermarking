@@ -22,6 +22,7 @@ uv run python evaluation/figures.py          # docs/evaluation/*.png from the re
 - `common.py`: the population of users, tracing helpers, the corpus loader, and the closed-form predictions (innocent spread, δ*, c*).
 - `experiments.py`: the experiments; `run.py` runs them and writes `build/evaluation/<X>.json` (git-ignored).
 - `figures.py`: the figures in `docs/evaluation/`.
+- `exposure.py`: per corpus document, how many Signal values are predictable without keys (grids, shared line starts, constant leading) and the decimals written by producer and client (EVALUATION.md, "Exposure").
 - `scale.py`: a manual scale test (not in `run.py`): a 5,000-user store (about 10 GB of keys, deleted afterwards), the time and peak memory of tracing with several batch sizes.
 - `security_estimate.py`: the lattice-estimator run (SageMath, in Docker; instructions in its docstring), reported in EVALUATION.md, "Security estimate".
 
