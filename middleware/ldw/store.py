@@ -20,6 +20,7 @@ import os
 import re
 import struct
 import uuid
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -126,18 +127,45 @@ class Store:
         _write_private(path, credential)
         return credential
 
-    def credentials(self) -> dict[str, bytes]:
-        """Every user's credential file by id, sorted by id."""
-        return {
-            p.stem: p.read_bytes() for p in sorted((self.path / "users").glob("*.key"))
-        }
+    def user_ids(self) -> list[str]:
+        """Every user id, sorted, without reading any key."""
+        return sorted(p.stem for p in (self.path / "users").glob("*.key"))
 
-    def users(self) -> dict[str, UserKey]:
-        """Every user's secret key by id, sorted by id."""
-        return {
-            u: self.engine.load_user_key(Credential.from_bytes(c).user_key)
-            for u, c in self.credentials().items()
-        }
+    def user_count(self) -> int:
+        """Number of users, without reading any key."""
+        return len(self.user_ids())
+
+    def credential(self, user_id: str) -> bytes:
+        """One user's credential file (D9)."""
+        path = self.path / "users" / f"{user_id}.key"
+        if not _USER_ID.match(user_id) or not path.is_file():
+            raise ValueError(f"unknown user {user_id!r}")
+        return path.read_bytes()
+
+    def credentials(self) -> dict[str, bytes]:
+        """Every user's credential file by id, sorted by id. Each is about
+        2 MB at production parameters, so this holds n x 2 MB: use
+        credential() or iter_users() for large stores."""
+        return {u: self.credential(u) for u in self.user_ids()}
+
+    def user_key(self, user_id: str) -> UserKey:
+        """One user's secret key, loaded from their credential."""
+        return self.engine.load_user_key(
+            Credential.from_bytes(self.credential(user_id)).user_key
+        )
+
+    def iter_users(self, batch_size: int = 64) -> Iterator[list[tuple[str, UserKey]]]:
+        """Every user's (id, secret key), in id order, in lists of at most
+        batch_size. A loaded key is about 2 MB at production parameters, so
+        a caller that drops each batch before asking for the next holds at
+        most batch_size keys (TODO.md, "Bindings overhead")."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be at least 1")
+        ids = self.user_ids()
+        for start in range(0, len(ids), batch_size):
+            # Yielded directly: no local keeps a batch alive while the next
+            # one loads
+            yield [(u, self.user_key(u)) for u in ids[start : start + batch_size]]
 
     # Documents
 

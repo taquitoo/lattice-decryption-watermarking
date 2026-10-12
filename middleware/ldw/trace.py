@@ -42,11 +42,14 @@ def trace_document(
     doc_id: str | None = None,
     epsilon: float = 1e-6,
     c_max: int = 1,
+    batch_size: int = 64,
 ) -> TraceResult:
     """Score every user against a leaked copy.
 
     epsilon bounds the probability of accusing any innocent user, for
-    coalitions of up to c_max users that averaged their copies.
+    coalitions of up to c_max users that averaged their copies. User keys
+    are loaded and scored batch_size at a time (about 2 MB each at
+    production parameters); the scores do not depend on the batching.
     """
     if doc_id is None:
         doc_id = find_document(store, leaked_pdf)
@@ -54,16 +57,17 @@ def trace_document(
     leaked = signal.extract(leaked_pdf, manifest)
     residual = [a - b for a, b in zip(leaked, original)]  # Eq 6
 
-    users = store.users()
-    if not users:
+    n = store.user_count()
+    if not n:
         raise ValueError("the store has no users")
-    scores = store.engine.trace_scores(
-        residual, record, list(users.values()), store.master_key
-    )
-    threshold = store.engine.accusation_threshold(
-        len(residual), len(users), epsilon, c_max
-    )
-    by_user = dict(zip(users, scores))
+    # The threshold depends on the number of users, not on their keys
+    threshold = store.engine.accusation_threshold(len(residual), n, epsilon, c_max)
+    engine, msk = store.engine, store.master_key
+    by_user: dict[str, float] = {}
+    for batch in store.iter_users(batch_size):
+        scores = engine.trace_scores(residual, record, [k for _, k in batch], msk)
+        by_user.update(zip((u for u, _ in batch), scores))
+        del batch  # release these keys before the next batch is loaded
     accused = sorted(
         (u for u, s in by_user.items() if s > threshold),
         key=lambda u: -by_user[u],

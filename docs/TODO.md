@@ -61,7 +61,7 @@ The engine is declared single-threaded (see the note above `CryptoEngine` in `en
 OpenFHE parallelizes with OpenMP internally, and at N = 2^15 that slows the small operations. At the default of 12 threads, Encrypt takes about 90 ms and Decrypt about 13 ms; with `OMP_NUM_THREADS=1`, about 55 ms and 7 ms. KeyGen gains slightly from threads. Benchmark on a quiet machine (WSL2 timings are noisy), then choose a thread policy, especially for the client, where decryption runs.
 
 ### Bindings overhead (later, efficiency)
-The engine objects (DECISIONS.md B2) avoid re-parsing within a session, but the middleware still loads every user key from disk on each `Store.users()` call (tracing loads all of them once per trace). If that shows up in profiles, cache the loaded keys in `Store`.
+Tracing no longer holds every user key at once (see "Completed": streaming user keys); peak memory is about batch_size × 2 MB. What remains for very large stores: the key files on disk are still n × 2 MB (≈ 20 GB for 10,000 users), and every trace reads all of them. A compact key storage is possible future work, e.g. storing each user's GaussSamp seed instead of s_i and re-deriving keys on demand (needs a deterministic, seedable sampler) or compressing the offsets g_i (small coefficients, far below q). Do not cache all loaded keys in `Store`: that would make the n × 2 MB peak permanent.
 
 ### Distribution and environment (later)
 - **Portable wheels:** build manylinux wheels (cibuildwheel, or auditwheel on the `build` stage) so `ldw-engine` installs with pip on any Linux, not only Ubuntu 22.04-compatible systems.
@@ -82,7 +82,7 @@ A leaked PDF is an approximate decryption of the public `c_sig`. Re-encoding its
 The bindings passed every key, ciphertext and record as `bytes`, re-parsing them on each call. Now (DECISIONS.md B2, revised):
 - **Opaque objects.** `module.cpp` wraps each C++ struct in a `Handle<T>` (the value plus its ring, N and q) registered as `PublicKey`, `MasterKey`, `UserKey`, `Ciphertext`, `SignalCiphertext`, `SignalRecord`, with no Python constructor, `to_bytes()` and a repr naming the ring. `Engine.load_*` run the hardened loaders; every method checks that its objects belong to the engine's ring (`ValueError` otherwise), and pybind11 rejects objects of the wrong class with `TypeError`.
 - **Documentation.** Descriptive argument names, a docstring with Args/Returns/Raises for every method and property, `ldw_engine/_native.pyi` and `py.typed`; the stubs ship in the wheel, and a test checks that they declare exactly the module's classes and members.
-- **Middleware.** `Store` holds loaded objects (`public_key`, `master_key`, `users()`, `document()` return objects; files stay bytes); `encrypt_document` serializes `c_key`/`c_sig` into the payload; `decrypt_document` loads them with the credential's user key.
+- **Middleware.** `Store` holds loaded objects (`public_key`, `master_key`, the user keys, `document()` return objects; files stay bytes); `encrypt_document` serializes `c_key`/`c_sig` into the payload; `decrypt_document` loads them with the credential's user key.
 - **Tests.** The binding tests cover types, the round trip of every type through bytes (also into a second engine), wrong types, wrong-ring objects and blobs, and the stubs.
 
 ### Engine parameter mismatches caught in objects and blobs (2026-10-12, `feature/python-api`)
@@ -91,3 +91,9 @@ Objects and blobs only recorded the ring (N, q), so engines with the same ring b
 - **Blobs.** Format version 2 writes the parameters block after the version; every `Deserialize*` checks it before the shapes. `engine.Serialize(obj)` uses the engine's parameters, `ldw::Serialize(obj, params)` explicit ones (used by the Python objects' `to_bytes()`).
 - **Python objects.** Handles carry `EngineParams` instead of the ring; `Use()` applies `CheckParams`, and the repr shows the parameters. `decrypt_document` reports a credential from another store as such.
 - **Tests.** C++: base 2^11 ↔ 2^10 blobs rejected both ways with the base named; keys load across Δ, ciphertexts and records do not; with forged matching parameters the width and ring checks still fire. Python: the same for objects and blobs between two engines, and a credential from a base-2^11 store rejected by `decrypt_document`.
+
+### Streaming user keys while tracing (2026-10-12, `feature/python-api`)
+A loaded `UserKey` is 8 polynomials × 32,768 coefficients × 8 bytes ≈ 2 MB, and `Store.users()` loaded every user into one dict for `trace_scores`, so tracing peaked at n × 2 MB (≈ 20 GB for 10,000 users). How it was fixed:
+- **Store.** `user_ids()` and `user_count()` list users from the file names without reading keys; `user_key(id)` and `credential(id)` load one; `iter_users(batch_size=64)` yields `(id, UserKey)` lists in id order, without keeping a batch alive while the next one loads. `users()` is gone; `credentials()` stays for small stores, with a memory warning. `public_key` and `master_key` stay cached (one each).
+- **Tracing.** `trace_document(..., batch_size=64)` scores each batch with `trace_scores`, merges the scores and releases the batch before the next; the threshold uses the total number of users (it does not depend on the keys). Peak memory ≈ batch_size × 2 MB.
+- **Tests.** Batch sizes 1, 2 and all users give bit-identical scores, threshold and accused list; a tracking wrapper checks that each batch is released before the next one loads (it fails if the tracer keeps a reference); `user_ids`, `user_count`, batch shapes and invalid arguments.

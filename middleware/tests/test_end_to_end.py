@@ -141,7 +141,7 @@ def test_recipient_cannot_forge_a_payload(store, payload):
     """A recipient knows K and can re-tag C_syn around a crafted c_sig, which
     passes AES-GCM; only the broadcaster's signature stops it (D8)."""
     engine = store.engine
-    alice = store.users()["alice"]
+    alice = store.user_key("alice")
     c_key = engine.load_ciphertext(payload.c_key)
     key = bytes(engine.decrypt_key(alice, c_key)[:KEY_BYTES])
     crafted, _ = engine.encrypt_signal(store.public_key, [1.0] * 10)
@@ -178,7 +178,7 @@ def test_credential_round_trip(store):
     blob = store.credentials()["alice"]
     cred = Credential.from_bytes(blob)
     assert cred.broadcaster_key == store.broadcaster_key
-    assert cred.user_key == store.users()["alice"].to_bytes()
+    assert cred.user_key == store.user_key("alice").to_bytes()
     assert cred.to_bytes() == blob
     for bad in (blob[:-1], blob + b"x", b"LDWP" + blob[4:], cred.user_key):
         with pytest.raises(ValueError):
@@ -218,3 +218,55 @@ def test_cli(tmp_path, capsys):
         0
     ] == "ben"
     assert main(["decrypt", str(source), "--key", out, "-o", out]) == 1
+
+
+def test_users_are_listed_without_loading_keys(store):
+    assert store.user_ids() == sorted(USERS)
+    assert store.user_count() == len(USERS)
+    batches = list(store.iter_users(batch_size=3))
+    assert [len(b) for b in batches] == [3, len(USERS) - 3]
+    assert [u for b in batches for u, _ in b] == sorted(USERS)
+    assert batches[0][0][1].to_bytes() == store.user_key(sorted(USERS)[0]).to_bytes()
+    with pytest.raises(ValueError):
+        next(store.iter_users(batch_size=0))
+    with pytest.raises(ValueError, match="unknown user"):
+        store.user_key("nobody")
+
+
+def test_trace_is_independent_of_the_batch_size(store, copies):
+    leak = copies["carol"]
+    results = [trace_document(store, leak, batch_size=b) for b in (1, 2, len(USERS))]
+    for r in results[1:]:
+        assert r.scores == results[0].scores  # bit-identical
+        assert r.threshold == results[0].threshold
+        assert r.accused == results[0].accused == ["carol"]
+
+
+def test_trace_holds_one_batch_of_keys_at_a_time(store, copies, monkeypatch):
+    """Each batch is released before the next one is loaded."""
+    import gc
+    import weakref
+
+    class Batch(list):  # a list that can be weakly referenced
+        pass
+
+    original = Store.iter_users
+    live = []
+
+    def tracking(self, batch_size=64):
+        batches = original(self, batch_size)
+        while True:
+            gc.collect()
+            assert all(ref() is None for ref in live), "a previous batch is alive"
+            try:
+                batch = Batch(next(batches))
+            except StopIteration:
+                return
+            live.append(weakref.ref(batch))
+            yield batch
+            del batch
+
+    monkeypatch.setattr(Store, "iter_users", tracking)
+    result = trace_document(store, copies["dave"], batch_size=1)
+    assert result.accused == ["dave"]
+    assert len(live) == len(USERS)
