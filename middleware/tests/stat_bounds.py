@@ -66,3 +66,22 @@ def max_abs_bound(
         else:
             hi = mid
     return hi
+
+
+def binomial_bound(n: int, p: float, prob: float = CHECK_FAILURE) -> int:
+    """The smallest k with P(X > k) <= prob for X ~ Binomial(n, p): how many
+    of n independent events of probability p can occur (exact tail sum)."""
+    log_pmf = [
+        math.lgamma(n + 1)
+        - math.lgamma(i + 1)
+        - math.lgamma(n - i + 1)
+        + i * math.log(p)
+        + (n - i) * math.log1p(-p)
+        for i in range(n + 1)
+    ]
+    tail = 0.0  # P(X > k), accumulated from k = n down
+    for k in range(n, -1, -1):
+        if tail + math.exp(log_pmf[k]) > prob:
+            return k
+        tail += math.exp(log_pmf[k])
+    return 0

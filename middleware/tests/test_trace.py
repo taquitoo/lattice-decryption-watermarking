@@ -2,6 +2,7 @@
 
 import json
 import random
+import statistics
 
 import pytest
 
@@ -13,6 +14,15 @@ from conftest import (
     round_operands,
     text_document,
 )
+from stat_bounds import (
+    CHECK_FAILURE,
+    binomial_bound,
+    rel_std_of_std,
+    slot_kurtosis,
+    slot_tail,
+    two_sided_z,
+)
+
 from ldw import (
     NoAccusation,
     Payload,
@@ -152,16 +162,49 @@ def test_stored_documents_need_a_current_fingerprint(tmp_path, document):
             trace_document(s, copy)
 
 
-def test_rounding_to_the_original_grid_erases_the_watermark(store, copies):
+def test_rounding_to_the_original_grid_erases_the_watermark(store, payload, copies):
     """The test document's coordinates are integers: rounding a copy back to
-    whole units restores the original layout (C9, the open problem)."""
+    whole units restores the original layout (C9, the open problem), except
+    the few operands whose watermark exceeds half a unit."""
+    from ldw.trace import _operand_residual
+
+    _, original, manifest = store.document(payload.doc_id.hex)
+    prev = signal.chains(copies["alice"])
+    watermark = [
+        a - b for a, b in zip(signal.extract(copies["alice"], manifest), original)
+    ]
     rounded = round_operands(copies["alice"])
-    try:
-        result = trace_document(store, rounded)
-    except ValueError as e:
-        assert "no watermark" in str(e)
-    else:
-        assert "alice" not in result.accused
+    residual = [a - b for a, b in zip(signal.extract(rounded, manifest), original)]
+    # The PDF's operands are the chain differences D w (C8), and each original
+    # operand is an integer, so rounding leaves exactly round(D w) in each
+    # (deterministic: a tie at .5 has probability 0)
+    operand_wm, _ = _operand_residual(watermark, prev)
+    operand_res, _ = _operand_residual(residual, prev)
+    assert operand_res == [float(round(x)) for x in operand_wm]
+    if not any(operand_res):
+        with pytest.raises(ValueError, match="no watermark"):
+            trace_document(store, rounded, payload.doc_id.hex)
+        return
+    # Otherwise a few operands are off by one unit (21 of 300 runs, 2026-10-12:
+    # 20 with one, 1 with two). They are counted in the operand domain: one
+    # such operand moves every later value of its chain (up to 49 here). An
+    # operand's watermark w_i - w_prev exceeds 0.5 only if |w_i| or |w_prev|
+    # exceeds 0.25, and each slot enters at most two operands, so the count is
+    # at most 2X with X ~ Binomial(M, slot_tail(0.25, sigma)) (independent
+    # slots). sigma is bounded above from alice's own watermark; that bound
+    # and the binomial one each fail with probability CHECK_FAILURE / 2 (F9).
+    # The limit is about 74 of the 1,224 operands (6%).
+    m = len(watermark)
+    z = two_sided_z(CHECK_FAILURE / 2)
+    sigma = statistics.pstdev(watermark) * (1 + z * rel_std_of_std(m, slot_kurtosis()))
+    limit = 2 * binomial_bound(m, slot_tail(0.25, sigma), CHECK_FAILURE / 2)
+    assert sum(1 for x in operand_res if x) <= limit
+    # Who is accused is not asserted: the residual is concentrated on a few
+    # values, where alice scores high but innocent scores are heavy-tailed and
+    # can cross AccusationThreshold (TODO.md, "Concentrated residuals")
+    assert trace_document(store, rounded, payload.doc_id.hex).doc_id == (
+        payload.doc_id.hex
+    )
 
 
 def test_operand_residual_is_the_chain_difference():

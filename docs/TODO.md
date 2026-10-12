@@ -189,9 +189,9 @@ The tests and the evaluation used synthetic PDFs and the paper itself. How a cor
 
 ### Test tiers and explicit statistical bounds (2026-10-12, `feature/test-tiers`)
 Every statistical check ran on each test run with ad-hoc margins, and three had flaked. How it was addressed (DECISIONS.md F8, F9):
-- **Tiers:** pytest marker `slow` excluded by default (fast tier about 10 s, 93 tests; slow tier 5 tests: the multi-block corpus document and the helpers' seeded simulations); CTest labels `fast` (the five areas, about 4 s) and `slow`.
+- **Tiers:** pytest marker `slow` excluded by default (fast tier about 10 s, 94 tests; slow tier 5 tests: the multi-block corpus document and the helpers' seeded simulations); CTest labels `fast` (the five areas, about 4 s) and `slow`.
 - **New slow test `test_statistics`:** production parameters, 24 users, 30 records: σ_w = 0.0501 pt (bound ±1.6%), innocent std 0.00828 against the model √((1 + 1/ℓ)/M) = 0.00829 (bound ±14%), every leaker at 1 within 2·10⁻⁹. About 35 s.
-- **Helpers:** `middleware/tests/stat_bounds.py` (with `test_stat_bounds.py` checking them against seeded simulations) and the matching functions in `engine/tests/test_util.hpp`.
+- **Helpers:** `middleware/tests/stat_bounds.py` (including `binomial_bound`, the exact Binomial tail; with `test_stat_bounds.py` checking them against seeded simulations) and the matching functions in `engine/tests/test_util.hpp`.
 - **Every statistical assertion and its false-failure probability per run:**
 
   | check | before | now |
@@ -204,5 +204,6 @@ Every statistical check ran on each test run with ad-hoc margins, and three had 
   | `test_broadcast`: dither std rel 10% | 7.8σ: ~10⁻¹⁴ | derived ±6.8%: 10⁻⁷ |
   | `test_broadcast`: leaker operand score > 0.1, innocents < 0.05 | 3.6σ and 4.5σ: ~2·10⁻⁴ | measured mean/std ± 5.33σ (> 0.083, < 0.059): 10⁻⁷ each |
   | `test_trace`: leaker score ±0.15 | not statistical (std 5·10⁻⁷) | ±10⁻³, comment |
+  | `test_trace`: rounding to the original grid, "alice not accused" | failed in ~7% of runs (21 of 300 copies had 1–2 operands off by one unit: a concentrated residual, see "Concentrated residuals") | no accusation asserted; the operand residual equals round(D w) exactly (deterministic), "no watermark" iff it is zero, and at most 2·`binomial_bound` (≈ 74 of 1,224) operands are off: 10⁻⁷ |
   | `test_bindings`: max residual < 1, decrypted value ±0.5 | > 12σ | unchanged, comments |
   | `test_trace` (M_op spread), `test_stat_bounds` | seeded | deterministic, comments |
