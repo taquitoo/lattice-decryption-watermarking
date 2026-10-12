@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <new>
 #include <sstream>
 #include <stdexcept>
@@ -215,6 +216,140 @@ std::string CryptoEngine::Serialize(const SignalRecord &obj) const {
   return ldw::Serialize(obj, Params());
 }
 
+DCRTPoly CryptoEngine::FilledPoly(uint64_t value) const {
+  DCRTPoly out(m_ringParams, Format::EVALUATION, true);
+  NativePoly tower = out.GetElementAtIndex(0);
+  for (size_t j = 0; j < m_config.N; ++j) {
+    tower[j] = value;
+  }
+  out.SetElementAtIndex(0, std::move(tower));
+  return out;
+}
+
+Matrix<DCRTPoly> CryptoEngine::FilledMatrix(size_t rows, size_t cols,
+                                            uint64_t value) const {
+  Matrix<DCRTPoly> m(EvalZeroAllocator(), rows, cols);
+  for (size_t r = 0; r < rows; ++r) {
+    for (size_t c = 0; c < cols; ++c) {
+      m(r, c) = FilledPoly(value);
+    }
+  }
+  return m;
+}
+
+void CryptoEngine::CheckStructure(const std::string &bytes, const char *tag,
+                                  ParamKind kind, size_t polysPerBlock,
+                                  const TemplateFn &makeTemplate) const {
+  auto malformed = [&](const std::string &why) {
+    return std::invalid_argument(std::string("malformed ") + tag +
+                                 " blob: " + why);
+  };
+  // Read the header by hand, as cereal would, so that no declared length
+  // reaches an allocation: tag length (u64) and tag, version (u32), the
+  // parameters (N u32, q u64, base i64, sigma f64, scale f64) and, for the
+  // multi-block types, the declared length (u64)
+  size_t pos = 0;
+  auto take = [&](void *out, size_t n) {
+    if (bytes.size() - pos < n) {
+      throw malformed("truncated header");
+    }
+    std::memcpy(out, bytes.data() + pos, n);
+    pos += n;
+  };
+  uint64_t tagLength = 0;
+  take(&tagLength, sizeof(tagLength));
+  if (tagLength > 64 || bytes.size() - pos < tagLength) {
+    throw malformed("unreadable type tag");
+  }
+  if (bytes.compare(pos, tagLength, tag) != 0 ||
+      std::strlen(tag) != tagLength) {
+    return; // another type: LoadTagged names it
+  }
+  pos += tagLength;
+  uint32_t version = 0;
+  take(&version, sizeof(version));
+  if (version != kFormatVersion) {
+    return; // LoadTagged reports the version
+  }
+  EngineParams params;
+  take(&params.N, sizeof(params.N));
+  take(&params.q, sizeof(params.q));
+  take(&params.base, sizeof(params.base));
+  take(&params.sigma, sizeof(params.sigma));
+  take(&params.scale, sizeof(params.scale));
+  try {
+    CheckParams(params, Params(), kind, tag);
+  } catch (const std::invalid_argument &) {
+    return; // LoadTagged reports the parameter
+  }
+  uint64_t length = 0;
+  if (polysPerBlock > 0) {
+    take(&length, sizeof(length));
+    // Every block holds at least polysPerBlock polynomials of N coefficients
+    // of 8 bytes: a declared length needing more blocks than the blob can
+    // hold is rejected before any template of that size is built
+    uint64_t blocks = length == 0 ? 0 : (length - 1) / SlotCount() + 1;
+    uint64_t minBlockBytes = polysPerBlock * m_config.N * 8;
+    if (blocks > bytes.size() / minBlockBytes) {
+      throw malformed("declares " + std::to_string(length) +
+                      " values, more than it holds");
+    }
+  }
+
+  // Coefficient values whose bytes differ, between the three, at every byte
+  // a coefficient below q can occupy: 0, q - 1 (the top byte) and 0x01 in
+  // every byte below q's top byte
+  uint64_t q = Params().q;
+  int topByte = 0;
+  while (topByte < 7 && (q - 1) >> (8 * (topByte + 1))) {
+    ++topByte;
+  }
+  uint64_t ones = 0;
+  for (int b = 0; b < topByte; ++b) {
+    ones |= uint64_t{1} << (8 * b);
+  }
+  std::string key = std::string(tag) + '|' + bytes.substr(0, pos) + '|' +
+                    std::to_string(length);
+  auto found = m_structures.find(key);
+  if (found == m_structures.end()) {
+    std::string t0 = makeTemplate(0, length, params);
+    std::string t1 = makeTemplate(q - 1, length, params);
+    std::string t2 = makeTemplate(ones, length, params);
+    auto structure = std::make_shared<StructureTemplate>();
+    if (t1.size() == t0.size() && t2.size() == t0.size()) {
+      for (size_t i = 0; i < t0.size();) {
+        if (t0[i] == t1[i] && t0[i] == t2[i]) {
+          size_t begin = i;
+          while (i < t0.size() && t0[i] == t1[i] && t0[i] == t2[i]) {
+            ++i;
+          }
+          structure->runs.emplace_back(begin, i);
+        } else {
+          ++i;
+        }
+      }
+    }
+    structure->bytes = std::move(t0);
+    if (m_structures.size() >= 16) {
+      m_structures.clear();
+    }
+    found = m_structures.emplace(key, std::move(structure)).first;
+  }
+  const StructureTemplate &structure = *found->second;
+  if (bytes.size() != structure.bytes.size()) {
+    throw malformed("its size does not match its shape (" +
+                    std::to_string(bytes.size()) + " bytes, expected " +
+                    std::to_string(structure.bytes.size()) + ")");
+  }
+  for (const auto &[begin, end] : structure.runs) {
+    if (std::memcmp(bytes.data() + begin, structure.bytes.data() + begin,
+                    end - begin) != 0) {
+      throw malformed("a declared size or structural field differs near byte " +
+                      std::to_string(begin));
+    }
+  }
+}
+
 DCRTPoly CryptoEngine::AdoptPoly(const DCRTPoly &poly) const {
   if (!poly.GetParams() || *poly.GetParams() != *m_ringParams) {
     throw std::invalid_argument(
@@ -290,18 +425,38 @@ CryptoEngine::AdoptRecord(const EncryptionRecord &loaded) const {
 }
 
 PublicKey CryptoEngine::DeserializePublicKey(const std::string &bytes) const {
+  CheckStructure(bytes, TypeTag<PublicKey>(), ParamKind::Key, 0,
+                 [&](uint64_t v, uint64_t, const EngineParams &p) {
+                   return ldw::Serialize(
+                       PublicKey{FilledMatrix(1, m_width, v), FilledPoly(v)},
+                       p);
+                 });
   PublicKey loaded = LoadTagged<PublicKey>(bytes, Params());
   return PublicKey{AdoptMatrix(loaded.a, 1, m_width), AdoptPoly(loaded.b)};
 }
 
 UserSecretKey
 CryptoEngine::DeserializeUserSecretKey(const std::string &bytes) const {
+  CheckStructure(bytes, TypeTag<UserSecretKey>(), ParamKind::Key, 0,
+                 [&](uint64_t v, uint64_t, const EngineParams &p) {
+                   return ldw::Serialize(
+                       UserSecretKey{FilledMatrix(m_width, 1, v)}, p);
+                 });
   UserSecretKey loaded = LoadTagged<UserSecretKey>(bytes, Params());
   return UserSecretKey{AdoptMatrix(loaded.s_i, m_width, 1)};
 }
 
 MasterSecretKey
 CryptoEngine::DeserializeMasterSecretKey(const std::string &bytes) const {
+  CheckStructure(bytes, TypeTag<MasterSecretKey>(), ParamKind::Key, 0,
+                 [&](uint64_t v, uint64_t, const EngineParams &p) {
+                   return ldw::Serialize(
+                       MasterSecretKey{FilledMatrix(m_width, 1, v),
+                                       RLWETrapdoorPair<DCRTPoly>(
+                                           FilledMatrix(1, m_width - 2, v),
+                                           FilledMatrix(1, m_width - 2, v))},
+                       p);
+                 });
   MasterSecretKey loaded = LoadTagged<MasterSecretKey>(bytes, Params());
   // The trapdoor rows hold one entry per gadget digit: l - 2
   return MasterSecretKey{
@@ -311,11 +466,27 @@ CryptoEngine::DeserializeMasterSecretKey(const std::string &bytes) const {
 }
 
 Ciphertext CryptoEngine::DeserializeCiphertext(const std::string &bytes) const {
+  CheckStructure(bytes, TypeTag<Ciphertext>(), ParamKind::Data, 0,
+                 [&](uint64_t v, uint64_t, const EngineParams &p) {
+                   return ldw::Serialize(
+                       Ciphertext{FilledMatrix(1, m_width, v), FilledPoly(v)},
+                       p);
+                 });
   return AdoptCiphertext(LoadTagged<Ciphertext>(bytes, Params()));
 }
 
 SignalCiphertext
 CryptoEngine::DeserializeSignalCiphertext(const std::string &bytes) const {
+  CheckStructure(bytes, TypeTag<SignalCiphertext>(), ParamKind::Data,
+                 m_width + 1,
+                 [&](uint64_t v, uint64_t length, const EngineParams &p) {
+                   SignalCiphertext t{length, {}};
+                   for (size_t b = 0; b * SlotCount() < length; ++b) {
+                     t.blocks.push_back(Ciphertext{FilledMatrix(1, m_width, v),
+                                                   FilledPoly(v)});
+                   }
+                   return ldw::Serialize(t, p);
+                 });
   SignalCiphertext loaded = LoadTagged<SignalCiphertext>(bytes, Params());
   CheckBlockCount(loaded.length, loaded.blocks.size());
   SignalCiphertext ct{loaded.length, {}};
@@ -327,11 +498,25 @@ CryptoEngine::DeserializeSignalCiphertext(const std::string &bytes) const {
 
 EncryptionRecord
 CryptoEngine::DeserializeEncryptionRecord(const std::string &bytes) const {
+  CheckStructure(bytes, TypeTag<EncryptionRecord>(), ParamKind::Data, 0,
+                 [&](uint64_t v, uint64_t, const EngineParams &p) {
+                   return ldw::Serialize(
+                       EncryptionRecord{FilledMatrix(1, m_width, v)}, p);
+                 });
   return AdoptRecord(LoadTagged<EncryptionRecord>(bytes, Params()));
 }
 
 SignalRecord
 CryptoEngine::DeserializeSignalRecord(const std::string &bytes) const {
+  CheckStructure(bytes, TypeTag<SignalRecord>(), ParamKind::Data, m_width,
+                 [&](uint64_t v, uint64_t length, const EngineParams &p) {
+                   SignalRecord t{length, {}};
+                   for (size_t b = 0; b * SlotCount() < length; ++b) {
+                     t.blocks.push_back(
+                         EncryptionRecord{FilledMatrix(1, m_width, v)});
+                   }
+                   return ldw::Serialize(t, p);
+                 });
   SignalRecord loaded = LoadTagged<SignalRecord>(bytes, Params());
   CheckBlockCount(loaded.length, loaded.blocks.size());
   SignalRecord record{loaded.length, {}};

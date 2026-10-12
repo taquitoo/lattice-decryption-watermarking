@@ -193,5 +193,27 @@ int main() {
   std::memcpy(&hostile[lengthOffset], &huge, sizeof(huge));
   Check(ThrowsInvalid([&] { engine2.DeserializeUserSecretKey(hostile); }),
         "a blob declaring an impossible size is rejected");
+
+  // A size that is huge but allocatable (2^26 elements) must be rejected
+  // before anything is allocated (TODO.md "Hostile inputs"): the structure
+  // check compares every declared size with a template of the right shape
+  long rssBefore = PeakRssKb();
+  uint64_t allocatable = uint64_t{1} << 26;
+  std::memcpy(&hostile[lengthOffset], &allocatable, sizeof(allocatable));
+  Check(ThrowsInvalid([&] { engine2.DeserializeUserSecretKey(hostile); }),
+        "a blob declaring a huge but allocatable size is rejected");
+  long grown = PeakRssKb() - rssBefore;
+  std::cout << "    peak memory grew by " << grown / 1024 << " MB" << std::endl;
+  Check(grown < 64 * 1024, "and nothing of that size was allocated");
+
+  // A signal record whose declared length needs far more blocks than the
+  // blob holds is rejected before any template of that size is built
+  std::string longRecord = sigRecordBlob;
+  size_t recordLengthOffset = 8 + std::strlen("ldw.SignalRecord") + 4 + 36;
+  uint64_t manyValues = uint64_t{1} << 40;
+  std::memcpy(&longRecord[recordLengthOffset], &manyValues, sizeof(manyValues));
+  Check(ThrowsInvalid([&] { engine2.DeserializeSignalRecord(longRecord); }),
+        "a signal record declaring 2^40 values is rejected");
+
   return Finish("serialization");
 }

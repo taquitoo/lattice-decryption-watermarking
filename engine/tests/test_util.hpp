@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+#include <sys/resource.h>
+
 using ldw::CryptoEngine;
 using ldw::PKEConfig;
 using ldw::UserSecretKey;
@@ -39,6 +41,13 @@ inline int Finish(const char *area) {
   std::cerr << "\n[FAILURE] " << Failures() << " " << area
             << " check(s) failed." << std::endl;
   return 1;
+}
+
+// Peak resident memory of this process so far, in KiB
+inline long PeakRssKb() {
+  struct rusage usage {};
+  getrusage(RUSAGE_SELF, &usage);
+  return usage.ru_maxrss;
 }
 
 inline std::string Sci(double x) {

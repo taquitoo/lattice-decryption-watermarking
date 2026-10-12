@@ -5,6 +5,7 @@
 #include "math/dftransform.h"
 #include "openfhe.h"
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -139,6 +140,34 @@ private:
   Ciphertext AdoptCiphertext(const Ciphertext &loaded) const;
   EncryptionRecord AdoptRecord(const EncryptionRecord &loaded) const;
   void CheckBlockCount(size_t length, size_t blocks) const;
+
+  // Hostile-size guard, run before a blob is parsed (TODO.md "Hostile
+  // inputs"): every valid blob of a type and shape has the same bytes outside
+  // the polynomial coefficients (tag, version, parameters, every declared
+  // size, moduli, formats). Three templates of the expected shape, filled
+  // with coefficient values whose bytes differ wherever a coefficient's can,
+  // are serialized with the blob's own parameters; a blob that differs from
+  // them at a byte where they all agree is rejected, so no declared size can
+  // reach an allocation. `makeTemplate(value, length, params)` serializes a
+  // template; multi-block types also read their declared length first.
+  using TemplateFn = std::function<std::string(uint64_t value, uint64_t length,
+                                               const EngineParams &params)>;
+  void CheckStructure(const std::string &bytes, const char *tag, ParamKind kind,
+                      size_t polysPerBlock,
+                      const TemplateFn &makeTemplate) const;
+  // The structural bytes of each shape, computed once per (type, parameters,
+  // declared length): `bytes` is a template's serialization, `runs` the
+  // [begin, end) ranges where every template agrees. Kept small (a loader
+  // sees few shapes); the engine is single-threaded, so mutable is safe.
+  struct StructureTemplate {
+    std::string bytes;
+    std::vector<std::pair<size_t, size_t>> runs;
+  };
+  mutable std::map<std::string, std::shared_ptr<const StructureTemplate>>
+      m_structures;
+  lbcrypto::DCRTPoly FilledPoly(uint64_t value) const;
+  lbcrypto::Matrix<lbcrypto::DCRTPoly> FilledMatrix(size_t rows, size_t cols,
+                                                    uint64_t value) const;
 
 public:
   // Validates the configuration (M == 2N, N a power of two, base a power of

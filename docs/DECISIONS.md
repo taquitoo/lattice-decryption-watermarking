@@ -119,6 +119,11 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Why:** The TODO asked for concrete security levels; the estimator is the community's reference. At N = 2^15 and q ≈ 2^58 every attack needs a block size above the lattice dimension, so a single number would read "∞"; the halving margin (≥ 3 halvings of N for encryption and the trapdoor, 7 for the public key, 8 for leak-based key recovery) is the informative quantity. SageMath runs in Docker so nothing is installed on the host or in the dev image.
 - **Alternatives:** Adding SageMath to the dev image (several GB for a script run rarely). The HE Standard tables only (they cover encryption, not the public key's shape or the leak model). Estimating with fewer samples or a sparse-secret model (the scheme's secrets are Gaussian, not sparse).
 
+
+### A23. A blob's structure is checked against a template of its shape before it is parsed *(2026-10-12)*
+- **Decision:** Before cereal parses a blob, `CheckStructure` reads its header by hand (tag length at most 64, tag, version, parameters, and the declared length of the multi-block types), then compares the blob with templates of the expected shape: three objects of that type filled with coefficient values whose bytes differ wherever a coefficient below q can (0, q − 1, and 0x01 in every byte below q's top byte), serialized with the blob's own parameters. Every byte where the three agree is structural (tags, versions, parameters, declared sizes, moduli, formats); the blob must have the templates' size and their bytes there. A multi-block type whose declared length needs more blocks than the blob could hold is rejected before any template is built. The templates' structural runs are cached per (type, header, length), so a load costs one comparison (a 2 MB user key: 2.0 ms, as before the check).
+- **Why:** cereal and OpenFHE allocate whatever a length prefix declares before reading the data: an impossible size raised `bad_alloc` (turned into `invalid_argument`), but a huge allocatable one (2^26 elements) would allocate gigabytes first. Every valid blob of a given shape is byte-identical outside the coefficients, so comparing with a template catches any forged size, wherever it is, without parsing cereal's format.
+- **Alternatives:** A bounded cereal archive checking each size tag against the remaining bytes (OpenFHE's vectors read their length as a plain integer, not a size tag, so it would miss them). Checking only the blob's total size (a forged inner size can keep the total right). A memory limit around loading (process-wide, and hides the cause).
 ---
 
 ## B. Python bindings
@@ -340,7 +345,7 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 
 ## Open decisions (to be taken)
 - How to protect integer-coordinate documents without a visible dither (C9; EVALUATION.md X5–X6; TODO.md); with the a-priori threshold the dither does not get the leaker accused at ordinary document sizes either (C9, limitation).
-- Untrusted-input limits for payloads and blobs (see `TODO.md`, "Hostile blob allocations").
+- Untrusted-input limits for payloads (see `TODO.md`, "Hostile inputs"); blob sizes are covered by A23.
 - Thread policy and parallelism (A19, A21).
 - Whether to watermark `TJ` kerning or annotations later (C1, C5).
 - Written precision: about 6 decimals at k = 1 today (C7) vs at most 3 decimals with a 0.01 pt step cap and error feedback (measured; TODO.md, "Written precision: fewer decimals").
