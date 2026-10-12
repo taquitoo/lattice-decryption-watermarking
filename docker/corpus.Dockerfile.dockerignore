@@ -1,0 +1,2 @@
+# The corpus image copies nothing from the repo (it is mounted at run time)
+*

@@ -31,6 +31,19 @@ services:
     stdin_open: true
     tty: true
 
+  # The corpus generator (DECISIONS.md F7), only for regenerating corpus/pdf:
+  #   docker compose -f docker/compose.yaml --profile corpus run --rm corpus
+  corpus:
+    profiles: [corpus]
+    build:
+      context: ..
+      dockerfile: docker/corpus.Dockerfile
+    image: ldw-corpus
+    user: "${LDW_UID:-1000}:${LDW_GID:-1000}"
+    volumes:
+      - ..:${LDW_REPO:-/workspace}
+    working_dir: ${LDW_REPO:-/workspace}
+
 volumes:
   ldw-venv:
   ldw-cache:

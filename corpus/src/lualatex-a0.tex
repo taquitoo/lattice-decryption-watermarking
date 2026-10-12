@@ -1,0 +1,51 @@
+% LuaLaTeX corpus document: one A0 page (2384 x 3370 pt), so many layout
+% values lie beyond +-1024 pt and need coarse offsets (DECISIONS.md C3).
+% Original text written for this project's test corpus.
+\documentclass[25pt]{extarticle}
+\usepackage[paperwidth=841mm,paperheight=1189mm,margin=40mm]{geometry}
+\usepackage{fontspec}
+\usepackage{multicol}
+\usepackage{graphicx}
+\setmainfont{DejaVu Serif}
+\pagestyle{empty}
+\begin{document}
+\begin{center}
+{\Huge A Poster on Coastal Weather Logs}\\[1cm]
+{\Large Corpus Document C: a single A0 page}
+\end{center}
+\vspace{2cm}
+\begin{multicols}{3}
+\section*{Purpose}
+This poster summarizes a year of twice-daily weather readings taken with
+simple instruments on a small stretch of coast. Its only job in the test
+corpus is to be large: text far from the page origin exercises the coarse
+offsets that keep every encrypted value within the scheme's range.
+
+\section*{Method}
+Readings were taken at eight in the morning and eight in the evening:
+temperature, pressure, wind direction and force, cloud cover and a short
+description of the sky. Instruments were read the same way every time.
+
+\section*{Findings}
+Pressure falls of more than three hectopascals in three hours preceded
+every strong wind of the year. Sea fog was absent during warm evening
+spells. Autumn storms came in pairs.
+
+\section*{Seasons}
+Spring: slow falls, south-westerly winds. Summer: steady high pressure,
+morning mist. Autumn: paired storms. Winter: cold, clear and calm.
+
+\section*{Lessons}
+Regularity beats precision. One sentence about the sky is often the most
+useful entry. Keep the notebook; summaries are a convenience.
+
+\section*{Margins}
+\rotatebox{90}{rotated label near the page edge}
+\hfill
+\rotatebox{-90}{and another one, turned the other way}
+\end{multicols}
+\vfill
+\begin{flushright}
+{\Large Bottom-right corner text, about 2300 points from the left edge}
+\end{flushright}
+\end{document}

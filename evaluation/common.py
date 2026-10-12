@@ -18,7 +18,7 @@ from ldw_engine import Engine, MasterKey, PublicKey, SignalRecord, UserKey
 ROOT = Path(__file__).resolve().parent.parent
 RESULTS = ROOT / "build" / "evaluation"
 FIGURES = ROOT / "docs" / "evaluation"
-PIC = ROOT / "docs" / "PIC.pdf"
+CORPUS = ROOT / "corpus"  # the test corpus (DECISIONS.md F7)
 
 EPSILON = 1e-6  # false-accusation bound used throughout
 SIGMA_W = 0.05  # target watermark standard deviation (pt), DECISIONS.md A11
@@ -123,13 +123,16 @@ def c_star(M: int, n: int, epsilon: float = EPSILON) -> float:
     return M / z_squared(n, epsilon)
 
 
-def pic_values() -> list[float] | None:
-    """The Signal of docs/PIC.pdf (None if it is missing)."""
-    if not PIC.is_file():
-        return None
+def corpus_pdf(name: str) -> bytes:
+    """A PDF of the test corpus, e.g. "latex-article" (corpus/manifest.json)."""
+    return (CORPUS / "pdf" / f"{name}.pdf").read_bytes()
+
+
+def corpus_values(name: str) -> list[float]:
+    """The Signal of a corpus PDF."""
     from ldw import signal
 
-    return signal.split(PIC.read_bytes())[2]
+    return signal.split(corpus_pdf(name))[2]
 
 
 def save(name: str, data: dict) -> Path:

@@ -1,0 +1,45 @@
+% XeLaTeX corpus document: Chinese, Japanese and Korean text with xeCJK and
+% Noto CJK fonts, mixed with Latin and other Unicode. Original text written
+% for this project's test corpus.
+\documentclass[11pt]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{fontspec}
+\usepackage{xeCJK}
+\setmainfont{DejaVu Serif}
+\setCJKmainfont{Noto Serif CJK SC}
+\newCJKfontfamily\jpfont{Noto Serif CJK JP}
+\newCJKfontfamily\krfont{Noto Serif CJK KR}
+\begin{document}
+\section*{多语言测试文档}
+这是一份用于测试的文档。它包含中文、日文和韩文的段落，以及一些拉丁字母和其他符号，
+用来检查排版坐标的处理是否与文字的书写系统无关。每一行的位置都由排版程序计算，
+而不是由字体本身决定。
+
+天气记录是一种简单的工具。每天早晚各花几分钟，用同样的方法读温度计，
+并耐心地记下那些当天看起来并不有趣的数字。经过一个季节，这些记录开始相互印证。
+
+\section*{日本語の段落}
+{\jpfont この段落は日本語で書かれています。縦書きではなく横書きで、
+行の位置は組版ソフトが決めます。気象の記録は、毎朝と毎晩、同じ時刻に
+同じ方法で計器を読むことから始まります。数字は小さくても、季節を通して
+並べると意味を持ち始めます。}
+
+\section*{한국어 단락}
+{\krfont 이 단락은 한국어로 작성되었습니다. 날씨 기록은 간단한 도구입니다.
+매일 아침과 저녁에 같은 시간, 같은 방법으로 기압계를 읽고, 하늘에 대해
+한 문장을 적습니다. 한 계절이 지나면 기록들이 서로 이야기를 시작합니다.}
+
+\section*{Mixed scripts}
+Latin text, Ελληνικά, Кириллица, and 中文 can share a line: the positions of
+words and lines are what the watermark uses, not the glyphs themselves.
+Numbers such as 1013 hPa or 12.5 °C appear in every script.
+
+\section*{表格}
+\begin{tabular}{lll}
+项目 & 単位 & 정밀도 \\
+\hline
+气温 & °C & 0.5 \\
+気圧 & hPa & 1 \\
+풍향 & 방위 & 16 \\
+\end{tabular}
+\end{document}

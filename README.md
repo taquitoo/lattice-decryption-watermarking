@@ -24,8 +24,9 @@ Default parameters: N = 2^15 (16,384 coordinates per ciphertext), a 58-bit modul
 | `engine/python/` | Python package `ldw_engine` (pybind11 module), built as the `ldw-engine` wheel |
 | `middleware/` | Python package `ldw`: PDF Signal/Syntax split, payload, store, tracing, and the `ldw` command |
 | `dev` | Opens the development container |
-| `docker/` | The container setup: Dockerfile (OpenFHE build, dev and runtime images), Compose file, editor-mount template |
+| `docker/` | The container setup: Dockerfile (OpenFHE build, dev and runtime images), the corpus generator image, Compose file, editor-mount template |
 | `evaluation/` | Experiments measuring tracing against the paper's §6 bounds at production parameters ([report](docs/EVALUATION.md)) |
+| `corpus/` | Real PDFs from eight producers (LaTeX, LibreOffice, Chromium, ReportLab, Ghostscript), with their sources and a manifest, used by the tests and the evaluation |
 | `docs/` | `DECISIONS.md` (every design decision and its alternatives), `TODO.md` (remaining work), `EVALUATION.md` (measured tracing results and security estimate), `PAPER_CORRECTIONS.md` (what the paper must change), and the paper (`PIC.pdf`) |
 | `pyproject.toml`, `uv.lock` | uv workspace tying the two Python packages together, with pinned dependencies |
 | `CLAUDE.md` | Detailed design notes, parameters and implementation gotchas |

@@ -3,7 +3,7 @@
 X1  separation: leaker and innocent scores as the number of values M grows
 X2  quantization and noise (Eq 9): the leaker's score against the threshold
 X3  averaging coalitions (Eq 10): which members are caught as c grows
-X4  real PDF (PIC.pdf): attacks applied to the decrypted file itself
+X4  real PDF (corpus: latex-article): attacks applied to the decrypted file
 X5  grid dither: an integer-coordinate PDF rounded back to its grid
 X6  invisible offsets: rigid per-block shifts against a grid-snapping attacker
 
@@ -23,7 +23,6 @@ import statistics
 
 from common import (
     EPSILON,
-    PIC,
     Population,
     c_star,
     delta_corrected,
@@ -32,7 +31,8 @@ from common import (
     innocent_std,
     innocent_tail,
     log,
-    pic_values,
+    corpus_pdf,
+    corpus_values,
     residual,
     trace,
 )
@@ -255,12 +255,13 @@ def _round_operands(pdf_bytes: bytes, decimals: int) -> bytes:
         return signal._save(pdf)
 
 
-def pdf_attacks(store_path, users: int) -> dict | None:
-    """X4: the real pipeline on PIC.pdf: decrypt, attack the PDF, trace with
-    c_max = the number of copies combined."""
-    if not PIC.is_file():
-        log("X4 skipped: docs/PIC.pdf is missing")
-        return None
+DOCUMENT = "latex-article"  # corpus/manifest.json
+INTEGER_DOCUMENT = "reportlab-integer"
+
+
+def pdf_attacks(store_path, users: int) -> dict:
+    """X4: the real pipeline on a real PDF (the corpus's pdfLaTeX article):
+    decrypt, attack the PDF, trace with c_max = the number of copies combined."""
     from ldw import Payload, Store, decrypt_document, encrypt_document, signal
     from ldw import trace_document
 
@@ -269,7 +270,9 @@ def pdf_attacks(store_path, users: int) -> dict | None:
     log(f"X4: {users} users")
     for u in ids:
         store.add_user(u)
-    payload = Payload.from_bytes(encrypt_document(store, PIC.read_bytes()).to_bytes())
+    payload = Payload.from_bytes(
+        encrypt_document(store, corpus_pdf(DOCUMENT)).to_bytes()
+    )
     credentials = store.credentials()
     copies = {u: decrypt_document(payload, credentials[u]) for u in ids[:3]}
     _, original, manifest = store.document(payload.doc_id.hex)
@@ -318,6 +321,7 @@ def pdf_attacks(store_path, users: int) -> dict | None:
             )
         )
     return {
+        "document": DOCUMENT,
         "M": len(original),
         "users": users,
         "integer_originals": integer_originals,
@@ -326,14 +330,14 @@ def pdf_attacks(store_path, users: int) -> dict | None:
 
 
 def datasets(rng_seed: int = 4) -> dict[str, list[float]]:
-    """X2's inputs: PIC.pdf's real Signal (if present) and a synthetic
-    full block."""
-    out = {}
-    pic = pic_values()
-    if pic is not None:
-        out["PIC.pdf"] = pic
-    out["synthetic (1 block)"] = _layout(16384, random.Random(rng_seed))
-    return out
+    """X2's inputs: two real Signals from the corpus (a LaTeX article, and a
+    ReportLab document whose coordinates are all whole numbers, where the
+    aligned grid is the grid of the originals) and a synthetic full block."""
+    return {
+        DOCUMENT: corpus_values(DOCUMENT),
+        INTEGER_DOCUMENT: corpus_values(INTEGER_DOCUMENT),
+        "synthetic (1 block)": _layout(16384, random.Random(rng_seed)),
+    }
 
 
 def integer_document(pages: int = 40, lines: int = 55) -> bytes:

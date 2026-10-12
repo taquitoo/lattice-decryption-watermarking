@@ -1,0 +1,196 @@
+{
+  "format": 1,
+  "fingerprint_format": 1,
+  "documents": {
+    "latex-article": {
+      "file": "pdf/latex-article.pdf",
+      "producer": "pdfTeX 3.141592653-2.6-1.40.24 (TeX Live 2022/Debian)",
+      "source": "src/latex-article.tex",
+      "features": [
+        "two columns",
+        "tables",
+        "rotated box",
+        "reused Form XObject"
+      ],
+      "sha256": "56f992ec1f64a6feb8a9bacd5f917a455175fc322c110169647f242ee6740e81",
+      "bytes": 175763,
+      "pages": 12,
+      "signal_count": 1908,
+      "blocks": 1,
+      "k": {
+        "min": 1.0,
+        "max": 1.0,
+        "distinct": 1
+      },
+      "integer_fraction": 0.0121,
+      "offsets": 0,
+      "chained": 1492,
+      "fingerprint": "9f95ed81306b7421271834f167f8abd1683290b899beba990460a0d49858fb75"
+    },
+    "xelatex-cjk": {
+      "file": "pdf/xelatex-cjk.pdf",
+      "producer": "XeTeX 3.141592653-2.6-0.999994 (TeX Live 2022/Debian)",
+      "source": "src/xelatex-cjk.tex",
+      "features": [
+        "CJK text",
+        "mixed scripts",
+        "table"
+      ],
+      "sha256": "b4fd55d315ec85e58d88cd7f332ac7d13e6345c69a38b25726d9efec24916f25",
+      "bytes": 94256,
+      "pages": 1,
+      "signal_count": 82,
+      "blocks": 1,
+      "k": {
+        "min": 1.0,
+        "max": 1.0,
+        "distinct": 1
+      },
+      "integer_fraction": 0.0244,
+      "offsets": 0,
+      "chained": 76,
+      "fingerprint": "d8adfce0285925c79290e13b75d845b670c042d54007f4d4a14a77fcd92aa7df"
+    },
+    "lualatex-a0": {
+      "file": "pdf/lualatex-a0.pdf",
+      "producer": "This is LuaHBTeX, Version 1.15.0 (TeX Live 2022/Debian)",
+      "source": "src/lualatex-a0.tex",
+      "features": [
+        "large page (A0)",
+        "coarse offsets",
+        "three columns",
+        "rotation"
+      ],
+      "sha256": "523c7d427bcd293e6bd0a76d6e7203f97a2299d3d034ada2f5b48a3b322419f3",
+      "bytes": 32149,
+      "pages": 1,
+      "signal_count": 56,
+      "blocks": 1,
+      "k": {
+        "min": 1.0,
+        "max": 1.0,
+        "distinct": 1
+      },
+      "integer_fraction": 0.0893,
+      "offsets": 30,
+      "chained": 0,
+      "fingerprint": "43bdaf835c79959952d5418630368814a7c31392a77b0503d016a9e97ee8d7d6"
+    },
+    "writer-report": {
+      "file": "pdf/writer-report.pdf",
+      "producer": "LibreOffice 7.4.7.2 40(Build:2)",
+      "source": "src/writer-report.fodt",
+      "features": [
+        "tables",
+        "header and footer",
+        "several pages"
+      ],
+      "sha256": "1480f09b70a4594494157417b64af0185616cb405344d77b5fae0a2b5a41834d",
+      "bytes": 33110,
+      "pages": 2,
+      "signal_count": 324,
+      "blocks": 1,
+      "k": {
+        "min": 1.0,
+        "max": 1.0,
+        "distinct": 1
+      },
+      "integer_fraction": 0.2469,
+      "offsets": 0,
+      "chained": 0,
+      "fingerprint": "0ddc6300e5f3591dd714b743f892c8758ce68186fc8f54b0e2a697aff6f3f5d6"
+    },
+    "chromium-page": {
+      "file": "pdf/chromium-page.pdf",
+      "producer": "Chromium 154.0.8037.92 built on Debian GNU/Linux 12 (bookworm)",
+      "source": "src/chromium-page.html",
+      "features": [
+        "CSS columns",
+        "table",
+        "rotated element",
+        "CJK text"
+      ],
+      "sha256": "bd982d81f0cba5102ca6c57ef84a766bfe25c4c1114df121137b10d4d0dde43b",
+      "bytes": 124252,
+      "pages": 1,
+      "signal_count": 310,
+      "blocks": 1,
+      "k": {
+        "min": 0.23999999,
+        "max": 1.0,
+        "distinct": 4
+      },
+      "integer_fraction": 0.2677,
+      "offsets": 0,
+      "chained": 118,
+      "fingerprint": "c794a87789c090decdaaa1a3beafca3cd038fbf970b78d61abbe95bd46c68fd1"
+    },
+    "reportlab-integer": {
+      "file": "pdf/reportlab-integer.pdf",
+      "producer": "ReportLab 3.6.12",
+      "source": "src/reportlab_integer.py",
+      "features": [
+        "whole-number coordinates",
+        "several ciphertext blocks"
+      ],
+      "sha256": "9f4e7cebfccd4b7650024ddb3d4784e6a56cc5c2ad80be2a28ecc3636aa116dc",
+      "bytes": 185550,
+      "pages": 160,
+      "signal_count": 17920,
+      "blocks": 2,
+      "k": {
+        "min": 1.0,
+        "max": 1.0,
+        "distinct": 1
+      },
+      "integer_fraction": 1.0,
+      "offsets": 0,
+      "chained": 0,
+      "fingerprint": "0e27141fbc639363bea7b86a6caeee22660a33fd87c2531882e67adc4400d927"
+    },
+    "gs-redistilled": {
+      "file": "pdf/gs-redistilled.pdf",
+      "producer": "Ghostscript 10.00.0",
+      "source": "pdf/latex-article.pdf (Ghostscript pdfwrite)",
+      "features": [
+        "re-distilled copy"
+      ],
+      "sha256": "55c6a0e927bb6010257f19df8d063653f5e27218439fe29889fdbb80feddba08",
+      "bytes": 84848,
+      "pages": 12,
+      "signal_count": 846,
+      "blocks": 1,
+      "k": {
+        "min": 0.1,
+        "max": 1.0,
+        "distinct": 2
+      },
+      "integer_fraction": 0.3416,
+      "offsets": 0,
+      "chained": 204,
+      "fingerprint": "e21a016978e19c9a528ed3712cec62ca2a9f5b458bb62f8450d8c4bfc1e397e3"
+    },
+    "scan": {
+      "file": "pdf/scan.pdf",
+      "producer": "Ghostscript 10.00.0",
+      "source": "pdf/writer-report.pdf (Ghostscript pdfimage24, page 1)",
+      "features": [
+        "image only: just the image placement, too few values to trace"
+      ],
+      "sha256": "c18f1b3c4c665f61fb29195a8ba2daa8ac872dd54366b86fccd5aab6a66750c8",
+      "bytes": 26731,
+      "pages": 1,
+      "signal_count": 2,
+      "blocks": 1,
+      "k": {
+        "min": 1.0,
+        "max": 1.0,
+        "distinct": 1
+      },
+      "integer_fraction": 1.0,
+      "offsets": 0,
+      "chained": 0,
+      "fingerprint": "8208ae32264dcd1775d18f977e9465db1d32f2c8fb2e9b99bdc2980454e0de20"
+    }
+  }
+}

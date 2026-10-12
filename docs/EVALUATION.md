@@ -1,6 +1,6 @@
 # Evaluation
 
-Measurements of tracing against the paper's §6 bounds, at production parameters (N = 2^15, q ≈ 2^58, b = 2^10, σ_w = 0.05 pt). The experiments are in [`evaluation/`](../evaluation/README.md) (DECISIONS.md G1, G2). This report is from the runs of 2026-10-12: 666 s for X1–X4, then 97 s for X4–X5 once tracing scored two domains, and 15 s for X6. Lattice randomness is not seeded, so a re-run gives slightly different numbers.
+Measurements of tracing against the paper's §6 bounds, at production parameters (N = 2^15, q ≈ 2^58, b = 2^10, σ_w = 0.05 pt). The experiments are in [`evaluation/`](../evaluation/README.md) (DECISIONS.md G1, G2). This report is from the runs of 2026-10-12: 666 s for X1–X4, then 97 s for X4–X5 once tracing scored two domains, 15 s for X6, and 532 s for X2 and X4 again once they ran on the test corpus (`corpus/`, DECISIONS.md F7) instead of `PIC.pdf`. Lattice randomness is not seeded, so a re-run gives slightly different numbers.
 
 Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ / ⟨w_leak, w_leak⟩ (DECISIONS.md A14). A user is accused when S_j exceeds `AccusationThreshold(M, n, ε, c_max)` = z · √(c_max/M), with z² = 2 ln(2n/ε) and ε = 10⁻⁶ (A15).
 
@@ -10,13 +10,14 @@ Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ 
 
 ## Summary
 
-- **No false accusation in any of the 489 traces** (22,339 innocent scores), including coalitions of up to 256 users and every attack. Given the measured spread, the whole run was expected to produce about 2·10⁻⁵ false accusations, so this cannot tell a rate of ε apart from one 10× larger. See "False accusations against ε" below.
-- **A single leaker is caught in any document with M ≥ 64 watermarked values.** Real documents have thousands (PIC.pdf: 4,532).
+- **29 false accusations in 651 traces (30,439 innocent scores), all from one attack: rounding a document with whole-number coordinates to multiples of 0.4 pt** (X2). That rounding erases the watermark everywhere except on the few values where |w| > 0.2 pt, so the residual is concentrated on a handful of values while the threshold assumes it is spread over all M. Innocent scores then have a heavy-tailed, much wider distribution, and 6–12 of 50 innocent users were accused in each of the 3 traces. Every other trace had no false accusation, as expected (about 2·10⁻⁵ predicted in total). See "Concentrated residuals" below; it is a decision for the user (TODO.md).
+- **No false accusation otherwise**, including coalitions of up to 256 users and every other attack. Given the measured spread, those runs cannot tell a rate of ε apart from one 10× larger. See "False accusations against ε" below.
+- **A single leaker is caught in any document with M ≥ 64 watermarked values.** Real documents have thousands (the corpus's 12-page LaTeX article: 1,908; PIC.pdf: 4,532).
 - **The closed-form predictions match the measurements** (scores, crossover points) to within a few percent.
-- **Quantization (Eq 9).** The threshold does not adapt to noise, so tracing survives a step δ only up to **δ\* = σ_w √(12 (√M/z − 1))**. That is 0.55 pt for PIC.pdf and 0.78 pt for a full block (measured: caught at 0.5 and 0.7 pt, missed at 0.6 and 0.8 pt). **Eq 9's σ_w √(12M) is 20–30× too optimistic** (11.7 pt and 22.2 pt). δ\* grows only as M^(1/4), and a quantization of about 1 pt is enough to escape this tracer.
+- **Quantization (Eq 9).** The threshold does not adapt to noise, so tracing survives a step δ only up to **δ\* = σ_w √(12 (√M/z − 1))**. That is 0.43 pt for the corpus's LaTeX article (M = 1,908) and 0.78–0.79 pt for a full block (measured: caught at 0.4 and 0.7 pt, missed at 0.5 and 0.8 pt). **Eq 9's σ_w √(12M) is 18–30× too optimistic** (7.6 pt and 22–23 pt). δ\* grows only as M^(1/4), and a quantization of about 1 pt is enough to escape this tracer.
 - **Collusion (Eq 10).** With c_max = c, half of an averaging coalition is caught at **c\* = M/z²**: ≈ 100 at M = 4,096 (58% caught at c = 96) and ≈ 410 at M = 16,384 (94% caught at c = 256). In the paper's notation, A15 has C_B = √2, and c\* is Eq 27 without its factor 4.
   - **Underestimating c_max accuses innocent users.** With c_max = 1 against a coalition of c ≥ 8, 2–33% of innocent users were accused, as predicted.
-- **Attacks on the real PDF behave as the model predicts** (X4). Rounding the operands accumulates along text-line chains in the absolute domain, so the tracer also scores the operand domain (DECISIONS.md E3). Rounding to one decimal is traced in both domains. Rounding to whole points escapes this tracer, at 1.3 pt RMS of visible damage.
+- **Attacks on the real PDF behave as the model predicts** (X4). Rounding the operands accumulates along text-line chains in the absolute domain, so the tracer also scores the operand domain (DECISIONS.md E3). Rounding to one decimal is traced in both domains. Rounding to whole points escapes this tracer, at 0.65 pt RMS of visible damage.
 - **Rounding back to the grid of round originals removes the watermark completely** when a document's coordinates are integers (X5). The opt-in dither (C9) keeps the watermark in the copy, but **with this threshold it never gets the leaker accused**: at A ≥ 0.75 pt the leaker's best score reaches only 0.5× the threshold for a 4,960-value document. Under the per-trace bound, the same experiment caught the leaker from A = 1 pt. The dither is also visible, so it is off by default. An invisible alternative (a rigid shift per text block) loses even its trace to an attacker who snaps blocks back to the grid (X6).
 
 ## X1. Separation as the document grows
@@ -52,17 +53,31 @@ The setup is 50 innocent users, 3 encryptions per dataset, and a threshold with 
 
 | dataset | M | threshold | δ\* Eq 9 | δ\* corrected | last δ caught (all 3 runs, all attacks) | first δ missed (all 3 runs, all attacks) |
 |---|---:|---:|---:|---:|---:|---:|
-| PIC.pdf | 4,532 | 0.090 | 11.7 pt | 0.55 pt | 0.5 pt | 0.6 pt |
+| corpus `latex-article` (pdfLaTeX, 12 pages) | 1,908 | 0.139 | 7.6 pt | 0.43 pt | 0.4 pt | 0.5 pt |
+| corpus `reportlab-integer` (whole numbers, 2 blocks) | 17,920 | 0.045 | 23.2 pt | 0.79 pt | 0.7 pt (unrelated grid, noise) | 1 pt |
 | synthetic, 1 block | 16,384 | 0.047 | 22.2 pt | 0.78 pt | 0.7 pt | 0.8 pt |
 
-- **The three attacks are indistinguishable.** Rounding acts exactly as independent noise of variance δ²/12, also on the aligned grid, because neither dataset's values are multiples of δ.
+- **On the article and the synthetic block, the three attacks are indistinguishable.** Rounding acts exactly as independent noise of variance δ²/12, also on the aligned grid, because their values are not multiples of δ (1% of the article's positions are whole numbers).
+- **On the whole-number document, the aligned grid is the originals' grid**, and it behaves completely differently (next section). Every value is an even number of points, hence a multiple of 0.2, 0.4, 1 and 2: at δ = 0.5, 1 and 2 the copy is restored exactly (erased); at δ = 0.2 and 0.4 only the values whose watermark exceeds δ/2 keep anything.
 - **The leaker's score follows σ_w² / (σ_w² + δ²/12)** (column `predicted_guilty` in the results) to within a few percent.
+- **The paper's own PDF**, in the run before the corpus (M = 4,532, threshold 0.090): δ\* = 0.55 pt, caught at 0.5 pt and missed at 0.6 pt in every run, against Eq 9's 11.7 pt.
 - **Deriving δ\*.** The threshold is fixed at τ = z/√M. Setting the leaker's score equal to it gives δ\* = σ_w √(12 (1/τ − 1)) = σ_w √(12 (√M/z − 1)), and the crossover lands exactly there.
 - **The noise also narrows the innocent spread**, to σ_w √((1.125 σ_w² + v)/M) / (σ_w² + v). At δ = 1 pt it is 5.8× below the threshold's assumption, so the threshold becomes very conservative exactly when the leaker's score drops. A threshold computed from the leak itself would follow the narrower spread and survive much larger δ: about σ_w √(12M)/z, see "Rigorous accusation threshold" in TODO.md. This is the main cost of the a-priori threshold.
 - **Eq 9 is wrong in form, not only in constant.** It equates the noise's standard deviation with the signal, which gives δ\* ∝ √M. Against a fixed threshold, δ\* ∝ M^(1/4).
   - For the paper's example (M = 10⁵, n = 10⁴, ε = 10⁻⁶), the corrected δ\* is **1.16 pt, not 54 pt**.
   - A quantization step of 1–2 pt moves lines and words by up to 0.5–1 pt: noticeable on close inspection, but far from "physically illegible".
-- **Whole points.** At δ = 1 pt the leaker's score drops to 0.03, below both thresholds (0.090 and 0.047).
+- **Whole points.** At δ = 1 pt on an unrelated grid the leaker's score drops to 0.03, below every threshold (0.139, 0.045 and 0.047).
+
+### Concentrated residuals: rounding whole-number originals to 0.4 pt accuses innocent users
+
+| `reportlab-integer`, aligned grid | leaker's score | largest innocent | threshold | innocent users accused (of 50) |
+|---|---:|---:|---:|---:|
+| δ = 0.2 pt | 0.60–0.62 | 0.025 | 0.045 | 0, 0, 0 |
+| δ = 0.4 pt | 0.53–0.54 | 0.11–0.18 | 0.045 | 12, 6, 11 |
+| δ = 0.5, 1, 2 pt | erased (copy = original) | | | |
+
+- **Why.** Rounding x + w to multiples of 0.4 pt when x is a multiple of 0.4 gives back x unless |w| > 0.2 pt (4σ_w), so the residual is zero except on the few values (about 1 in 16,000) where the watermark was that large, where it is ±0.4 pt. The leaker still scores high on those values, but an innocent score becomes a ratio of a few terms, heavy-tailed and far wider than the √(1/M) with M = 17,920 the threshold assumes. At δ = 0.2 pt about 4.5% of the values survive (|w| > 0.1 pt), which is still enough for the Gaussian model.
+- **What it means.** `AccusationThreshold` takes M as the document's number of values, but what matters is how many values the residual actually carries: its effective count, e.g. ‖r‖⁴/Σ r_k⁴. Any attack that erases most of the watermark but not all of it (rounding to the originals' grid, editing part of the document back to the original) can make innocent users cross the threshold. This is the same small-M failure as the image-only scan in the corpus (TODO.md, "Small documents"), reached by an attack instead of by the document. A threshold that uses the effective count, a Student-t quantile, or the per-trace bound ("Rigorous accusation threshold") would cover it; choosing one is a decision for the user (TODO.md, "Concentrated residuals").
 
 ## X3. Averaging coalitions (Eq 10)
 
@@ -91,27 +106,28 @@ c users average their copies (w_leak = (1/c) Σ w_k). The 50 users outside the c
   - For the paper's example (M = 10⁵, n = 10⁴, ε = 10⁻⁶): **c\* ≈ 2,100** (half the coalition caught). Eq 27 with C_B = √2 gives **c_max ≈ 530**, and ≈ 470 with C_B = 1.5. The paper's "on the order of 10³" sits between the two.
 - **ℓ enters, weakly,** through the innocent spread's 1 + 1/ℓ (the spread of the per-slot energy of e1). This contradicts §6.3's statement that "ℓ does not factor into this spatial collusion bound". The a-priori threshold ignores it.
 
-## X4. Attacks on the real PDF (PIC.pdf)
+## X4. Attacks on a real PDF (the corpus's LaTeX article)
 
-The whole pipeline runs at production parameters with 20 users. The leaker's decrypted PDF is attacked as a file, then traced with `trace_document`, with c_max = the number of copies combined. The tracer scores two domains with ε/2 each (DECISIONS.md E3):
+The whole pipeline runs at production parameters with 20 users on `latex-article` (pdfLaTeX, 12 pages, M = 1,908). The leaker's decrypted PDF is attacked as a file, then traced with `trace_document`, with c_max = the number of copies combined. The tracer scores two domains with ε/2 each (DECISIONS.md E3):
 - the absolute positions;
 - the PDF's own operands (differences along text-line chains), with a threshold for M_op = tr(DᵀD)²/tr((DᵀD)²) values (≈ 2M/3; see "The operand domain's threshold" below).
 
 | attack | accused | leaker: absolute (threshold) | leaker: operands (threshold) | false accusations | layout shift, RMS / max |
 |---|---|---|---|---:|---:|
-| none | the leaker | 1.000 (0.090) | 1.000 (0.110) | 0 | 0.051 / 0.24 pt |
-| operands rounded to 3 decimals | the leaker | 0.999 (0.090) | 1.000 (0.110) | 0 | 0.051 / 0.24 pt |
-| operands rounded to 2 decimals | the leaker | 0.921 (0.090) | 0.998 (0.110) | 0 | 0.053 / 0.23 pt |
-| operands rounded to 1 decimal | the leaker | 0.118 (0.090) | 0.862 (0.110) | 0 | 0.15 / 0.69 pt |
-| operands rounded to 0 decimals | nobody | 0.001 (0.090) | 0.078 (0.110) | 0 | 1.3 / 6.1 pt |
-| 2 copies averaged (c_max = 2) | both | 1.010, 0.990 (0.127) | 1.028, 0.972 (0.156) | 0 | 0.035 / 0.15 pt |
-| 3 copies averaged (c_max = 3) | all 3 | 0.980, 1.035, 0.985 (0.155) | 1.016, 1.010, 0.974 (0.191) | 0 | 0.029 / 0.13 pt |
+| none | the leaker | 1.000 (0.138) | 1.000 (0.172) | 0 | 0.050 / 0.25 pt |
+| operands rounded to 3 decimals | the leaker | 0.999 (0.138) | 1.000 (0.172) | 0 | 0.050 / 0.25 pt |
+| operands rounded to 2 decimals | the leaker | 0.945 (0.138) | 0.998 (0.172) | 0 | 0.051 / 0.24 pt |
+| operands rounded to 1 decimal | the leaker | 0.209 (0.138) | 0.848 (0.172) | 0 | 0.11 / 0.40 pt |
+| operands rounded to 0 decimals | nobody | 0.001 (0.138) | 0.024 (0.172) | 0 | 0.65 / 2.7 pt |
+| 2 copies averaged (c_max = 2) | both | 0.991, 1.009 (0.195) | 1.024, 0.976 (0.243) | 0 | 0.035 / 0.13 pt |
+| 3 copies averaged (c_max = 3) | all 3 | 0.991, 1.026, 0.983 (0.239) | 1.035, 0.996, 0.969 (0.298) | 0 | 0.028 / 0.12 pt |
 
 - **Averaging** works through real PDFs exactly as at the value level. It even makes the layout *more* accurate (σ_w/√c), and still names every member.
 - **Rounding the operands hurts the absolute domain more than rounding absolute positions does** (X2). A `Td` operand is a relative move, so its rounding error accumulates down each text block (C8), and the absolute residual becomes a random walk.
-  - At one decimal, the leaker's absolute score falls to 0.12, just above its threshold. In the operand domain the same rounding is only independent noise per operand, and the leaker scores 0.86, 7.8× its threshold.
-  - At whole units, the leaker's operand score (0.078) is still 10× the largest innocent one (0.008), but it stays below the threshold (0.110). The fixed threshold does not narrow with the noise (X2), while the per-trace bound did and caught this copy. The attacker's copy is visibly broken anyway: lines moved by 1.3 pt RMS, up to 6.1 pt.
-- **Grids.** PIC.pdf (LaTeX) stores almost no integer coordinates (0.04%), so rounding to whole units does not restore its original layout. Documents whose coordinates are round numbers are the case of X5.
+  - At one decimal, the leaker's absolute score falls to 0.21, 1.5× its threshold. In the operand domain the same rounding is only independent noise per operand, and the leaker scores 0.85, 4.9× its threshold.
+  - At whole units, the leaker's operand score (0.024) is below the threshold (0.172) and close to the largest innocent one (0.014). The fixed threshold does not narrow with the noise (X2). The attacker's copy is visibly damaged: lines moved by 0.65 pt RMS, up to 2.7 pt.
+  - With `PIC.pdf` (M = 4,532, the run before the corpus), the same attacks gave the same picture: traced at one decimal (operand score 7.8× its threshold), missed at whole units (0.078 against 0.110, at 1.3 pt RMS).
+- **Grids.** The LaTeX article stores almost no integer coordinates (1%), so rounding to whole units does not restore its original layout. Documents whose coordinates are round numbers are the case of X5, and of the aligned grid on `reportlab-integer` in X2.
 
 ## X5. Rounding back to the grid of round originals, and the dither
 
@@ -185,8 +201,8 @@ The threshold assumes an innocent spread of √(c/M); √(1.125 c/M) is measured
 
 - **If the scores are Gaussian**, the bound still holds with the measured spread (2.6·10⁻⁷ < ε), thanks to the slack between the Chernoff tail and the true Gaussian tail.
 - **As a proof it does not**: the Chernoff form with the measured spread exceeds ε by about 8×. In general the overshoot is up to (2n/ε)^0.11.
-- **The run cannot tell these apart.** With the measured spread, its 22,339 innocent scores were expected to produce about 2·10⁻⁵ false accusations in total, and 0 were observed. A calibration at ε = 10⁻² and 10⁻³ over many more scores would show whether the threshold holds (TODO.md, "Test corpus and test tiers").
-- **c_max matters much more than the 6%.** A wrong c_max turns the bound into tens of percent of innocent users accused (X3).
+- **The run cannot tell these apart.** With the measured spread, its innocent scores (30,439, less the 150 of the three concentrated-residual traces) were expected to produce about 2·10⁻⁵ false accusations in total, and 0 were observed. A calibration at ε = 10⁻² and 10⁻³ over many more scores would show whether the threshold holds (TODO.md, "Test tiers and explicit statistical bounds").
+- **The model's assumption is the weak point, not the 6%.** It holds for residuals spread over all M values; concentrated residuals (X2, the 0.4 pt aligned grid) and small documents (the corpus scan, M = 2) break it outright, and a wrong c_max does too (X3).
 
 ## Security estimate
 
@@ -208,7 +224,7 @@ The scheme's hardness assumptions at production parameters, with the lattice est
 ## Reproducing
 
 ```bash
-uv run python evaluation/run.py       # ~13 min at production parameters
+uv run python evaluation/run.py       # ~20 min at production parameters (X2 now has three datasets)
 uv run python evaluation/figures.py   # regenerates docs/evaluation/*.png
 # security estimate (SageMath in Docker; see evaluation/security_estimate.py)
 git clone https://github.com/malb/lattice-estimator build/lattice-estimator

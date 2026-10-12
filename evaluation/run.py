@@ -79,8 +79,7 @@ def main() -> None:
         shutil.rmtree(store, ignore_errors=True)
         result = experiments.pdf_attacks(store, **sizes["X4"])
         shutil.rmtree(store, ignore_errors=True)
-        if result is not None:
-            save("X4" + suffix, result)
+        save("X4" + suffix, result)
     if "X5" in args.only:
         store = RESULTS / ("X5-store" + suffix)
         shutil.rmtree(store, ignore_errors=True)

@@ -1,0 +1,128 @@
+% pdfLaTeX corpus document: two columns, tables, a rotated box and one Form
+% XObject drawn many times (\pdfxform / \pdfrefxform). Original text written for
+% this project's test corpus.
+\documentclass[10pt,twocolumn]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage[margin=2cm]{geometry}
+\title{Notes on Keeping a Small Coastal Weather Log}
+\author{Corpus Document A}
+\date{}
+\begin{document}
+\maketitle
+\setbox0=\hbox{\fbox{\parbox{3cm}{\centering Shelter\\[2pt]
+\rule{2.5cm}{0.4pt}\\[2pt] louvred box, 1.5\,m above grass}}}
+\pdfxform0
+\edef\shelter{\the\pdflastxform}
+\newcommand{\station}{}
+\newcommand{\logbody}{%
+\section{\station: Why keep a log}
+A weather log is a modest instrument. It asks for a few minutes each
+morning and evening, a thermometer that is read the same way every time,
+and the patience to write down numbers that rarely seem interesting on the
+day they are taken. Over a season, however, the entries start to talk to
+each other. A run of falling pressure readings explains the gusts that
+arrived two days later; a cluster of unusually warm evenings lines up with
+the week the sea fog stayed away.
+
+The habit matters more than the equipment. A cheap barometer read at the
+same hour is worth more than an expensive one read whenever someone
+remembers. Write the time, the reading, the wind direction as best you can
+judge it, and one sentence about the sky. Resist the urge to correct old
+entries; a mistake that is noted is still information.
+
+\section{\station: What to record}
+The table below lists the fields used in this log and the precision that
+proved practical with simple instruments.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{@{}lll@{}}
+\toprule
+Field & Unit & Precision \\
+\midrule
+Air temperature & \textdegree C & 0.5 \\
+Pressure & hPa & 1 \\
+Wind direction & compass point & 16 points \\
+Wind force & Beaufort & 1 \\
+Cloud cover & oktas & 1 \\
+Visibility & km & coarse \\
+\bottomrule
+\end{tabular}
+\caption{Fields of the log.}
+\end{table}
+
+\section{\station: A reused sketch}
+The small sketch of the instrument shelter below is drawn once and placed
+twice: the second copy shows where the shelter stood after it was moved
+away from the wall.
+
+
+\noindent First position:\par
+\pdfrefxform\shelter\par
+\noindent Second position:\par
+\pdfrefxform\shelter\par
+
+\section{\station: Reading the barometer}
+Tap the case gently before reading, so the needle settles. Record the
+reading and, if you have one, the tendency over the last three hours:
+rising, steady or falling. A fall of more than three hectopascals in three
+hours is worth a note in the margin, because it usually means the wind will
+strengthen within the day.
+
+\begin{center}
+\rotatebox{90}{\small rotated margin note: always the same hour}
+\hspace{1em}
+\begin{tabular}{rrr}
+Day & 08:00 & 20:00 \\
+\hline
+1 & 1016 & 1013 \\
+2 & 1011 & 1007 \\
+3 & 1004 & 1002 \\
+4 & 1006 & 1012 \\
+5 & 1015 & 1018 \\
+\end{tabular}
+\end{center}
+
+\section{\station: Wind and cloud}
+Estimate wind force from what it does rather than from how it feels: smoke
+drifting, leaves rustling, small branches moving, whole trees swaying.
+Cloud cover is counted in eighths of the sky. On a clear night with a
+bright moon both can be judged surprisingly well; in fog, write ``fog'' and
+leave the numbers blank rather than guessing.
+
+\section{\station: Keeping the record useful}
+Once a month, copy the numbers into a single table and draw two lines by
+hand: temperature and pressure against the day. The patterns are easier to
+see on paper than on a screen, and the act of drawing them makes errors
+stand out. Keep the original notebook; the summary is a convenience, the
+notebook is the record.
+
+\section{\station: Seasonal notes}
+Spring brought long, slow pressure falls with south-westerly winds. Summer
+was dominated by steady high pressure and morning mist that cleared by
+noon. Autumn storms arrived in pairs, a day or two apart, each announced by
+a sharp fall in the evening reading. Winter was quieter than expected, with
+cold, clear spells and very little wind.
+
+\section{\station: Closing remarks}
+None of this requires training, only regularity. The log described here was
+kept for four seasons with the instruments listed above, and its most
+useful entries turned out to be the one-sentence descriptions of the sky,
+which no instrument records.
+}
+% The body is set ten times (one per station), so the document has a
+% realistic number of layout values (several thousand)
+\renewcommand{\station}{North Pier}\logbody
+\renewcommand{\station}{Harbour Wall}\logbody
+\renewcommand{\station}{Dune Path}\logbody
+\renewcommand{\station}{Old Lighthouse}\logbody
+\renewcommand{\station}{Salt Marsh}\logbody
+\renewcommand{\station}{Cliff Top}\logbody
+\renewcommand{\station}{River Mouth}\logbody
+\renewcommand{\station}{Boat Shed}\logbody
+\renewcommand{\station}{Coast Road}\logbody
+\renewcommand{\station}{Island Jetty}\logbody
+\end{document}

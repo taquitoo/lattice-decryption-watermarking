@@ -1,0 +1,9 @@
+{
+  "pdflatex": "pdfTeX 3.141592653-2.6-1.40.24 (TeX Live 2022/Debian)",
+  "xelatex": "XeTeX 3.141592653-2.6-0.999994 (TeX Live 2022/Debian)",
+  "lualatex": "This is LuaHBTeX, Version 1.15.0 (TeX Live 2022/Debian)",
+  "soffice": "LibreOffice 7.4.7.2 40(Build:2)",
+  "chromium": "Chromium 154.0.8037.92 built on Debian GNU/Linux 12 (bookworm)",
+  "ghostscript": "Ghostscript 10.00.0",
+  "reportlab": "ReportLab 3.6.12"
+}
