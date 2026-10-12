@@ -185,7 +185,7 @@ The threshold assumes an innocent spread of √(c/M); √(1.125 c/M) is measured
 
 - **If the scores are Gaussian**, the bound still holds with the measured spread (2.6·10⁻⁷ < ε), thanks to the slack between the Chernoff tail and the true Gaussian tail.
 - **As a proof it does not**: the Chernoff form with the measured spread exceeds ε by about 8×. In general the overshoot is up to (2n/ε)^0.11.
-- **The run cannot tell these apart.** With the measured spread, its 22,339 innocent scores were expected to produce about 2·10⁻⁵ false accusations in total, and 0 were observed. A calibration at ε = 10⁻² and 10⁻³ over many more scores would show whether the threshold holds.
+- **The run cannot tell these apart.** With the measured spread, its 22,339 innocent scores were expected to produce about 2·10⁻⁵ false accusations in total, and 0 were observed. A calibration at ε = 10⁻² and 10⁻³ over many more scores would show whether the threshold holds (TODO.md, "Test corpus and test tiers").
 - **c_max matters much more than the 6%.** A wrong c_max turns the bound into tens of percent of innocent users accused (X3).
 
 ## Security estimate
