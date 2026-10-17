@@ -287,3 +287,35 @@ def test_trace_holds_one_batch_of_keys_at_a_time(store, copies, monkeypatch):
     result = trace_document(store, copies["dave"], batch_size=1)
     assert result.accused == ["dave"]
     assert len(live) == len(USERS)
+
+
+def test_an_unwatermarked_layout_fails_against_every_candidate(twice, document):
+    """The original PDF itself matches both candidates' structure and equals
+    both originals: every candidate trace finds no watermark, and so does the
+    whole trace."""
+    s, _ = twice
+    with pytest.raises(ValueError, match="carries no watermark"):
+        trace_document(s, document)
+
+
+def test_accusations_against_several_documents_need_a_document_id(twice):
+    """A leak carrying alice's watermark of the first encryption and bob's of
+    the second accuses in both candidate traces: the tracer cannot choose and
+    asks for the document id, which then traces each alone."""
+    s, docs = twice
+    (first, copies1), (second, copies2) = docs
+    _, original, manifest = s.document(first)
+    alice = signal.extract(copies1["alice"], manifest)
+    bob = signal.extract(copies2["bob"], manifest)
+    both = [a + b - o for a, b, o in zip(alice, bob, original)]
+    leak = signal.inject(copies1["alice"], manifest, both)
+    with pytest.raises(ValueError, match="against 2 stored documents"):
+        trace_document(s, leak)
+    assert trace_document(s, leak, doc_id=first).accused == ["alice"]
+    assert trace_document(s, leak, doc_id=second).accused == ["bob"]
+
+
+def test_a_store_without_users_cannot_trace(tmp_path, document):
+    s = Store.create(tmp_path / "empty", SMALL_CONFIG)
+    with pytest.raises(ValueError, match="no users"):
+        trace_document(s, document)

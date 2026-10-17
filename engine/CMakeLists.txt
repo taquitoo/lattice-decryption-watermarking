@@ -41,6 +41,14 @@ else()
 endif()
 option(LDW_OPENFHE_STATIC "Link OpenFHE's static libraries" ${_ldw_static_default})
 
+# Coverage (DECISIONS.md F10): gcov instrumentation of our own targets, for
+# scripts/coverage.py, which builds with it in build/coverage (Debug)
+option(LDW_COVERAGE "Instrument the engine, tests and module for gcov" OFF)
+if(LDW_COVERAGE)
+    add_compile_options(--coverage)
+    add_link_options(--coverage)
+endif()
+
 enable_testing()
 
 # OpenFHE and the OpenMP runtime it was built against

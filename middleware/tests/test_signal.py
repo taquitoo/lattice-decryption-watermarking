@@ -237,6 +237,33 @@ def test_format_keeps_integer_digits():
         assert str(signal._format(x, decimals)) == text
 
 
+def test_unreadable_instructions_are_skipped():
+    """Operators the traversal cannot read stay in the Syntax untouched: an
+    unmatched Q, a cm or Td with the wrong operands, a space too small for
+    WRITE_STEP (C7), and an inline image, which is written back as it was."""
+    content = (
+        b"Q q 1 0 0 1 10 20 cm Q "
+        b"q 0.0000001 0 0 0.0000001 0 0 cm BT 5 5 Td ET Q "
+        b"q 1 0 0 1 cm Q "
+        b"BT /F1 10 Tf /Name 3 Td 7 8 Td ET "
+        b"q 10 0 0 10 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID \x80 EI Q "
+        b"q 1 0 0 1 30 40 cm Q"
+    )
+    pdf = make_pdf([content])
+    syntax, manifest, values = signal.split(pdf)
+    # cm (10, 20); the tiny cm's own e, f (k = 1), but not its Td (k = 1e-7);
+    # the second Td; the cm around the image; the last cm
+    assert values == pytest.approx([10, 20, 0, 0, 7, 8, 0, 0, 30, 40])
+    restored = signal.inject(syntax, manifest, values)
+    assert signal.extract(restored, manifest) == pytest.approx(values)
+    with pikepdf.open(io.BytesIO(restored)) as doc:
+        items = pikepdf.parse_content_stream(doc.pages[0])
+        images = [i for i in items if isinstance(i, pikepdf.ContentStreamInlineImage)]
+        assert len(images) == 1
+        assert b"\x80 EI" in doc.pages[0].Contents.read_bytes()
+        assert str(items[0].operator) == "Q"
+
+
 def test_operands_are_written_exactly():
     """Every operand is written back with the digits it was read with, also
     below 10^-6 and beyond 15 significant digits, where pikepdf's own
@@ -258,3 +285,44 @@ def test_operands_are_written_exactly():
     marked = signal.inject(syntax, manifest, values)
     with pikepdf.open(io.BytesIO(marked)) as doc:
         assert b"0.0000003 0 Td" in doc.pages[0].Contents.read_bytes()
+
+
+def test_resources_inherited_from_the_page_tree():
+    """A page without /Resources uses its parent's, Form XObjects included."""
+    pdf = make_pdf([b"/X1 Do"], xobjects={"X1": ([1, 0, 0, 1, 0, 0], TEXT)})
+    with pikepdf.open(io.BytesIO(pdf)) as doc:
+        doc.Root.Pages.Resources = doc.pages[0].obj.Resources
+        del doc.pages[0].obj["/Resources"]
+        out = io.BytesIO()
+        doc.save(out)
+    _, _, values = signal.split(out.getvalue())
+    assert values == pytest.approx([3, 4])
+
+
+def test_form_xobject_drawn_at_several_scales_takes_its_first_unit():
+    """A Form XObject is walked once, at its first Do, so its values get the
+    unit k of that use (C5): drawn first at scale 2 and then at scale 1, its
+    Td is normalized with k = 2, and the second use moves half as far in
+    points (TODO.md, "Middleware coverage gaps")."""
+    pdf = make_pdf(
+        [b"q 2 0 0 2 0 0 cm /X1 Do Q /X1 Do"],
+        xobjects={"X1": ([1, 0, 0, 1, 0, 0], TEXT)},
+    )
+    with pikepdf.open(io.BytesIO(pdf)) as doc:
+        _, slots = signal._walk(doc)
+    assert [s.k for s in slots] == pytest.approx([1, 1, 2, 2])
+    syntax, manifest, values = signal.split(pdf)
+    assert values == pytest.approx([0, 0, 6, 8])
+    moved = signal.inject(syntax, manifest, [0, 0, 6.2, 8])
+    xs = sorted(x for _, x, _ in word_origins(moved))
+    assert xs == pytest.approx([3.1, 6.2], abs=1e-4)
+
+
+def test_malformed_manifests_are_rejected():
+    for data in (b"\xff", b"not json", b"[1, 2]"):
+        with pytest.raises(ValueError, match="malformed Signal manifest"):
+            signal.load_manifest(data)
+    pdf = make_pdf([TEXT])
+    _, manifest, _ = signal.split(pdf)
+    with pytest.raises(ValueError, match="unsupported Signal manifest format"):
+        signal.extract(pdf, {**manifest, "format": 0})

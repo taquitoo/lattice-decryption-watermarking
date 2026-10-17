@@ -18,6 +18,8 @@ dev = [
     "pre-commit",
     "pybind11",  # only for plain-CMake builds with -DLDW_BUILD_PYTHON=ON
     "matplotlib",  # evaluation/ figures
+    "gcovr>=8.7",  # scripts/coverage.py: the engine's coverage report
+    "pytest-cov>=7.1.0",  # scripts/coverage.py: the middleware's
 ]
 
 [tool.pytest.ini_options]

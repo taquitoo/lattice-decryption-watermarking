@@ -109,5 +109,9 @@ int main() {
           engine.TraceScores(std::vector<double>(M - 1, 0.1), rec, users, msk);
         }),
         "TraceScores rejects a residual of the wrong length");
+  Check(ThrowsInvalid([&, &rec = sigRecord] {
+          engine.TraceScores(std::vector<double>(M, 0.0), rec, users, msk);
+        }),
+        "TraceScores rejects a zero residual (a copy with no watermark)");
   return Finish("tracing");
 }

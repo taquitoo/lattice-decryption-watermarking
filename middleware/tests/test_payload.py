@@ -69,3 +69,26 @@ def test_recipient_cannot_forge_a_payload(store, payload):
     forged.sign(os.urandom(32))
     with pytest.raises(ValueError, match="signature"):
         decrypt_document(forged, store.credentials()["bob"])
+
+
+def test_each_parsing_failure_is_named(payload):
+    """Every way the file can be cut short or padded is reported by the
+    parser itself, before any cryptography. The header is 54 bytes (magic to
+    doc id), then five sections, each a u64 length and its bytes."""
+    blob = payload.to_bytes()
+    header = 54
+    cases = {
+        blob[: header + 2]: "truncated payload \\(at c_key\\)",  # in a length
+        blob[: header + 8 + 10]: "truncated payload \\(at c_key\\)",  # in a body
+        blob[: len(blob) - len(payload.signature)]: "at signature",
+        blob + b"\0": "trailing bytes after payload",
+        b"LDWP": "not an LDW payload",
+    }
+    for data, message in cases.items():
+        with pytest.raises(ValueError, match=message):
+            Payload.from_bytes(data)
+
+
+def test_a_wrong_syntax_key_fails_authentication(payload):
+    with pytest.raises(ValueError, match="Syntax authentication failed"):
+        open_syntax(os.urandom(KEY_BYTES), payload)

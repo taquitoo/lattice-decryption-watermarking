@@ -215,5 +215,105 @@ int main() {
   Check(ThrowsInvalid([&] { engine2.DeserializeSignalRecord(longRecord); }),
         "a signal record declaring 2^40 values is rejected");
 
+  // Header checks that the structure check leaves to LoadTagged (its error
+  // names the problem), for every type: another type's tag, another format
+  // version
+  std::cout << "[+] Header checks for every type" << std::endl;
+  auto rejectedWith = [](const char *word, auto load) {
+    try {
+      load();
+    } catch (const std::invalid_argument &e) {
+      return std::string(e.what()).find(word) != std::string::npos;
+    }
+    return false;
+  };
+  using Loader = std::function<void(const std::string &)>;
+  std::vector<std::pair<std::string, Loader>> loaders = {
+      {pkBlob, [&](const std::string &b) { engine2.DeserializePublicKey(b); }},
+      {mskBlob,
+       [&](const std::string &b) { engine2.DeserializeMasterSecretKey(b); }},
+      {uskBlob,
+       [&](const std::string &b) { engine2.DeserializeUserSecretKey(b); }},
+      {keyCtBlob,
+       [&](const std::string &b) { engine2.DeserializeCiphertext(b); }},
+      {keyRecordBlob,
+       [&](const std::string &b) { engine2.DeserializeEncryptionRecord(b); }},
+      {sigCtBlob,
+       [&](const std::string &b) { engine2.DeserializeSignalCiphertext(b); }},
+      {sigRecordBlob,
+       [&](const std::string &b) { engine2.DeserializeSignalRecord(b); }},
+  };
+  bool tagsChecked = true, versionsChecked = true;
+  for (size_t i = 0; i < loaders.size(); ++i) {
+    const auto &[blob, load] = loaders[i];
+    const std::string &other = loaders[(i + 1) % loaders.size()].first;
+    tagsChecked =
+        tagsChecked && rejectedWith("expected a", [&] { load(other); });
+    uint64_t tagLength = 0;
+    std::memcpy(&tagLength, blob.data(), sizeof(tagLength));
+    std::string oldVersion = blob;
+    uint32_t one = 1;
+    std::memcpy(&oldVersion[8 + tagLength], &one, sizeof(one));
+    versionsChecked = versionsChecked &&
+                      rejectedWith("format version", [&] { load(oldVersion); });
+  }
+  Check(tagsChecked, "each type rejects another type's blob, naming both");
+  Check(versionsChecked, "each type rejects another format version");
+  std::string longTag = uskBlob;
+  uint64_t tooLong = 1000;
+  std::memcpy(&longTag[0], &tooLong, sizeof(tooLong));
+  Check(rejectedWith("unreadable type tag",
+                     [&] { engine2.DeserializeUserSecretKey(longTag); }),
+        "a tag length beyond any type's is rejected before reading the tag");
+
+  // The parameters block is checked before any shape, so the error names the
+  // parameter: sigma (same shapes), and q (a 50-bit modulus, width 7)
+  PKEConfig otherSigma = config;
+  otherSigma.sigma = 2 * config.sigma;
+  CryptoEngine noisier(otherSigma);
+  Check(
+      rejectedWith("sigma", [&] { noisier.DeserializeUserSecretKey(uskBlob); }),
+      "a key from another sigma is rejected, naming sigma");
+  PKEConfig otherModulus = config;
+  otherModulus.bitSize = 50;
+  CryptoEngine smallerQ(otherModulus);
+  Check(rejectedWith("made with q ",
+                     [&] { smallerQ.DeserializeUserSecretKey(uskBlob); }),
+        "a key from another modulus is rejected, naming q");
+
+  // Coefficients are not structural bytes (the templates differ there), so a
+  // coefficient >= q passes the structure check and is caught per polynomial
+  {
+    UserSecretKey forged{users[leaker].s_i};
+    lbcrypto::DCRTPoly poly = forged.s_i(0, 0);
+    lbcrypto::NativePoly tower = poly.GetElementAtIndex(0);
+    tower[0] = tower.GetModulus();
+    poly.SetElementAtIndex(0, std::move(tower));
+    forged.s_i(0, 0) = poly;
+    std::string forgedBlob = engine.Serialize(forged);
+    Check(
+        forgedBlob.size() == uskBlob.size() &&
+            rejectedWith("coefficient >= q",
+                         [&] { engine2.DeserializeUserSecretKey(forgedBlob); }),
+        "a coefficient equal to q is rejected");
+  }
+
+  // The structure templates are cached per shape, at most 16 at a time:
+  // loading 20 signal records of different lengths (distinct shapes) and then
+  // the first again still loads every one correctly
+  std::vector<std::string> records;
+  for (size_t length = 1; length <= 20; ++length) {
+    records.push_back(engine.Serialize(
+        engine.EncryptSignal(pk, std::vector<double>(length, 1.0)).second));
+  }
+  bool cachedLoads = true;
+  for (size_t round = 0; round < 2; ++round) {
+    for (size_t i = 0; i < records.size(); ++i) {
+      cachedLoads = cachedLoads &&
+                    engine2.DeserializeSignalRecord(records[i]).length == i + 1;
+    }
+  }
+  Check(cachedLoads, "20 shapes load twice through the bounded template cache");
+
   return Finish("serialization");
 }

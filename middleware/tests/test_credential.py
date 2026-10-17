@@ -16,3 +16,22 @@ def test_credential_round_trip(store):
     for bad in (blob[:-1], blob + b"x", b"LDWP" + blob[4:], cred.user_key):
         with pytest.raises(ValueError):
             Credential.from_bytes(bad)
+
+
+def test_each_credential_failure_is_named(store):
+    """The file is magic and version (6 bytes), then two sections, each a
+    u64 length and its bytes: the broadcaster's key (32) and the user key."""
+    blob = store.credentials()["alice"]
+    newer = bytearray(blob)
+    newer[4] += 1
+    short_key = blob[:6] + (31).to_bytes(8, "little") + bytes(31)
+    cases = {
+        bytes(newer): "unsupported credential version",
+        blob[:10]: "truncated credential \\(at broadcaster key\\)",
+        blob[: 6 + 8 + 32 + 2]: "truncated credential \\(at user key\\)",
+        blob + b"x": "trailing bytes after credential",
+        short_key + (0).to_bytes(8, "little"): "malformed broadcaster key",
+    }
+    for data, message in cases.items():
+        with pytest.raises(ValueError, match=message):
+            Credential.from_bytes(data)

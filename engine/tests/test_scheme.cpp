@@ -85,5 +85,12 @@ int main() {
           engine.Encrypt(key, std::vector<double>(slots + 1, 0.0));
         }),
         "Encrypt rejects more than N/2 values");
+  ldw::SignalCiphertext shortCt{slots, sigCt.blocks};
+  ldw::SignalRecord shortRecord{slots, sigRecord.blocks};
+  Check(ThrowsInvalid([&] { engine.DecryptSignal(users[leaker], shortCt); }) &&
+            ThrowsInvalid([&] {
+              engine.ExpectedWatermark(shortRecord, users[leaker], msk);
+            }),
+        "a signal whose length does not match its block count is rejected");
   return Finish("scheme");
 }

@@ -62,5 +62,8 @@ int main() {
             << 100 * tolerance << "%)" << std::endl;
   Check(std::fabs(calSigma / 0.05 - 1) < tolerance,
         "calibrated Delta gives sigma_w = 0.05 pt within the derived bound");
+  Check(ThrowsInvalid([&] { CryptoEngine::CalibrateScale(config, 0.0); }) &&
+            ThrowsInvalid([&] { CryptoEngine::CalibrateScale(config, -0.05); }),
+        "CalibrateScale rejects a target sigma that is not positive");
   return Finish("config");
 }

@@ -77,3 +77,8 @@ def test_unknown_documents_are_rejected(store):
         store.document("0" * 32)
     with pytest.raises(ValueError):
         store.document("not-a-uuid")
+
+
+def test_a_directory_without_a_store_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="not an ldw store"):
+        Store(tmp_path)
