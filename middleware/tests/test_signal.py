@@ -235,3 +235,26 @@ def test_format_keeps_integer_digits():
     }
     for (x, decimals), text in cases.items():
         assert str(signal._format(x, decimals)) == text
+
+
+def test_operands_are_written_exactly():
+    """Every operand is written back with the digits it was read with, also
+    below 10^-6 and beyond 15 significant digits, where pikepdf's own
+    encoding of a Decimal rounds (1E-7 became 0, a degenerate cm), and every
+    watermarked value with the digits _format gave it (C7)."""
+    content = (
+        b"q 0.0000001 0 0 -0.0000009 0 0 cm Q "
+        b"q 1 0 0 1 0 0 cm 1234567890123.4567 w Q "
+        b"BT /F1 1 Tf 40 0 0 40 0 0 Tm 0.0000003 0 Td ET"
+    )
+    pdf = make_pdf([content])
+    syntax, manifest, values = signal.split(pdf)
+    with pikepdf.open(io.BytesIO(syntax)) as doc:
+        data = doc.pages[0].Contents.read_bytes()
+    assert b"0.0000001 0 0 -0.0000009 0 0 cm" in data
+    assert b"1234567890123.4567 w" in data
+    # k = 40 gives 7 decimals: a step of 4e-6 pt (C7), here a value of 1.2e-5 pt
+    assert values[-2] == pytest.approx(1.2e-5)
+    marked = signal.inject(syntax, manifest, values)
+    with pikepdf.open(io.BytesIO(marked)) as doc:
+        assert b"0.0000003 0 Td" in doc.pages[0].Contents.read_bytes()

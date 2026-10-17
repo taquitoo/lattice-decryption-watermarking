@@ -220,10 +220,18 @@ def _positions(streams: list[_Stream], slots: list[_Slot]) -> list[float]:
     return out
 
 
+def _exact(x):
+    # pikepdf writes a Decimal through a double: rounded to 6 decimals when its
+    # str() has an exponent (1E-7 -> "0", -9E-7 -> "-0.000001"), and to 15
+    # significant digits. Its fixed-point text, as a raw token, is written as is.
+    return pikepdf.Operator(format(x, "f")) if isinstance(x, Decimal) else x
+
+
 def _write_back(pdf: pikepdf.Pdf, streams: list[_Stream]) -> None:
     for s in streams:
         instructions = [
-            tuple(item) if isinstance(item, list) else item for item in s.instructions
+            ([_exact(x) for x in item[0]], item[1]) if isinstance(item, list) else item
+            for item in s.instructions
         ]
         data = pikepdf.unparse_content_stream(instructions)
         if s.is_page:
