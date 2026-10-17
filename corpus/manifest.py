@@ -63,6 +63,14 @@ DOCUMENTS = {
         "source": "pdf/latex-article.pdf (Ghostscript pdfwrite)",
         "features": ["re-distilled copy"],
     },
+    "cairo-slides": {
+        "producer": "pdftocairo",
+        "source": "src/cairo-slides.tex (pdflatex, then cairo's PDF backend)",
+        "features": [
+            "font size in Tm: Td operands in units of 8-40 pt",
+            "text-line chains at every unit",
+        ],
+    },
     "scan": {
         "producer": "ghostscript",
         "source": "pdf/writer-report.pdf (Ghostscript pdfimage24, page 1)",

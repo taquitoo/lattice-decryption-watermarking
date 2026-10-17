@@ -170,6 +170,29 @@
       "chained": 204,
       "fingerprint": "e21a016978e19c9a528ed3712cec62ca2a9f5b458bb62f8450d8c4bfc1e397e3"
     },
+    "cairo-slides": {
+      "file": "pdf/cairo-slides.pdf",
+      "producer": "pdftocairo version 22.12.0",
+      "source": "src/cairo-slides.tex (pdflatex, then cairo's PDF backend)",
+      "features": [
+        "font size in Tm: Td operands in units of 8-40 pt",
+        "text-line chains at every unit"
+      ],
+      "sha256": "32d5964007b7eb7c7d7c79d1ddbadcbed9eae0ca06743251d3882470405c0498",
+      "bytes": 79516,
+      "pages": 11,
+      "signal_count": 328,
+      "blocks": 1,
+      "k": {
+        "min": 1.0,
+        "max": 39.826157,
+        "distinct": 12
+      },
+      "integer_fraction": 0.3872,
+      "offsets": 0,
+      "chained": 262,
+      "fingerprint": "851eb7cd19fece0fda1eecc6eb927859db237769e56b3b5e6b90af448c216d6e"
+    },
     "scan": {
       "file": "pdf/scan.pdf",
       "producer": "Ghostscript 10.00.0",

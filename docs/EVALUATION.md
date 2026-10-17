@@ -229,6 +229,7 @@ The model √(1 + 1/ℓ) = 1.061. The thresholds were z = 4.94, 5.39 and 6.54 st
 | `chromium-page` (Chromium) | 310 | 35% | 35% | 35% | 19% | 63% | 0–7 → 5–6 |
 | `reportlab-integer` (ReportLab) | 17,920 | 100% | 100% | 50% | 0% | 100% | 0 → 6 |
 | `gs-redistilled` (Ghostscript) | 846 | 34% | 34% | 48% | 2% | 67% | ≤ 5 → 6 |
+| `cairo-slides` (cairo) | 328 | 39% | 39% | 50% | 18% | 68% | ≤ 6 (median 4) → ≤ 7 (median 6) |
 
 The definitions:
 - *on whole points / tenths*: the absolute position is a multiple of 1 or 0.1 pt, to within 10⁻⁶ pt;
@@ -237,7 +238,7 @@ The definitions:
 - *client decimals*: the copy written with a stand-in 0.05 pt watermark (C7's step of 10⁻⁶–10⁻⁵ pt).
 
 - **Most values are predictable in every producer's output.** Even LaTeX, whose positions are almost never round, repeats its line starts (49% of the article's values share an x) and its leading (22%). Half to all of the other producers' values sit on a grid or repeat. Snapping these back (TODO.md, "Experiments: blind regularity snapping") would leave the watermark on the remaining 0–55% of M; the dither (X5, X6) or a structure-preserving design is needed to protect more.
-- **The written precision gives the protection away for every producer.** Copies carry 6 decimals where the producer wrote at most 3 (TeX engines), 2–3 (LibreOffice) or none (ReportLab). Chromium's own output already has up to 7 decimals, so only there do copies blend in. This is the measurement the "Written precision: fewer decimals" decision asked for. Large operand units (k ≈ 8–30) are still missing from the corpus.
+- **The written precision gives the protection away for every producer.** Copies carry 6 decimals where the producer wrote at most 3 (TeX engines), 2–3 (LibreOffice) or none (ReportLab). Chromium's own output already has up to 7 decimals, so only there do copies blend in. Cairo writes `Td` operands in units of the font size with up to 6 decimals (median 4); copies write 7 at k ≥ 10, so they stand out only by one decimal there (added 2026-10-17 with `cairo-slides`, the corpus's large operand units). This is the measurement the "Written precision: fewer decimals" decision asked for.
 
 ## Scale: 5,000 users
 

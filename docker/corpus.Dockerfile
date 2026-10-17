@@ -20,6 +20,7 @@ RUN apt-get update \
         libreoffice-writer-nogui \
         chromium \
         ghostscript \
+        poppler-utils \
         python3 python3-reportlab \
     && rm -rf /var/lib/apt/lists/*
 

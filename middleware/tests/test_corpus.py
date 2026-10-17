@@ -6,12 +6,14 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import statistics
 from pathlib import Path
 
 import pymupdf
 import pytest
 
 from ldw import decrypt_document, encrypt_document, signal, trace_document
+from stat_bounds import Z, rel_std_of_std, slot_kurtosis
 
 CORPUS = Path(__file__).resolve().parents[2] / "corpus"
 MANIFEST = json.loads((CORPUS / "manifest.json").read_text())
@@ -66,6 +68,8 @@ def test_the_corpus_covers_what_it_should():
     assert any(d["offsets"] for d in DOCUMENTS.values())  # beyond +-1024 pt
     assert any(d["blocks"] > 1 for d in DOCUMENTS.values())  # several blocks
     assert any(DOCUMENTS[n]["integer_fraction"] == 1 for n in WATERMARKED)
+    # Large operand units (font size in Tm): written with up to 7 decimals (C7)
+    assert any(DOCUMENTS[n]["k"]["max"] >= 30 for n in WATERMARKED)
     fingerprints = [DOCUMENTS[n]["fingerprint"] for n in WATERMARKED]
     assert len(set(fingerprints)) == len(fingerprints)
 
@@ -108,6 +112,39 @@ def test_a_leaked_copy_is_traced_to_its_user(store, name):
     result = trace_document(store, copy)
     assert result.doc_id == payload.doc_id.hex
     assert result.accused == ["bob"]
+
+
+def test_large_operand_units_shift_by_points_not_units(store):
+    """cairo-slides sets the font size in Tm, so its Td operands are in units
+    of 8-40 pt. Normalized by k (C2), they move by sigma_w in points like the
+    values in unscaled spaces, not k times more, and each is written with
+    the decimals of its unit (C7)."""
+    import io
+
+    import pikepdf
+
+    data = _pdf("cairo-slides")
+    payload = encrypt_document(store, data, "cairo-slides.pdf")
+    copy = decrypt_document(payload, store.credentials()["carol"])
+    shifts = [
+        p1 - p0
+        for p0, p1 in zip(signal.read(data).positions, signal.read(copy).positions)
+    ]
+    with pikepdf.open(io.BytesIO(copy)) as pdf:
+        streams, slots = signal._walk(pdf)
+        for slot in slots:
+            written = signal._operands(streams, slot)[slot.operand]
+            assert -written.as_tuple().exponent <= signal._decimals(slot.k)
+    large = [s for s, slot in zip(shifts, slots) if slot.k > 5]
+    unit = [s for s, slot in zip(shifts, slots) if slot.k == 1]
+    assert len(large) > 250 and len(unit) > 40
+    # sigma_w = 0.0835 pt at the test parameters (test_client); the window is
+    # Z sample-std deviations wide (F9), [0.03, 0.14] pt for the 44 k = 1
+    # values, while unnormalized shifts would be 8-40 times larger
+    for group in (large, unit):
+        spread = Z * rel_std_of_std(len(group), slot_kurtosis())
+        sigma = statistics.pstdev(group)
+        assert 0.0835 * (1 - spread) < sigma < 0.0835 * (1 + spread)
 
 
 def test_the_same_form_xobject_is_drawn_more_than_once():

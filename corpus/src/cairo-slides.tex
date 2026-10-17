@@ -1,0 +1,49 @@
+% Cairo corpus document: slides typeset by pdfLaTeX, then re-rendered through
+% cairo's PDF backend (poppler's pdftocairo), which sets text with `1 Tf` and
+% the font size in `Tm`. The line steps (`Td`) are therefore in units of the
+% font size, so the operand unit k runs from 8 to 40 pt (DECISIONS.md C2, C7).
+% One slide per size, filled with multi-line paragraphs, gives text-line
+% chains at every k. Original text written for this project's test corpus.
+\documentclass{article}
+\usepackage[paperwidth=960pt,paperheight=540pt,margin=36pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{anyfontsize}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
+\newcommand{\size}[1]{\fontsize{#1}{1.2\dimexpr #1pt\relax}\selectfont}
+
+% Paragraphs of the running text, about the same length
+\newcommand{\pa}{The harbour runs three ferry routes. The shortest crosses to
+the island in twenty minutes and sails twelve times a day in summer; the
+longest reaches the lighthouse only on request, and its small boat stays in
+port whenever the wind rises above a fresh breeze.}
+\newcommand{\pb}{Every crossing is logged on one line: the departure, the
+arrival, the vessel and a short note when something went wrong. A year of
+these lines is enough to compare the routes with the weather recorded by the
+harbour master every three hours.}
+\newcommand{\pc}{Calm days give almost no delays at all. A fresh breeze delays
+about one crossing in ten, mostly on the island route, and a gale stops
+nearly every crossing except those of the large vessel on the south route.}
+\newcommand{\pd}{The numbers in these slides are invented for a test corpus
+and mean nothing beyond their role as test data. A real survey would record
+the tide, the visibility and the passengers of each crossing over many
+years.}
+
+% \slide{size}{paragraphs}: a title in bold at the slide's size, then text
+\newcommand{\slide}[2]{{\size{#1}\textbf{Ferries at #1 points}\par#2\par}\newpage}
+
+\begin{document}
+\slide{8}{\pa\par\pb\par\pc\par\pd\par\pa\par\pb\par\pc\par\pd\par\pa\par\pb\par\pc\par\pd}
+\slide{10}{\pa\par\pb\par\pc\par\pd\par\pa\par\pb\par\pc\par\pd\par\pa\par\pb}
+\slide{12}{\pa\par\pb\par\pc\par\pd\par\pa\par\pb\par\pc\par\pd}
+\slide{14}{\pa\par\pb\par\pc\par\pd\par\pa\par\pb}
+\slide{16}{\pa\par\pb\par\pc\par\pd\par\pa}
+\slide{20}{\pa\par\pb\par\pc\par\pd}
+\slide{24}{\pa\par\pb\par\pc}
+\slide{28}{\pa\par\pb}
+\slide{32}{\pa\par\pc}
+\slide{36}{\pb}
+\slide{40}{\pc}
+\end{document}

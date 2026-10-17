@@ -110,6 +110,13 @@ def gs(args: list[str], source: Path, out: Path, work: Path) -> Path:
     return out
 
 
+def cairo(source: Path, out: Path, work: Path) -> Path:
+    # re-render through cairo's PDF backend: text set with `1 Tf` and the font
+    # size in `Tm`, so line steps are in units of the font size
+    run(["pdftocairo", "-pdf", str(source), str(out)], work)
+    return out
+
+
 def version(cmd: list[str]) -> str:
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=60).stdout
@@ -143,6 +150,9 @@ def main() -> None:
             work / "scan.pdf",
             work,
         )
+        built["cairo-slides"] = cairo(
+            tex("pdflatex", "cairo-slides", work), work / "cairo-slides-cairo.pdf", work
+        )
         for name, path in built.items():
             shutil.copy(path, OUT / f"{name}.pdf")
             print(f"{name}.pdf: {path.stat().st_size:,} bytes")
@@ -156,6 +166,7 @@ def main() -> None:
         "soffice": version(["soffice", "--version"]),
         "chromium": version(["chromium", "--version"]),
         "ghostscript": "Ghostscript " + version(["gs", "--version"]),
+        "pdftocairo": version(["sh", "-c", "pdftocairo -v 2>&1"]),
         "reportlab": f"ReportLab {rl.Version}",
     }
     (OUT / "generators.json").write_text(json.dumps(generators, indent=2) + "\n")
