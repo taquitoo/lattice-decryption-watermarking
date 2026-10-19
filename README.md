@@ -100,7 +100,8 @@ ldw trace store leaked.pdf                      # tracer: scores every user, acc
 - If a document's coordinates are round numbers (many generators write `72 740 Td`), rounding a copy back to whole points removes the watermark. `ldw encrypt --dither 1` keeps the watermark in that case by adding a secret offset of up to ±0.5 pt to every coordinate, but the shift is visible on close inspection, so it is off by default, and with the current threshold the leaker is then accused only in long documents (see [docs/EVALUATION.md](docs/EVALUATION.md), X5–X6).
 - For a different ring size, run `ldw init store --n 16384`, which recalibrates Δ.
 - Every payload is signed by the broadcaster, and `ldw decrypt` refuses a payload whose signature doesn't match the broadcaster key in the user's credential.
-- The store directory holds the master key, the signing key and every user key unencrypted, so protect it.
+- The store directory holds the master key, the signing key and every user key unencrypted, so protect it. `ldw` creates its files 0600 and its directories 0700, and refuses to use a store whose directories others can write to.
+- `ldw add-user -o` writes the credential with mode 0600 and never over an existing file. It is the user's secret key: deliver it over a confidential, authenticated channel, then delete the copy.
 
 The same operations are available from Python: `ldw.Store`, `ldw.encrypt_document`, `ldw.decrypt_document`, `ldw.trace_document`. The engine alone is `ldw_engine.Engine`, for code that doesn't handle PDFs:
 

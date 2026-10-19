@@ -1,0 +1,49 @@
+# Threat model
+
+Who the system protects against, what it trusts, and what it does not try to do. Section and equation numbers refer to the paper (`docs/PIC.pdf`); A1, D8, … to `docs/DECISIONS.md`. Keep this file current: any change to the actors, the store, the payload or tracing that moves a line here updates it in the same change.
+
+## Actors
+
+- **Broadcaster (also the tracer).** Runs Setup, issues credentials, encrypts documents and traces leaks. Holds the store (D6).
+- **Recipients.** Each holds one credential: their user key `s_i = s + g_i` and the broadcaster's verification key (D9). Every recipient receives the same signed payload. Recipients are not trusted: any of them may leak.
+- **Leakers and coalitions.** One recipient, or up to `c_max` of them working together, who publish a document derived from their decrypted copies.
+- **Outsiders.** Anyone else. They see payloads and leaked copies, never credentials or the store.
+
+## What the system guarantees
+
+1. **Confidentiality.** Only recipients can read a document (the key part `c_key` and the Syntax under AES-GCM, §5).
+2. **Traceability.** A leak derived from one recipient's copy identifies that recipient; a leak averaged from at most `c_max` copies identifies its members (§6, A14). Guilty members are caught for certain only up to c ≤ c*/4 (A14).
+3. **No false accusation.** An innocent recipient is accused with probability at most ε per trace (A15). Known gaps: small documents and concentrated residuals (TODO.md); a per-trace bound is pending.
+4. **Key secrecy.** A recipient's key stays secret even when their decrypted copies are published, because copies are written at a bounded precision (C7) and the client decrypts only payloads signed by the broadcaster (D8).
+
+## What a leaker can do (in scope)
+
+- Perturb their copy: round coordinates (to any number of decimals or a grid), add noise, re-save the PDF.
+- Average copies with other recipients (up to `c_max`).
+- Craft or alter payloads and offer them to other recipients: rejected by the signature check, which runs before any lattice decryption (D8).
+
+## Trust assumptions
+
+- **The broadcaster is honest.** Tracing evidence rests on secrets only the broadcaster holds, so it could frame any user (the scheme is symmetric; TODO.md "Non-frameability and verifiable accusations").
+- **The store is confidential and intact.** It holds, unencrypted:
+
+  | File | Mode | Who holds it | What its theft or alteration breaks |
+  |---|---|---|---|
+  | `master.key` (s and the trapdoor) | 0600 | broadcaster | all four guarantees: decrypts every document without a watermark, mints keys tracing never scores |
+  | `signing.key` | 0600 | broadcaster | 4: forged payloads reopen the key-extraction attack against every user (D8) |
+  | `users/<id>.key` | 0600 | broadcaster; each user holds their own | 1 for that user's documents; leaks in their name frame them; swapping files redirects accusations |
+  | `documents/<id>/signal.rec`, `original.bin` | 0600 | broadcaster | 1 for the document's layout (with the payload, the record yields the clean Signal); altered, they redirect or disable tracing |
+  | `public.key`, `config.json`, `manifest.json`, `meta.json` | 0600 | broadcaster (the public key is not secret) | altered: new documents go to the wrong key, tracing picks the wrong document or none |
+
+  The store's directories are 0700, and a store writable by group or others is refused (D6). **Backups and copies of the store are as sensitive as the store.** Only `public.key` and `signing.key` are needed to encrypt; the master key and the user keys are needed only to add users and to trace, yet today all of them live in the same online directory. The study of 2026-10-19 lists what this exposes and the planned fixes (TODO.md, "Store security").
+- **Credentials reach users over a confidential, authenticated channel.** A credential is a bearer secret: whoever holds it reads that user's documents and leaks in their name.
+- **Clients follow the protocol.** They verify the signature before decrypting (D8) and publish coordinates only as `inject` writes them (C7); the raw decrypted doubles must never be published.
+
+## Out of scope
+
+- **Leaks not derived from a copy:** re-typesetting, retyping, OCR, print-and-scan. The leak carries no watermark; tracing accuses nobody (TODO.md "Report leaks that are not derived from a watermarked copy", "Print-and-scan leaks").
+- **An informed adversary with code** who snaps the layout back to its regular structure: the scheme resists careless leakers, not this attack, until the experiments say otherwise (PAPER_CORRECTIONS.md item 27; TODO.md "Experiments: blind regularity snapping and detectability").
+- **Non-frameability:** the broadcaster can frame any user.
+- **Revocation and forward secrecy:** no user can be revoked and no key rotated; a compromised key stays compromised for every past and future document (TODO.md "Store security").
+- **A compromised broadcaster host**, and side channels and memory disclosure on any host (keys are not zeroized).
+- **Hiding that a document is protected:** copies are recognizable from their written precision and layout (TODO.md "The protection is still detectable from the content streams").

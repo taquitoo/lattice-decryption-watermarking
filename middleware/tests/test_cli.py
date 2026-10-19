@@ -1,7 +1,9 @@
 """The ldw command line, end to end."""
 
+import os
 import random
 import runpy
+import stat
 import sys
 
 import pytest
@@ -80,6 +82,41 @@ def test_cli_trace_reports(tmp_path, capsys):
     assert [line for line in report.splitlines() if "ACCUSED" in line][0].split()[
         0
     ] == "ben"
+
+
+def test_add_user_writes_a_private_credential_once(tmp_path, capsys):
+    store = str(tmp_path / "store")
+    assert main(["init", store, "--n", "2048"]) == 0
+    key = tmp_path / "ann.key"
+    old = os.umask(0o022)
+    try:
+        assert main(["add-user", store, "ann", "-o", str(key)]) == 0
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(key.stat().st_mode) == 0o600
+    assert key.read_bytes() == Store(store).credential("ann")
+    out = capsys.readouterr().out
+    assert f"credential written to {key} (mode 0600)" in out
+    assert "confidential" in out
+
+    # An existing file (or symlink) at the output path is never overwritten,
+    # and no user is added
+    taken = tmp_path / "taken.key"
+    taken.write_bytes(b"precious")
+    link = tmp_path / "link.key"
+    link.symlink_to(tmp_path / "nowhere")
+    for path in (key, taken, link):
+        before = path.read_bytes() if path.exists() else None
+        assert main(["add-user", store, "ben", "-o", str(path)]) == 1
+        assert "never overwritten" in capsys.readouterr().err
+        assert (path.read_bytes() if path.exists() else None) == before
+    assert not (tmp_path / "nowhere").exists()
+    assert Store(store).user_ids() == ["ann"]
+
+    # A failed write after the user was added says where the credential is
+    assert main(["add-user", store, "ben", "-o", str(tmp_path / "no" / "b")]) == 1
+    assert "users/ben.key" in capsys.readouterr().err
+    assert Store(store).user_ids() == ["ann", "ben"]
 
 
 def test_python_m_ldw(monkeypatch, capsys):

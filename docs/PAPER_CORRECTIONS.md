@@ -487,6 +487,8 @@ This background follows the original CKKS convention, while §4 uses b = ⟨a, s
 
 ## 27. §6, new paragraph: the threat model of tracing [Gap]
 
+The project's full threat model (actors, guarantees, trust in the broadcaster's store, out of scope) is `docs/THREAT_MODEL.md`; this item covers the part the paper must state.
+
 The paper's attacks (quantization, averaging) all start from the leaker's copy. It does not say what happens when the leaker does not: a re-typeset document (retyped, OCR-ed, rebuilt in another tool, or with coordinates chosen independently of the copy received) carries no information about the leaker's key, because the Syntax is identical for every user and the layout no longer depends on the decryption. Add, at the start of §6:
 
 ```latex

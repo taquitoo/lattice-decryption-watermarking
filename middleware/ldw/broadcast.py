@@ -50,7 +50,8 @@ def encrypt_document(
     if not values:
         raise ValueError("the document has no layout coordinates to watermark")
     if dither > 0:
-        # Secret: from the system CSPRNG, never stored apart from m + d
+        # Secret: from the system CSPRNG, never stored apart from m + d (which
+        # original.bin keeps, so the dither is only as secret as the store)
         rng = random.SystemRandom()
         values = [v + rng.uniform(-dither / 2, dither / 2) for v in values]
 

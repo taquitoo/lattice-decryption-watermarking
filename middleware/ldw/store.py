@@ -1,8 +1,8 @@
 """Broadcaster state on disk (DECISIONS.md D6).
 
     STORE/config.json                      engine parameters
-    STORE/public.key, STORE/master.key     Setup output (master key mode 0600)
-    STORE/signing.key                      Ed25519 payload signing key (0600, D8)
+    STORE/public.key, STORE/master.key     Setup output
+    STORE/signing.key                      Ed25519 payload signing key (D8)
     STORE/users/<id>.key                   every user's credential (D9): the user
                                            secret key + the signature check key
     STORE/documents/<doc_id>/signal.rec    SignalRecord (e1 per block)
@@ -11,7 +11,12 @@
     STORE/documents/<doc_id>/meta.json     name, count, dither, creation time,
                                            structural fingerprint (D5)
 
+Every directory is 0700 and every file 0600, whatever the umask, and each file
+is created once, atomically, never through a symlink (_write_private). A store
+whose root, users/ or documents/ is writable by group or others is refused.
+
 Blobs are not encrypted at rest; protecting the directory is the operator's job.
+Its known weaknesses are listed in TODO.md, "Store security".
 """
 
 from __future__ import annotations
@@ -19,6 +24,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
+import stat
 import struct
 import uuid
 from collections.abc import Iterator
@@ -32,13 +39,70 @@ from ldw_engine import Engine, MasterKey, PublicKey, SignalRecord, UserKey
 from . import signal
 from .credential import Credential
 
-_USER_ID = re.compile(r"^[A-Za-z0-9_.-]+$")
+# Used with fullmatch: "$" would also accept a trailing newline. The leading
+# letter or digit excludes ".", ".." and option-like ids ("-x")
+_USER_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+_USER_ID_RULE = "a letter or digit, then letters, digits, _ . -"
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+
+def _valid_user_id(user_id: str) -> bool:
+    return _USER_ID.fullmatch(user_id) is not None
+
+
+def _fsync_dir(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def _write_private(path: Path, data: bytes) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
+    """Create `path` holding `data`, mode 0600 whatever the umask.
+
+    The data goes to a fresh temporary file in the same directory (O_EXCL |
+    O_NOFOLLOW), is fsynced, and is then hard-linked to `path`. link() never
+    follows or replaces anything at its destination, so the creation is
+    exclusive: FileExistsError if `path` exists, also as a symlink (dangling or
+    not), and of two concurrent writers exactly one succeeds. A crash leaves
+    either no file or the complete one, never a truncated key. Nothing in the
+    store is overwritten in place, so there is no replacing variant."""
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(tmp, flags, 0o600)
+    try:
+        try:
+            os.fchmod(fd, 0o600)  # a umask such as 0o200 would have removed bits
+            with os.fdopen(fd, "wb", closefd=False) as f:
+                f.write(data)
+                f.flush()
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.link(tmp, path)
+    finally:
+        tmp.unlink()
+    _fsync_dir(path.parent)
+
+
+def _mkdir_private(path: Path) -> None:
+    """Create the directory `path`, mode 0700 whatever the umask (FileExistsError
+    if anything is there)."""
+    os.mkdir(path, 0o700)
+    os.chmod(path, 0o700)  # mkdir's mode is masked by the umask; 0700 never widens
+
+
+def _check_not_writable_by_others(path: Path) -> None:
+    """Refuse a store directory that group or others can write to (like ssh's
+    StrictModes): they could replace keys and tracing data."""
+    mode = stat.S_IMODE(os.stat(path).st_mode)
+    if mode & (stat.S_IWGRP | stat.S_IWOTH):
+        raise ValueError(
+            f"{path} is writable by group or others (mode {mode:04o}): anyone who "
+            f"can write there can replace keys or tracing data; fix it with "
+            f"`chmod go-w {path}` (or `chmod 700`) and check its contents"
+        )
 
 
 class Store:
@@ -51,6 +115,8 @@ class Store:
                 f"{self.path} has no signing.key: it predates signed payloads "
                 "(DECISIONS.md D8); create a new store"
             )
+        for d in (self.path, self.path / "users", self.path / "documents"):
+            _check_not_writable_by_others(d)
         self.config = json.loads((self.path / "config.json").read_text())
         self._engine = None
         self._public_key = None
@@ -65,10 +131,12 @@ class Store:
         engine = Engine(**config)
         pk, msk = engine.setup()
         root.mkdir(parents=True, exist_ok=True)
-        (root / "users").mkdir()
-        (root / "documents").mkdir()
-        (root / "config.json").write_text(json.dumps(engine.config, indent=2) + "\n")
-        (root / "public.key").write_bytes(pk.to_bytes())
+        os.chmod(root, 0o700)
+        _mkdir_private(root / "users")
+        _mkdir_private(root / "documents")
+        config_json = json.dumps(engine.config, indent=2) + "\n"
+        _write_private(root / "config.json", config_json.encode())
+        _write_private(root / "public.key", pk.to_bytes())
         _write_private(root / "master.key", msk.to_bytes())
         _write_private(
             root / "signing.key",
@@ -119,14 +187,18 @@ class Store:
 
     def add_user(self, user_id: str) -> bytes:
         """Generate a user key; returns the user's credential file (D9)."""
-        if not _USER_ID.match(user_id):
-            raise ValueError(f"invalid user id {user_id!r} (use letters, digits, _.-)")
+        if not _valid_user_id(user_id):
+            raise ValueError(f"invalid user id {user_id!r} (use {_USER_ID_RULE})")
         path = self.path / "users" / f"{user_id}.key"
-        if path.exists():
-            raise ValueError(f"user {user_id!r} already exists")
+        taken = ValueError(f"user {user_id!r} already exists ({path} is taken)")
+        if os.path.lexists(path):  # also a symlink, dangling or not
+            raise taken
         usk = self.engine.user_keygen(self.public_key, self.master_key)
         credential = Credential(self.broadcaster_key, usk.to_bytes()).to_bytes()
-        _write_private(path, credential)
+        try:
+            _write_private(path, credential)
+        except FileExistsError:  # created meanwhile: only one key per id is kept
+            raise taken from None
         return credential
 
     def user_ids(self) -> list[str]:
@@ -140,7 +212,7 @@ class Store:
     def credential(self, user_id: str) -> bytes:
         """One user's credential file (D9)."""
         path = self.path / "users" / f"{user_id}.key"
-        if not _USER_ID.match(user_id) or not path.is_file():
+        if not _valid_user_id(user_id) or not path.is_file():
             raise ValueError(f"unknown user {user_id!r}")
         return path.read_bytes()
 
@@ -191,10 +263,10 @@ class Store:
         """Record a document for tracing; `fingerprint` is signal.fingerprint()
         of its Syntax PDF (D5)."""
         d = self._doc_dir(doc_id)
-        d.mkdir()
+        _mkdir_private(d)
         _write_private(d / "signal.rec", record.to_bytes())
         _write_private(d / "original.bin", struct.pack(f"<{len(original)}d", *original))
-        (d / "manifest.json").write_text(json.dumps(manifest))
+        _write_private(d / "manifest.json", json.dumps(manifest).encode())
         meta = {
             "name": name,
             "count": len(original),
@@ -202,7 +274,7 @@ class Store:
             "fingerprint": {"format": signal.FINGERPRINT_FORMAT, "shape": fingerprint},
             "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
-        (d / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
+        _write_private(d / "meta.json", (json.dumps(meta, indent=2) + "\n").encode())
 
     def documents(self) -> dict[str, dict]:
         """Metadata of every stored document by id."""

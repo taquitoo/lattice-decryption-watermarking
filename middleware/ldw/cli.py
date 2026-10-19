@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from ldw_engine import Engine
 from .broadcast import encrypt_document
 from .client import decrypt_document
 from .payload import Payload
-from .store import Store
+from .store import Store, _write_private
 from .trace import NoAccusation, trace_document
 
 
@@ -24,12 +25,29 @@ def _init(args) -> None:
 
 
 def _add_user(args) -> None:
-    usk = Store(args.store).add_user(args.user_id)
-    if args.output:
-        Path(args.output).write_bytes(usk)
-        print(f"User {args.user_id}: credential written to {args.output}")
-    else:
+    store = Store(args.store)
+    output = Path(args.output) if args.output else None
+    # Checked before the key is generated, so a taken path adds no user
+    if output is not None and os.path.lexists(output):
+        raise ValueError(f"{output} exists; a credential is never overwritten")
+    credential = store.add_user(args.user_id)
+    if output is None:
         print(f"User {args.user_id} added")
+        return
+    try:
+        # 0600, exclusive, never through a symlink: it is the user's secret key
+        _write_private(output, credential)
+    except OSError as e:
+        raise ValueError(
+            f"user {args.user_id} was added, but its credential could not be "
+            f"written to {output} ({e}); the store keeps a copy in "
+            f"users/{args.user_id}.key"
+        ) from e
+    print(f"User {args.user_id}: credential written to {output} (mode 0600)")
+    print(
+        "It is the user's secret key: deliver it over a confidential, "
+        "authenticated channel, then delete this copy."
+    )
 
 
 def _encrypt(args) -> None:
@@ -120,7 +138,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "-o",
         "--output",
-        help="also write the user's credential (key file) to this file",
+        help="also write the user's credential (secret key file) to this new "
+        "file, mode 0600 (an existing file is never overwritten)",
     )
     p.set_defaults(func=_add_user)
 
