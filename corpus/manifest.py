@@ -82,11 +82,11 @@ DOCUMENTS = {
 def describe(pdf_bytes: bytes) -> dict:
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
         pages = len(pdf.pages)
-        streams, slots = signal._walk(pdf)
-        positions = signal._positions(streams, slots)
-        ks = sorted({round(s.k, 9) for s in slots})
+    values = signal.signal_values(pdf_bytes)
+    positions = [v.point for v in values]
+    ks = sorted({round(v.k, 9) for v in values})
     _, manifest, _ = signal.split(pdf_bytes)
-    count = len(slots)
+    count = len(values)
     return {
         "pages": pages,
         "signal_count": count,
@@ -98,7 +98,7 @@ def describe(pdf_bytes: bytes) -> dict:
             else None
         ),
         "offsets": len(manifest["offsets"]),
-        "chained": sum(s.prev is not None for s in slots),
+        "chained": sum(v.prev is not None for v in values),
         "fingerprint": signal.fingerprint(pdf_bytes),
     }
 

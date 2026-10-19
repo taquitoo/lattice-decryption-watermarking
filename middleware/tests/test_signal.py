@@ -1,6 +1,7 @@
 """Signal/Syntax split: which values are Signal, their units, and round trips."""
 
 import io
+from decimal import Decimal
 
 import pikepdf
 import pymupdf
@@ -208,16 +209,12 @@ def test_written_precision_is_a_fixed_step_in_points():
     noisy = [v + 0.123456789123 * (i + 1) for i, v in enumerate(values)]
     marked = signal.inject(syntax, manifest, noisy)
 
-    with pikepdf.open(io.BytesIO(marked)) as doc:
-        streams, slots = signal._walk(doc)
-        units = sorted({slot.k for slot in slots})
-        assert units == pytest.approx([0.01, 1, 12])
-        for slot in slots:
-            written = signal._operands(streams, slot)[slot.operand]
-            decimals = -written.as_tuple().exponent
-            assert decimals <= signal._decimals(slot.k)
-            step = slot.k * 10.0 ** -signal._decimals(slot.k)
-            assert signal.WRITE_STEP * (1 - 1e-9) <= step < 10 * signal.WRITE_STEP
+    written = signal.signal_values(marked)
+    assert sorted({v.k for v in written}) == pytest.approx([0.01, 1, 12])
+    for v in written:
+        assert -v.written.as_tuple().exponent <= signal.decimals_for(v.k)
+        step = v.k * 10.0 ** -signal.decimals_for(v.k)
+        assert signal.WRITE_STEP * (1 - 1e-9) <= step < 10 * signal.WRITE_STEP
     assert signal.WRITE_STEP >= signal.MIN_SAFE_STEP
     assert signal.extract(marked, manifest) == pytest.approx(
         noisy, abs=20 * signal.WRITE_STEP
@@ -234,7 +231,7 @@ def test_format_keeps_integer_digits():
         (-3.25, 1): "-3.2",
     }
     for (x, decimals), text in cases.items():
-        assert str(signal._format(x, decimals)) == text
+        assert str(signal.format_operand(x, decimals)) == text
 
 
 def test_unreadable_instructions_are_skipped():
@@ -268,7 +265,7 @@ def test_operands_are_written_exactly():
     """Every operand is written back with the digits it was read with, also
     below 10^-6 and beyond 15 significant digits, where pikepdf's own
     encoding of a Decimal rounds (1E-7 became 0, a degenerate cm), and every
-    watermarked value with the digits _format gave it (C7)."""
+    watermarked value with the digits format_operand gave it (C7)."""
     content = (
         b"q 0.0000001 0 0 -0.0000009 0 0 cm Q "
         b"q 1 0 0 1 0 0 cm 1234567890123.4567 w Q "
@@ -308,9 +305,7 @@ def test_form_xobject_drawn_at_several_scales_takes_its_first_unit():
         [b"q 2 0 0 2 0 0 cm /X1 Do Q /X1 Do"],
         xobjects={"X1": ([1, 0, 0, 1, 0, 0], TEXT)},
     )
-    with pikepdf.open(io.BytesIO(pdf)) as doc:
-        _, slots = signal._walk(doc)
-    assert [s.k for s in slots] == pytest.approx([1, 1, 2, 2])
+    assert [v.k for v in signal.signal_values(pdf)] == pytest.approx([1, 1, 2, 2])
     syntax, manifest, values = signal.split(pdf)
     assert values == pytest.approx([0, 0, 6, 8])
     moved = signal.inject(syntax, manifest, [0, 0, 6.2, 8])
@@ -326,3 +321,102 @@ def test_malformed_manifests_are_rejected():
     _, manifest, _ = signal.split(pdf)
     with pytest.raises(ValueError, match="unsupported Signal manifest format"):
         signal.extract(pdf, {**manifest, "format": 0})
+
+
+# A scaled CTM, a Tm and a chain of two Td and a TD: units 1, 2 and 24; -1.50
+# has a trailing zero, which Decimal equality would not see
+LAYOUT = (
+    b"q 2 0 0 2 10 20.5 cm BT /F1 1 Tf 12 0 0 12 100 600 Tm (a) Tj "
+    b"0 -1.50 Td (b) Tj 3 -1.25 Td (c) Tj 0 -2 TD (d) Tj ET Q"
+)
+
+
+def test_signal_values_describe_each_value():
+    pdf = make_pdf([LAYOUT])
+    values = signal.signal_values(pdf)
+    assert [v.index for v in values] == list(range(9))
+    assert [(v.operator, v.position) for v in values] == [
+        ("cm", 4),
+        ("cm", 5),
+        ("Tm", 4),
+        ("Tm", 5),
+        ("Td", 0),
+        ("Td", 1),
+        ("Td", 0),
+        ("Td", 1),
+        ("TD", 0),
+    ]
+    assert [v.k for v in values] == pytest.approx([1, 1, 2, 2] + [24] * 5)
+    assert [v.prev for v in values] == [None] * 6 + [4, 5, 6]
+    # Integers are normalized to Decimal too
+    assert [v.written for v in values] == [
+        Decimal(x)
+        for x in ("10", "20.5", "100", "600", "0", "-1.50", "3", "-1.25", "0")
+    ]
+    assert all(isinstance(v.written, Decimal) for v in values)
+    assert [v.value for v in values] == [float(v.written) for v in values]
+    assert [v.point for v in values] == signal.read(pdf).positions
+    assert [v.point for v in values] == pytest.approx(
+        [10, 20.5, 200, 1200, 0, -36, 72, -66, 72]
+    )
+
+
+def test_rewrite_signal_with_none_keeps_the_signal():
+    pdf = make_pdf([LAYOUT])
+    copy = signal.rewrite_signal(pdf, lambda v: None)
+    before, after = signal.signal_values(pdf), signal.signal_values(copy)
+    assert after == before
+    # Every operand keeps its exact text, trailing zeros included
+    assert [str(v.written) for v in after] == [str(v.written) for v in before]
+    assert str(after[5].written) == "-1.50"
+    assert signal.fingerprint(copy) == signal.fingerprint(pdf)
+
+
+def test_rewrite_signal_writes_a_float_with_the_c7_step():
+    """A float is a new operand value in its own unit, written with
+    decimals_for(k) decimals, as inject writes a decrypted value."""
+    pdf = make_pdf([LAYOUT])
+    copy = signal.rewrite_signal(pdf, lambda v: v.value + 0.123456789123)
+    before, after = signal.signal_values(pdf), signal.signal_values(copy)
+    assert signal.fingerprint(copy) == signal.fingerprint(pdf)
+    for v, w in zip(before, after):
+        decimals = signal.decimals_for(v.k)
+        assert -w.written.as_tuple().exponent == decimals
+        assert w.written == signal.format_operand(v.value + 0.123456789123, decimals)
+
+
+def test_rewrite_signal_writes_a_decimal_exactly():
+    """A Decimal is written as given, even beyond the C7 step."""
+    pdf = make_pdf([LAYOUT])
+    exact = Decimal("1.234567890123")
+    copy = signal.rewrite_signal(pdf, lambda v: exact)
+    assert [w.written for w in signal.signal_values(copy)] == [exact] * 9
+
+
+def test_rewrite_signal_changes_only_the_values_fn_replaces():
+    """fn sees the original values, and a value it keeps stays as written; a
+    changed chain link moves the later points of its chain (C8)."""
+    pdf = make_pdf([LAYOUT])
+    seen = []
+
+    def fn(v):
+        seen.append(v)
+        return Decimal("5") if v.index == 6 else None
+
+    copy = signal.rewrite_signal(pdf, fn)
+    before, after = signal.signal_values(pdf), signal.signal_values(copy)
+    assert seen == before
+    assert [w.index for v, w in zip(before, after) if v.written != w.written] == [6]
+    assert after[6].written == Decimal("5")
+    moved = [w.index for v, w in zip(before, after) if v.point != w.point]
+    assert moved == [6, 8]
+    assert after[8].point == pytest.approx(before[8].point + 2 * 24)
+
+
+def test_rewrite_signal_rejects_values_that_are_not_finite():
+    """A NaN or infinity would make the instruction unreadable, so its values
+    would silently drop out of the Signal and shift every later index."""
+    pdf = make_pdf([LAYOUT])
+    for bad in (float("nan"), float("inf"), Decimal("NaN"), Decimal("-Infinity")):
+        with pytest.raises(ValueError, match="Signal value 3: "):
+            signal.rewrite_signal(pdf, lambda v: bad if v.index == 3 else None)

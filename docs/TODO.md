@@ -40,7 +40,6 @@ The tests were split into module tests (DECISIONS.md F6), but not yet reviewed a
 - **Statistical checks:** done (DECISIONS.md F9, see "Completed"); keep new checks to the same rule.
 - **Slow checks:** the slow tier exists (F8); run it, and `evaluation/run.py --quick`, in CI once CI exists.
 - **Real-world PDFs:** the corpus (DECISIONS.md F7) covers nine producers, large operand units included (cairo, k = 8–40); add more as gaps appear ("Middleware coverage gaps").
-- **Private internals:** several tests and X4/X5 use `signal._walk`, `_operands`, `_format`, `_write_back`; consider a small public API for rewriting Signal operands.
 - **A test framework for C++** (Catch2 or GoogleTest), if test cases and filtering are wanted beyond one executable per area.
 
 ### CI (later)
@@ -260,3 +259,10 @@ How (DECISIONS.md F10): `scripts/coverage.py` builds the engine with gcov (`-DLD
 - **Middleware tests added:** each payload and credential parser error by name, and a wrong Syntax key (the hostile-payload paths); unreadable instructions (unmatched `Q`, malformed `cm`/`Td`, a space below `WRITE_STEP`, an inline image); resources inherited from the page tree; a Form XObject drawn at two scales takes its first unit (C5); malformed Signal manifests; a leak equal to the original against two candidates, a leak accusing in two candidate documents, a store without users; the CLI's report forms and `python -m ldw`.
 - **Found:** pikepdf rounded tiny operands on write-back (fixed on `feature/corpus-large-units`, see "Large operand units in the corpus").
 - **Left uncovered, on purpose:** `LoadTagged`'s exception handlers and `AdoptPoly`/`AdoptMatrix`'s structural checks, unreachable through the loaders since A23 (kept as defence in depth, F10); an internal `logic_error`; gcov artifacts (closing braces, `py::arg` lines, which are exception-cleanup paths). `signal._inherited`'s walk up the page tree is never reached because pikepdf copies inherited `/Resources` onto each page when it opens a file; the test checks the behaviour anyway.
+
+### Public Signal API instead of private helpers (2026-10-19, `feature/signal-api`)
+Tests, X4/X5, `evaluation/exposure.py` and `corpus/manifest.py` reached into `signal._walk`, `_operands`, `_positions`, `_format`, `_decimals`, `_write_back` and `_save`. How it was replaced (DECISIONS.md C10):
+- **Reading:** `signal.signal_values(pdf)` returns a frozen `SignalValue` per value in walk order (index, operator, operand position, k, chain link, the written `Decimal`, its float value, the page-point position).
+- **Rewriting:** `signal.rewrite_signal(pdf, fn)` replaces each operand by `fn(value)` (None keeps it; a float is written with the C7 step; a `Decimal` exactly), through the same write step as `split` and `inject`. The leaker of the tests and X4/X5 is now `rewrite_signal(pdf, lambda v: format_operand(v.value, d))`.
+- **C7 helpers:** `_decimals` and `_format` became the public `decimals_for` and `format_operand` (no private aliases).
+- **Checked:** every caller gives the same results as before on all nine corpus documents (`exposure.measure`, the manifest's `describe`, rounding to 0–3 decimals, `split`, `inject`; compared stream by stream, since qpdf's /ID changes with the time), `corpus/manifest.json` regenerates unchanged, and new tests in `test_signal.py` cover the API.

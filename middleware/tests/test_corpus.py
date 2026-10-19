@@ -119,10 +119,6 @@ def test_large_operand_units_shift_by_points_not_units(store):
     of 8-40 pt. Normalized by k (C2), they move by sigma_w in points like the
     values in unscaled spaces, not k times more, and each is written with
     the decimals of its unit (C7)."""
-    import io
-
-    import pikepdf
-
     data = _pdf("cairo-slides")
     payload = encrypt_document(store, data, "cairo-slides.pdf")
     copy = decrypt_document(payload, store.credentials()["carol"])
@@ -130,13 +126,11 @@ def test_large_operand_units_shift_by_points_not_units(store):
         p1 - p0
         for p0, p1 in zip(signal.read(data).positions, signal.read(copy).positions)
     ]
-    with pikepdf.open(io.BytesIO(copy)) as pdf:
-        streams, slots = signal._walk(pdf)
-        for slot in slots:
-            written = signal._operands(streams, slot)[slot.operand]
-            assert -written.as_tuple().exponent <= signal._decimals(slot.k)
-    large = [s for s, slot in zip(shifts, slots) if slot.k > 5]
-    unit = [s for s, slot in zip(shifts, slots) if slot.k == 1]
+    values = signal.signal_values(copy)
+    for v in values:
+        assert -v.written.as_tuple().exponent <= signal.decimals_for(v.k)
+    large = [s for s, v in zip(shifts, values) if v.k > 5]
+    unit = [s for s, v in zip(shifts, values) if v.k == 1]
     assert len(large) > 250 and len(unit) > 40
     # sigma_w = 0.0835 pt at the test parameters (test_client); the window is
     # Z sample-std deviations wide (F9), [0.03, 0.14] pt for the 44 k = 1

@@ -16,7 +16,6 @@ engine. Writes build/evaluation/exposure.json and prints a table.
 
 from __future__ import annotations
 
-import io
 import json
 import random
 import statistics
@@ -24,8 +23,6 @@ import sys
 from collections import Counter
 from decimal import Decimal
 from pathlib import Path
-
-import pikepdf
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -40,10 +37,8 @@ def _on_grid(p: float, step: float) -> bool:
     return abs(p / step - round(p / step)) * step < TOL
 
 
-def _decimals(operand) -> int:
-    if isinstance(operand, Decimal):
-        return max(0, -operand.as_tuple().exponent)
-    return 0
+def _decimals(written: Decimal) -> int:
+    return max(0, -written.as_tuple().exponent)
 
 
 def _axis(operator: str, operand: int) -> str:
@@ -53,14 +48,12 @@ def _axis(operator: str, operand: int) -> str:
 
 
 def measure(pdf_bytes: bytes) -> dict:
-    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
-        streams, slots = signal._walk(pdf)
-        positions = signal._positions(streams, slots)
-        operators = [streams[s.stream].instructions[s.instruction][1] for s in slots]
-        written = [_decimals(signal._operands(streams, s)[s.operand]) for s in slots]
-        operand_values = [float(signal._operands(streams, s)[s.operand]) for s in slots]
-    m = len(slots)
-    axes = [_axis(str(op), s.operand) for op, s in zip(operators, slots)]
+    entries = signal.signal_values(pdf_bytes)
+    positions = [s.point for s in entries]
+    written = [_decimals(s.written) for s in entries]
+    operand_values = [s.value for s in entries]
+    m = len(entries)
+    axes = [_axis(s.operator, s.position) for s in entries]
     whole = [_on_grid(p, 1.0) for p in positions]
     tenth = [_on_grid(p, 0.1) for p in positions]
     xs = Counter(round(p, 4) for p, a in zip(positions, axes) if a == "x")
@@ -69,13 +62,13 @@ def measure(pdf_bytes: bytes) -> dict:
     # most common step of the document
     steps = [
         round(v, 4)
-        for v, a, s in zip(operand_values, axes, slots)
+        for v, a, s in zip(operand_values, axes, entries)
         if a == "y" and s.prev is not None
     ]
     common_step = Counter(steps).most_common(1)[0][0] if steps else None
     constant_step = [
         a == "y" and s.prev is not None and round(v, 4) == common_step
-        for v, a, s in zip(operand_values, axes, slots)
+        for v, a, s in zip(operand_values, axes, entries)
     ]
     predictable = [any(t) for t in zip(tenth, shared_x, constant_step)]
 
@@ -85,9 +78,7 @@ def measure(pdf_bytes: bytes) -> dict:
     rng = random.Random(5)
     noisy = [v + rng.gauss(0, 0.05) for v in values]
     injected = signal.inject(syntax, manifest, noisy)
-    with pikepdf.open(io.BytesIO(injected)) as pdf:
-        streams, slots2 = signal._walk(pdf)
-        ours = [_decimals(signal._operands(streams, s)[s.operand]) for s in slots2]
+    ours = [_decimals(s.written) for s in signal.signal_values(injected)]
 
     def frac(flags):
         return round(sum(flags) / m, 4) if m else None

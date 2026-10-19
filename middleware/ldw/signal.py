@@ -37,6 +37,7 @@ import hashlib
 import io
 import json
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -250,13 +251,17 @@ def _offset(p: float) -> float:
     return OFFSET_STEP * round(p / OFFSET_STEP) if abs(p) > OFFSET_STEP else 0.0
 
 
-def _decimals(k: float) -> int:
+def decimals_for(k: float) -> int:
     """Decimals for an operand with unit k >= WRITE_STEP: the step k * 10^-d is
     the smallest one >= WRITE_STEP (C7)."""
     return math.floor(math.log10(k / WRITE_STEP) + 1e-9)
 
 
-def _format(x: float, decimals: int) -> Decimal:
+def format_operand(x: float, decimals: int) -> Decimal:
+    """x rounded to `decimals` decimals, as the number written into the PDF:
+    no trailing zeros in the fraction, and no "-0". With more decimals than
+    decimals_for(k) it writes finer than the C7 step: only for tests and
+    attack experiments, never for a copy that will be published."""
     text = f"{x:.{decimals}f}"
     if "." in text:  # drop trailing zeros of the fraction only
         text = text.rstrip("0").rstrip(".")
@@ -360,8 +365,8 @@ def inject(syntax_pdf: bytes, manifest: dict, signal: list[float]) -> bytes:
         for slot, p in zip(slots, positions):
             if slot.prev is not None:
                 p -= positions[slot.prev]
-            _operands(streams, slot)[slot.operand] = _format(
-                p / slot.k, _decimals(slot.k)
+            _operands(streams, slot)[slot.operand] = format_operand(
+                p / slot.k, decimals_for(slot.k)
             )
         _write_back(pdf, streams)
         return _save(pdf)
@@ -384,6 +389,81 @@ def count(pdf_bytes: bytes) -> int:
     """Number of Signal values the traversal finds in a PDF."""
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
         return len(_walk(pdf)[1])
+
+
+@dataclass(frozen=True)
+class SignalValue:
+    """One Signal value of a PDF, as the traversal finds it."""
+
+    index: int  # position in the Signal (walk order), 0..M-1
+    operator: str  # "cm", "Tm", "Td" or "TD"
+    position: int  # operand of the instruction: 4, 5 (e, f) or 0, 1 (tx, ty)
+    k: float  # operand unit -> page points (C2)
+    prev: int | None  # previous value of its text-line chain (C8), or None
+    written: Decimal  # the number exactly as written in the file
+    value: float  # the same number as a float, in its own unit
+    point: float  # the value in page points, chains accumulated (C8)
+
+
+def _signal_values(streams: list[_Stream], slots: list[_Slot]) -> list[SignalValue]:
+    out = []
+    for index, (slot, point) in enumerate(zip(slots, _positions(streams, slots))):
+        operand = _operands(streams, slot)[slot.operand]
+        # pikepdf parses reals as Decimal and integers as int
+        written = operand if isinstance(operand, Decimal) else Decimal(operand)
+        operator = str(streams[slot.stream].instructions[slot.instruction][1])
+        out.append(
+            SignalValue(
+                index,
+                operator,
+                slot.operand,
+                slot.k,
+                slot.prev,
+                written,
+                float(written),
+                point,
+            )
+        )
+    return out
+
+
+def signal_values(pdf_bytes: bytes) -> list[SignalValue]:
+    """Every Signal value of a PDF, in walk order. Read-only."""
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        return _signal_values(*_walk(pdf))
+
+
+def rewrite_signal(
+    pdf_bytes: bytes, fn: Callable[[SignalValue], float | Decimal | None]
+) -> bytes:
+    """A copy of the PDF in which each Signal operand is replaced by fn(value).
+
+    fn is called once per value, in walk order, with the values of the
+    original PDF (all computed before any change, so a text-line chain's
+    point does not follow earlier replacements). It returns None to keep the
+    operand, a float for a new operand value in the operand's own unit (not
+    page points), written with the C7 step (decimals_for(k)), or a Decimal,
+    written exactly as given. The copy is written as inject writes a
+    decrypted one, so an attack built on this edits a PDF exactly as the
+    client produces it. A Decimal (or a float formatted finer by the caller)
+    can be written finer than the C7 step: this is for tests and attack
+    experiments, never for a copy that will be published (the client writes
+    through inject). A value that is not finite raises ValueError, since the
+    instruction would become unreadable and drop out of the Signal.
+    """
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        streams, slots = _walk(pdf)
+        for slot, v in zip(slots, _signal_values(streams, slots)):
+            x = fn(v)
+            if x is None:
+                continue
+            if not isinstance(x, Decimal):
+                x = format_operand(float(x), decimals_for(slot.k))
+            if not x.is_finite():
+                raise ValueError(f"Signal value {v.index}: {x} is not finite")
+            _operands(streams, slot)[slot.operand] = x
+        _write_back(pdf, streams)
+        return _save(pdf)
 
 
 def dump_manifest(manifest: dict) -> bytes:

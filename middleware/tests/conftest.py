@@ -118,13 +118,9 @@ def copies(store, payload) -> dict[str, bytes]:
 
 def round_operands(pdf_bytes: bytes, decimals: int = 0) -> bytes:
     """A leaker rewrites every Signal operand with `decimals` decimals."""
-    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
-        streams, slots = signal._walk(pdf)
-        for slot in slots:
-            ops = signal._operands(streams, slot)
-            ops[slot.operand] = signal._format(float(ops[slot.operand]), decimals)
-        signal._write_back(pdf, streams)
-        return signal._save(pdf)
+    return signal.rewrite_signal(
+        pdf_bytes, lambda v: signal.format_operand(v.value, decimals)
+    )
 
 
 def resave_stripped(pdf_bytes: bytes) -> bytes:

@@ -243,19 +243,11 @@ def collusion(
 def _round_operands(pdf_bytes: bytes, decimals: int) -> bytes:
     """An attacker re-saves the PDF with every Signal operand rounded to
     `decimals` decimals of its own unit (what a lower-precision rewrite does)."""
-    import pikepdf
-
     from ldw import signal
 
-    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
-        streams, slots = signal._walk(pdf)
-        for slot in slots:
-            operands = signal._operands(streams, slot)
-            operands[slot.operand] = signal._format(
-                float(operands[slot.operand]), decimals
-            )
-        signal._write_back(pdf, streams)
-        return signal._save(pdf)
+    return signal.rewrite_signal(
+        pdf_bytes, lambda v: signal.format_operand(v.value, decimals)
+    )
 
 
 DOCUMENT = "latex-article"  # corpus/manifest.json
