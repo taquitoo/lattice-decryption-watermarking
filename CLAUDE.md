@@ -30,6 +30,7 @@ uv run ldw --help                          # the command line tool
 cmake -S engine -B build/host && cmake --build build/host -j   # C++: engine, tests, end_to_end (Release by default)
 ctest --test-dir build/host --output-on-failure                # the engine's test executables
 uv run python scripts/coverage.py          # coverage of the engine and middleware (--all: slow tiers too)
+./dev sh scripts/ci.sh fast                # what CI runs on every push (nightly: the slow tiers too)
 ```
 
 - The `.venv` (host) is managed by uv (it has no `pip`); `uv run` uses it without activation. Inside the container `uv` uses `/opt/venv` (`UV_PROJECT_ENVIRONMENT`), never the host's `.venv`.
@@ -65,6 +66,8 @@ CMake notes:
 - OpenFHE's config sets `OpenFHE_*` variables (mixed case); `OPENFHE_*` is empty.
 
 Lint/format runs through pre-commit (`uv run pre-commit run --all-files`; it only sees files git knows about): clang-format for C/C++, ruff and ruff-format for Python, plus whitespace and YAML checks.
+
+CI (GitHub Actions, DECISIONS.md F11): `lint.yml` (pre-commit, every push), `ci.yml` (fast pytest tier, CMake build, `ctest -L fast` in the dev container; every push that touches more than `docs/**` and `*.md`) and `nightly.yml` (slow tiers, `evaluation/run.py --quick`, coverage; 03:00 UTC, only when `main` moved since the last nightly run; reports kept 7 days). The steps live in `scripts/ci.sh`: `./dev sh scripts/ci.sh fast` (or `nightly`) reproduces a run locally. The dev image is built by `.github/actions/dev-image` with its layers in the Actions cache, so OpenFHE is compiled only after a Dockerfile change. Not in CI, run by hand when relevant: the full evaluation (X7 alone ~45 min), `evaluation/scale.py`, the lattice estimator, corpus regeneration.
 
 ## Engine architecture (current code)
 

@@ -1,0 +1,27 @@
+name: Dev image
+description: >
+  Build the dev container (docker/Dockerfile, target dev) as ldw-dev:ci for
+  the runner's user, with its layers kept in the GitHub Actions cache, so
+  OpenFHE is compiled only when the Dockerfile changes (DECISIONS.md F11).
+runs:
+  using: composite
+  steps:
+    - id: user
+      shell: bash
+      run: |
+        echo "uid=$(id -u)" >> "$GITHUB_OUTPUT"
+        echo "gid=$(id -g)" >> "$GITHUB_OUTPUT"
+    - uses: docker/setup-buildx-action@v3
+    - uses: docker/build-push-action@v6
+      with:
+        context: .
+        file: docker/Dockerfile
+        target: dev
+        tags: ldw-dev:ci
+        load: true
+        build-args: |
+          UID=${{ steps.user.outputs.uid }}
+          GID=${{ steps.user.outputs.gid }}
+          JOBS=4
+        cache-from: type=gha,scope=ldw-dev
+        cache-to: type=gha,scope=ldw-dev,mode=max

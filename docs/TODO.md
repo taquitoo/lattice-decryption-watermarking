@@ -38,12 +38,9 @@ Fix (better than Bernstein): condition on what the tracer knows. Given `e1` (the
 The tests were split into module tests (DECISIONS.md F6), but not yet reviewed as a whole. Review them, for example:
 - **Coverage:** measured and the gaps filled (DECISIONS.md F10, see "Completed"); rerun `scripts/coverage.py` after adding code, and read the report rather than the percentage. Branch coverage of the engine (73%) is the weakest number; most of what is left is defence in depth or gcov artifacts.
 - **Statistical checks:** done (DECISIONS.md F9, see "Completed"); keep new checks to the same rule.
-- **Slow checks:** the slow tier exists (F8); run it, and `evaluation/run.py --quick`, in CI once CI exists.
+- **Slow checks:** the slow tier and `evaluation/run.py --quick` run nightly in CI (DECISIONS.md F11).
 - **Real-world PDFs:** the corpus (DECISIONS.md F7) covers nine producers, large operand units included (cairo, k = 8–40); add more as gaps appear ("Middleware coverage gaps").
 - **A test framework for C++** (Catch2 or GoogleTest), if test cases and filtering are wanted beyond one executable per area.
-
-### CI (later)
-Run the fast tiers on every push and the slow tiers nightly, with a published dev image (F1) so CI does not rebuild OpenFHE (see also "Distribution and environment").
 
 ### Small documents: the threshold does not hold (decision for the user)
 Found with the corpus (2026-10-12). For an innocent user, S_j = ⟨w_leak, w_j⟩/‖w_leak‖² is, given w_leak, normal with standard deviation σ_w/‖w_leak‖, and ‖w_leak‖² is σ_w² times a χ² with M degrees of freedom; so S_j·√M is a Student t with M degrees of freedom (under A15's i.i.d. model), not a standard normal, so `AccusationThreshold`'s Gaussian tail underestimates false accusations when M is small. Per innocent user, at z = 6.07 (n = 51, ε = 10⁻⁶): P = 8·10⁻⁶ at M = 16, 4·10⁻⁸ at M = 64, 2·10⁻⁹ at M = 256, against the 6·10⁻¹⁰ the Gaussian gives; the per-trace bound ε/2 = 5·10⁻⁷ is exceeded below M ≈ 100–200. The corpus's image-only scan has M = 2: an innocent score exceeds the threshold about 1.5% of the time (simulated), while the leaker (score ≈ 1, threshold ≈ 4) can never be accused. Options to decide:
@@ -122,7 +119,7 @@ Tracing evidence rests on secrets only the broadcaster holds (the master key, ev
 
 ### Distribution and environment (later)
 - **Portable wheels:** build manylinux wheels (cibuildwheel, or auditwheel on the `build` stage) so `ldw-engine` installs with pip on any Linux, not only Ubuntu 22.04-compatible systems.
-- **CI:** build the Docker image and run CTest and pytest inside it on every push.
+- **CI for releases:** build the runtime image and the wheels in CI once releases exist (the tests already run there, DECISIONS.md F11).
 - **Base image upgrade:** move from Ubuntu 22.04 / Python 3.10 / GCC 11 to 24.04 / 3.12 / GCC 13 as a separate step, re-checking warnings, timings and the calibrated Δ (DECISIONS.md F3).
 - **Editor containers for collaborators:** a `.devcontainer/devcontainer.json` (VS Code, JetBrains) built from the `dev` stage, if someone needs it (F1).
 
@@ -266,3 +263,6 @@ Tests, X4/X5, `evaluation/exposure.py` and `corpus/manifest.py` reached into `si
 - **Rewriting:** `signal.rewrite_signal(pdf, fn)` replaces each operand by `fn(value)` (None keeps it; a float is written with the C7 step; a `Decimal` exactly), through the same write step as `split` and `inject`. The leaker of the tests and X4/X5 is now `rewrite_signal(pdf, lambda v: format_operand(v.value, d))`.
 - **C7 helpers:** `_decimals` and `_format` became the public `decimals_for` and `format_operand` (no private aliases).
 - **Checked:** every caller gives the same results as before on all nine corpus documents (`exposure.measure`, the manifest's `describe`, rounding to 0–3 decimals, `split`, `inject`; compared stream by stream, since qpdf's /ID changes with the time), `corpus/manifest.json` regenerates unchanged, and new tests in `test_signal.py` cover the API.
+
+### Continuous integration (2026-10-19, `feature/ci`)
+How (DECISIONS.md F11): three GitHub Actions workflows. `lint.yml` runs the pre-commit hooks on every push; `ci.yml` runs pytest's fast tier, the CMake build and `ctest -L fast` in the dev container on every push that touches more than documentation; `nightly.yml` runs the slow tiers, `evaluation/run.py --quick` and `scripts/coverage.py` at 03:00 UTC when `main` has moved since the last nightly run, and keeps the reports for 7 days. The dev image is built by a composite action (`.github/actions/dev-image`) with its layers in the GitHub Actions cache, so OpenFHE is compiled only after a Dockerfile change. `scripts/ci.sh fast|nightly` holds the steps, so `./dev sh scripts/ci.sh fast` reproduces a CI run locally.

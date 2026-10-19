@@ -1,0 +1,60 @@
+# The slow tiers, the quick evaluation run and coverage, at night, only when
+# main has commits that no earlier nightly run tested (DECISIONS.md F11).
+# "Run workflow" on the Actions page runs it at once, whatever changed.
+name: Nightly
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != schedule ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          last=$(gh api "repos/${{ github.repository }}/actions/workflows/nightly.yml/runs?branch=main&status=completed&per_page=1" \
+                 --jq '.workflow_runs[0].head_sha // ""')
+          if [ "$last" = "${{ github.sha }}" ]; then
+            echo "main is still at the last nightly run's commit: nothing to test"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  slow:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dev-image
+      - name: Slow tiers, quick evaluation and coverage
+        run: docker run --rm -v "$PWD:$PWD" -w "$PWD" ldw-dev:ci sh scripts/ci.sh nightly
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-reports
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            build/coverage/engine.txt
+            build/coverage/engine*.html
+            build/coverage/python.txt
+            build/coverage/python-html/
+            build/evaluation/*-quick.json

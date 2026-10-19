@@ -1,0 +1,28 @@
+# Fast tests on every push that touches more than documentation
+# (DECISIONS.md F11): pytest's fast tier and the fast CTest areas, inside the
+# dev container. The first run after a Dockerfile change compiles OpenFHE.
+name: CI
+
+on:
+  push:
+    paths-ignore: ["docs/**", "**/*.md"]
+  pull_request:
+    paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dev-image
+      - name: Fast tier
+        run: docker run --rm -v "$PWD:$PWD" -w "$PWD" ldw-dev:ci sh scripts/ci.sh fast

@@ -300,7 +300,7 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Why:** A tidy root that shows only what a newcomer needs (README, LICENSE, CLAUDE.md, the uv workspace files, `dev`, and five directories). CMake is still required, because scikit-build-core drives CMake rather than replacing it, but nothing needed four files: the root and examples CMakeLists existed only to add the examples, which belong to the engine. One `build/` makes cleaning `rm -rf build`.
 - **`evaluation/` (2026-10-07):** the experiment scripts (G1) and the security estimate (A22) are a sixth top-level directory: they are neither part of a package nor documentation.
 - **`corpus/` (2026-10-12):** the test corpus (F7), a seventh: real PDFs with their sources, generator and manifest, shared by the tests and the evaluation.
-- **`scripts/` (2026-10-17):** developer tools that are neither tests nor experiments, an eighth; for now only the coverage run (F10).
+- **`scripts/` (2026-10-17):** developer tools that are neither tests nor experiments, an eighth: the coverage run (F10) and the CI steps (`ci.sh`, F11). `.github/` holds the CI workflows (F11).
 - **What stays at the root, and why:** `pyproject.toml` and `uv.lock` (uv finds the workspace there), `README.md`, `LICENSE`, `CLAUDE.md` (expected there by people and tools), `.syntastic_cpp_config` (syntastic searches the edited file's parent directories), and the git/pre-commit dotfiles.
 - **Alternatives:** Keeping a root `CMakeLists.txt` for a `cmake -S .` build (one more file for no gain). Container files at the root (six files of clutter). A separate build directory per tool (three ignored directories in different places).
 
@@ -334,6 +334,16 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Alternatives:** A CMake `coverage` target (cannot run pytest against the instrumented module without the same launcher). Rebuilding the editable wheel with coverage flags (it would replace the venv's module for every later run). llvm-cov (the project builds with GCC). Codecov or a CI gate (no CI yet; TODO.md "CI").
 
 ---
+
+### F11. CI on GitHub Actions, in the dev container, with a nightly run only after new commits *(2026-10-19)*
+- **Decision:** Three workflows in `.github/workflows/`, each running the same steps as `scripts/ci.sh` (so `./dev sh scripts/ci.sh fast|nightly` reproduces CI locally):
+  - `lint.yml`, every push and pull request: `pre-commit run --all-files` (`pre-commit/action`).
+  - `ci.yml`, every push and pull request that touches more than `docs/**` and `*.md`: in the dev container, pytest's fast tier, the CMake build (tests and `end_to_end`), `ctest -L fast`. A newer push to the same branch cancels a running one.
+  - `nightly.yml`, at 03:00 UTC and on demand ("Run workflow"): pytest's slow tier, `ctest -L slow`, `evaluation/run.py --quick` and `scripts/coverage.py`, whose reports (and the quick evaluation's JSON) are kept 7 days as a run artifact. A scheduled run first asks the Actions API for the last completed nightly run on `main` and stops if `main` has not moved since (manual runs always run).
+  - The dev image (F1) is built by `.github/actions/dev-image` for the runner's user id, with Buildx layers in the GitHub Actions cache (`type=gha`, `mode=max`): OpenFHE is compiled (about 30–40 min on the 2-core runners) only when the Dockerfile changes, and a normal run restores the image in a minute or two.
+- **Why:** The tests ran only when someone remembered, on the host or in the container, and the coming threshold and written-precision changes are exactly where regressions are silent (wrong accusations, a leaked key). The container is the reference environment (F1), so CI uses it. The slow tiers take minutes and change rarely, so they run nightly, and only when there is something new to test (the user's request: no use rerunning an unchanged `main`). The repository is private on GitHub's Free plan: about 2,000 Actions minutes a month; at ~10 min per push and ~15 min per nightly run, 1–3 pushes a day stay around 900–1,400 minutes.
+- **Not in CI (manual, recommended when relevant):** the full evaluation (X1–X7; X7 alone about 45 min), `evaluation/scale.py` (5,000 users, ~10 GB), the lattice estimator (SageMath image), corpus regeneration (2.5 GB image), the runtime image and wheels (TODO.md, "Distribution and environment").
+- **Alternatives:** Publishing the dev image to GitHub's container registry (over 1 GB; a private repository's free package storage is about 500 MB). Running on the bare runner with OpenFHE installed from an `actions/cache` tarball (faster, but not the reference environment). A nightly run every night (wastes minutes on an unchanged `main`). Requiring CI before merging (branch protection is not available for private repositories on the Free plan; the workflow reports and emails instead).
 
 ## G. Evaluation
 
