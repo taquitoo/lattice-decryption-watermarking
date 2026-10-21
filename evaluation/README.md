@@ -3,8 +3,8 @@
 Experiments that measure tracing against the paper's §6 bounds, at production parameters (N = 2^15, σ_w = 0.05 pt), through the `ldw_engine` and `ldw` Python APIs. The results and their discussion are in [docs/EVALUATION.md](../docs/EVALUATION.md); design choices are in docs/DECISIONS.md (G1, G2).
 
 ```bash
-uv run python evaluation/run.py              # all experiments (~11 min at production parameters)
-uv run python evaluation/run.py --quick      # small sizes, ~10 s: a smoke test
+uv run python evaluation/run.py              # X1-X6 (~20 min at production parameters)
+uv run python evaluation/run.py --quick      # small sizes, ~20 s: a smoke test
 uv run python evaluation/run.py --only X2    # one experiment
 uv run python evaluation/figures.py          # docs/evaluation/*.png from the results
 ```

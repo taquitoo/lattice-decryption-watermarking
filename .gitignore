@@ -13,3 +13,6 @@ dist/
 
 # Personal mounts for the dev container (see docker/compose.override.example.yaml)
 docker/compose.override.yaml
+
+# Claude Code personal settings
+.claude/settings.local.json

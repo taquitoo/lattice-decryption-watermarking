@@ -145,6 +145,7 @@ Evaluate how well current AI models can spot and remove the watermark. Can they 
 
 ### Distribution and environment (later)
 - **Portable wheels:** build manylinux wheels (cibuildwheel, or auditwheel on the `build` stage) so `ldw-engine` installs with pip on any Linux, not only Ubuntu 22.04-compatible systems.
+- **CI upkeep (noticed 2026-10-19 on the first nightly run):** GitHub forces the actions still built for Node.js 20 (`actions/checkout@v4`, `actions/upload-artifact@v4`, `docker/setup-buildx-action@v3`, `docker/build-push-action@v6`) to run on Node.js 24; move them to their Node 24 releases when available. `ubuntu-latest` migrates to Ubuntu 26 from 2026-10-19: the tests run in the dev container, so only `lint.yml` (`setup-python` 3.10) depends on it; pin `ubuntu-24.04` if it breaks.
 - **CI for releases:** build the runtime image and the wheels in CI once releases exist (the tests already run there, DECISIONS.md F11).
 - **Base image upgrade:** move from Ubuntu 22.04 / Python 3.10 / GCC 11 to 24.04 / 3.12 / GCC 13 as a separate step, re-checking warnings, timings and the calibrated Δ (DECISIONS.md F3).
 - **Editor containers for collaborators:** a `.devcontainer/devcontainer.json` (VS Code, JetBrains) built from the `dev` stage, if someone needs it (F1).
