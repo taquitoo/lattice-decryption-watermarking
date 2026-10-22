@@ -1,5 +1,7 @@
 """ldw_engine: opaque objects with bytes I/O, errors as ValueError."""
 
+import math
+
 import pytest
 
 from ldw_engine import (
@@ -108,11 +110,26 @@ def test_trace_scores(keys):
     ct, record = engine.encrypt_signal(pk, values)
     leaked = engine.decrypt_signal(users[1], ct)
     scores = engine.trace_scores(leaked, record, users, msk)
-    tau = Engine.accusation_threshold(len(values), len(users), 1e-6, 1)
+    # The per-trace threshold (A15): an innocent user is accused with
+    # probability at most epsilon = 1e-7 (F9)
+    tau = engine.trace_threshold(leaked, record, len(users), 1e-7)
     assert [s > tau for s in scores] == [False, True, False]
-    assert engine.accusation_threshold(len(values), len(users), 1e-6, 1) == tau
-    with pytest.raises(ValueError):
-        Engine.accusation_threshold(len(values), len(users), 1e-6, 0)
+    deviation = engine.trace_deviation(leaked, record)
+    assert tau == pytest.approx(deviation * (2 * math.log(len(users) / 1e-7)) ** 0.5)
+    assert engine.offset_sigma > 0
+    # The a-priori estimate is close to it for a clean leak (within 25%, as
+    # in test_tracing)
+    estimate = engine.accusation_threshold(len(values), len(users), 1e-7, 1)
+    assert estimate == pytest.approx(tau, rel=0.25)
+    for bad in (
+        lambda: engine.trace_threshold(leaked, record, 0, 1e-6),
+        lambda: engine.trace_threshold(leaked, record, 3, 1.0),
+        lambda: engine.trace_deviation(leaked[:-1], record),
+        lambda: engine.trace_deviation([0.0] * len(values), record),
+        lambda: engine.accusation_threshold(len(values), len(users), 1e-6, 0),
+    ):
+        with pytest.raises(ValueError):
+            bad()
 
 
 def test_bad_blobs_and_objects_raise(keys, signal):

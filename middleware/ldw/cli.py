@@ -66,24 +66,31 @@ def _decrypt(args) -> None:
     print(f"Decrypted PDF written to {args.output}")
 
 
+_UNTRACEABLE = (
+    "This leak cannot accuse anyone: every threshold is at least 1, the score "
+    "of a single leaker (too few values, or too much noise added to the copy)."
+)
+
+
 def _trace(args) -> None:
     result = trace_document(
         Store(args.store),
         Path(args.pdf).read_bytes(),
         doc_id=args.doc_id,
         epsilon=args.epsilon,
-        c_max=args.c_max,
+    )
+    bound = (
+        f"P[any innocent user accused] <= {args.epsilon}, whatever the " "leakers did"
     )
     if isinstance(result, NoAccusation):
         print(
             f"The file's structure matches {len(result.candidates)} stored "
             f"documents ({', '.join(result.candidates)}); traced against each."
         )
-        print(
-            f"P[any innocent user accused] <= {args.epsilon} "
-            f"for coalitions of up to {args.c_max} users"
-        )
+        print(bound)
         print("No user accused.")
+        if all(r.untraceable for r in result.results.values()):
+            print(_UNTRACEABLE)
         return
     print(f"Document {result.doc_id}, {result.coordinates} layout values")
     if len(result.candidates) > 1:
@@ -91,10 +98,7 @@ def _trace(args) -> None:
             f"(the structure matches {len(result.candidates)} stored documents; "
             "this is the one whose records produce an accusation)"
         )
-    print(
-        f"P[any innocent user accused] <= {args.epsilon} "
-        f"for coalitions of up to {args.c_max} users"
-    )
+    print(bound)
     if result.operand_scores is None:
         print(f"  {'user':<20} {'score':>8}  (threshold {result.threshold:.4f})")
         for user, score in sorted(result.scores.items(), key=lambda x: -x[1]):
@@ -114,6 +118,8 @@ def _trace(args) -> None:
             )
     if not result.accused:
         print("No user accused.")
+    if result.untraceable:
+        print(_UNTRACEABLE)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -172,9 +178,6 @@ def main(argv: list[str] | None = None) -> int:
         type=float,
         default=1e-6,
         help="bound on the probability of accusing an innocent user",
-    )
-    p.add_argument(
-        "--c-max", type=int, default=1, help="largest coalition size to detect"
     )
     p.set_defaults(func=_trace)
 

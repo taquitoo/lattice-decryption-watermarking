@@ -63,37 +63,39 @@ def trace(
     c_max: int = 1,
     epsilon: float = EPSILON,
 ) -> dict:
-    """Scores and the accusation threshold (A15) for one leak, with coalitions
-    of up to c_max users assumed."""
+    """Scores and the per-trace accusation threshold (A15) for one leak.
+
+    "threshold" is what accuses: the engine's per-trace bound, which needs no
+    coalition size. "estimate" is the a-priori AccusationThreshold for
+    coalitions of up to c_max users, kept to compare with the predictions."""
     engine = pop.engine
+    n = len(users)
     scores = engine.trace_scores(w_leak, record, users, pop.master_key)
+    deviation = engine.trace_deviation(w_leak, record)
     return {
         "scores": scores,
-        "threshold": engine.accusation_threshold(
-            len(w_leak), len(users), epsilon, c_max
-        ),
+        "deviation": deviation,
+        "threshold": deviation * math.sqrt(z_squared(n, epsilon)),
+        "estimate": engine.accusation_threshold(len(w_leak), n, epsilon, c_max),
     }
 
 
 def z_squared(n: int, epsilon: float = EPSILON) -> float:
-    """z^2 of AccusationThreshold's union bound over n users (A15)."""
-    return 2 * math.log(2 * n / epsilon)
+    """z^2 of the one-sided union bound over n users (A15): 2 ln(n / epsilon)."""
+    return 2 * math.log(n / epsilon)
 
 
 def innocent_std(M: int, width: int, c: int = 1, noise_var: float = 0.0) -> float:
     """Measured model of an innocent score's standard deviation, for a leak
     that averages c copies and adds independent noise of variance noise_var
     (pt^2): sigma * sqrt((sigma^2 (1 + 1/l) / c + v) / M) / (sigma^2 / c + v).
-    AccusationThreshold assumes sqrt(c / M), the case v = 0 without 1 + 1/l."""
+    It is also the expected per-trace TraceDeviation of such a leak (A15), so
+    the per-trace threshold is about z times it; AccusationThreshold is the
+    case v = 0."""
     s2 = SIGMA_W**2 / c
     return (
         SIGMA_W * math.sqrt(((1 + 1 / width) * s2 + noise_var) / M) / (s2 + noise_var)
     )
-
-
-def innocent_tail(threshold: float, std: float) -> float:
-    """P(an innocent score > threshold) for a centered Gaussian of std `std`."""
-    return 0.5 * math.erfc(threshold / (std * math.sqrt(2)))
 
 
 def guilty_mean(c: int = 1, noise_var: float = 0.0) -> float:
@@ -107,20 +109,31 @@ def delta_paper(M: int) -> float:
     return SIGMA_W * math.sqrt(12 * M)
 
 
-def delta_corrected(M: int, n: int, epsilon: float = EPSILON) -> float:
+def delta_per_trace(M: int, n: int, width: int, epsilon: float = EPSILON) -> float:
     """The quantization step where the leaker's expected score
-    sigma_w^2 / (sigma_w^2 + delta^2 / 12) meets the threshold
-    tau = z / sqrt(M) (c_max = 1): delta = sigma_w sqrt(12 (1/tau - 1))."""
-    tau = math.sqrt(z_squared(n, epsilon) / M)
+    sigma_w^2 / (sigma_w^2 + v), v = delta^2 / 12, meets the per-trace
+    threshold z * innocent_std(M, width, 1, v), which narrows with the noise:
+    delta = sigma_w sqrt(12 (M / z^2 - (1 + 1/l)))."""
+    excess = M / z_squared(n, epsilon) - (1 + 1 / width)
+    return SIGMA_W * math.sqrt(12 * max(excess, 0))
+
+
+def delta_fixed(M: int, n: int, width: int, epsilon: float = EPSILON) -> float:
+    """The same step against a threshold fixed before the leak (the a-priori
+    AccusationThreshold, tau = z sqrt((1 + 1/l) / M)), which does not narrow
+    with the noise: delta = sigma_w sqrt(12 (1/tau - 1)). What tracing gave
+    before A15 was revised (2026-10-22), for comparison."""
+    tau = math.sqrt(z_squared(n, epsilon) * (1 + 1 / width) / M)
     return SIGMA_W * math.sqrt(12 * max(1 / tau - 1, 0))
 
 
-def c_star(M: int, n: int, epsilon: float = EPSILON) -> float:
+def c_star(M: int, n: int, width: int, epsilon: float = EPSILON) -> float:
     """The coalition size where members' expected score (1) meets the
-    threshold for c_max = c, z sqrt(c / M): c = M / z^2, about half the
-    members caught. Eq 27 with A15's constant C_B = sqrt(2) and without its
-    margin factor 4 (which asks for every member)."""
-    return M / z_squared(n, epsilon)
+    threshold for a c-copy average, z sqrt((1 + 1/l) c / M) (per trace and
+    a priori alike): c = M / (z^2 (1 + 1/l)), about half the members caught.
+    Eq 27 with C_B = sqrt(2 (1 + 1/l)) and without its margin factor 4
+    (which asks for every member)."""
+    return M / (z_squared(n, epsilon) * (1 + 1 / width))
 
 
 def corpus_pdf(name: str) -> bytes:

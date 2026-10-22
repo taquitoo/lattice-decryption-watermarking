@@ -13,7 +13,7 @@ import pymupdf
 import pytest
 
 from ldw import decrypt_document, encrypt_document, signal, trace_document
-from stat_bounds import Z, rel_std_of_std, slot_kurtosis
+from stat_bounds import CHECK_FAILURE, Z, rel_std_of_std, slot_kurtosis
 
 CORPUS = Path(__file__).resolve().parents[2] / "corpus"
 MANIFEST = json.loads((CORPUS / "manifest.json").read_text())
@@ -109,9 +109,22 @@ def test_a_leaked_copy_is_traced_to_its_user(store, name):
     payload = encrypt_document(store, data, f"{name}.pdf")
     copy = decrypt_document(payload, store.credentials()["bob"])
     assert _text(copy) == _text(data)
-    result = trace_document(store, copy)
+    # An innocent user is accused with probability at most epsilon (A15, F9).
+    # The leaker scores 1 up to e_sys / Delta (deterministic), so it is accused
+    # exactly when a threshold is below 1: small documents (lualatex-a0,
+    # M = 56) can sit near 1, so that is asserted as an identity, and every
+    # document with at least 200 values must be traceable (there tau is about
+    # 6.1 sqrt(1.125 / M) < 0.46, and D's relative std, about sqrt(3.3 / M) <
+    # 13%, keeps it below 1 by more than 5 std)
+    result = trace_document(store, copy, epsilon=CHECK_FAILURE)
     assert result.doc_id == payload.doc_id.hex
-    assert result.accused == ["bob"]
+    assert set(result.accused) <= {"bob"}
+    thresholds = [result.threshold]
+    if result.operand_threshold is not None:
+        thresholds.append(result.operand_threshold)
+    assert ("bob" in result.accused) == (min(thresholds) < 1)
+    if DOCUMENTS[name]["signal_count"] >= 200:
+        assert result.accused == ["bob"]
 
 
 def test_large_operand_units_shift_by_points_not_units(store):
@@ -166,14 +179,15 @@ def test_the_same_form_xobject_is_drawn_more_than_once():
 def test_an_image_only_scan_has_nothing_to_trace(store):
     """A scanned page carries only the image's placement (2 values): it can be
     encrypted, but the threshold is far above 1, so the leaker (score ~1) can
-    never be accused. Innocent users can be: with M = 2 an innocent score is
-    a heavy-tailed ratio (S_j sqrt(M) ~ Student t with M degrees of freedom),
-    above the threshold about 1.5% of the time instead of ~1e-7, so nothing
-    is asserted about them (TODO.md, "Small documents")."""
+    never be accused, and the trace says so. The per-trace threshold holds
+    for any number of values (A15), so an innocent user is accused with
+    probability at most epsilon = CHECK_FAILURE (F9). (With the a-priori
+    Gaussian threshold, an innocent score crossed it about 1.5% of the time
+    here.)"""
     data = _pdf("scan")
     assert DOCUMENTS["scan"]["signal_count"] == 2
     payload = encrypt_document(store, data, "scan.pdf")
     copy = decrypt_document(payload, store.credentials()["bob"])
-    result = trace_document(store, copy)
-    assert result.threshold > 1
-    assert "bob" not in result.accused
+    result = trace_document(store, copy, epsilon=CHECK_FAILURE)
+    assert result.threshold > 1 and result.untraceable
+    assert result.accused == []

@@ -150,6 +150,17 @@ public:
                                 Use(msk, "master_key"));
   }
 
+  double TraceDeviation(const std::vector<double> &residual,
+                        const SignalRecord &record) const {
+    return m_engine.TraceDeviation(residual, Use(record, "record"));
+  }
+
+  double TraceThreshold(const std::vector<double> &residual,
+                        const SignalRecord &record, size_t n,
+                        double epsilon) const {
+    return m_engine.TraceThreshold(residual, Use(record, "record"), n, epsilon);
+  }
+
   // Hardened loaders (DECISIONS.md A17)
   PublicKey LoadPublicKey(const std::string &b) const {
     return Wrap(m_engine.DeserializePublicKey(b));
@@ -343,12 +354,53 @@ PYBIND11_MODULE(_native, m) {
            "    master_key: the MasterKey.\n\n"
            "Returns:\n"
            "    list[float], one score per user key.")
-      .def_static(
-          "accusation_threshold", &ldw::CryptoEngine::AccusationThreshold,
+      .def("trace_deviation", &PyEngine::TraceDeviation, py::arg("residual"),
+           py::arg("record"),
+           "Sub-Gaussian parameter D of an innocent user's "
+           "trace_scores(residual, ...) (DECISIONS.md A15): given the record "
+           "and the residual, an innocent score is linear in that user's "
+           "offset, so P(S_j >= t) <= exp(-t^2 / (2 D^2)), whatever the "
+           "leakers did, provided OpenFHE's sampler meets its specification "
+           "(offset_sigma). It holds for any residual vector, so scores of a "
+           "transformed residual rescaled by a factor have D rescaled by the "
+           "same factor.\n\n"
+           "Args:\n"
+           "    residual: the vector passed to trace_scores (record.length "
+           "floats, not all zero).\n"
+           "    record: the SignalRecord of the leaked signal.\n\n"
+           "Returns:\n"
+           "    float, D = offset_sigma * ||L^T residual|| / "
+           "<residual, residual>.\n\n"
+           "Raises:\n"
+           "    ValueError: the residual has the wrong length or is zero.")
+      .def("trace_threshold", &PyEngine::TraceThreshold, py::arg("residual"),
+           py::arg("record"), py::arg("n"), py::arg("epsilon"),
+           "Per-trace accusation threshold (DECISIONS.md A15): accuse user j "
+           "if trace_scores(residual, ...)[j] exceeds "
+           "trace_deviation(residual, record) * sqrt(2 ln(n / epsilon)). The "
+           "probability of accusing any of n innocent users is then at most "
+           "epsilon, for any leak or coalition.\n\n"
+           "Args:\n"
+           "    residual: the vector passed to trace_scores.\n"
+           "    record: the SignalRecord of the leaked signal.\n"
+           "    n: number of users scored.\n"
+           "    epsilon: bound on the probability of accusing any innocent "
+           "user, in (0, 1).\n\n"
+           "Raises:\n"
+           "    ValueError: as trace_deviation, or n is 0, or epsilon is "
+           "outside (0, 1).")
+      .def(
+          "accusation_threshold",
+          [](const PyEngine &self, size_t M, size_t n, double epsilon,
+             size_t cMax) {
+            return self.Get().AccusationThreshold(M, n, epsilon, cMax);
+          },
           py::arg("M"), py::arg("n"), py::arg("epsilon"), py::arg("c_max"),
-          "Score above which trace_scores accuses a user: "
-          "sqrt(2 ln(2n / epsilon)) * sqrt(c_max / M), a Gaussian tail with "
-          "a union bound over n users (DECISIONS.md A15).\n\n"
+          "A-priori estimate of trace_threshold before any leak, for "
+          "planning (DECISIONS.md A15): "
+          "sqrt(2 ln(n / epsilon)) * sqrt((1 + 1/l) * c_max / M) for a "
+          "coalition of up to c_max users averaging their copies. A Gaussian "
+          "approximation, not a bound: accuse with trace_threshold.\n\n"
           "Args:\n"
           "    M: number of values in the signal.\n"
           "    n: number of users scored.\n"
@@ -398,6 +450,12 @@ PYBIND11_MODULE(_native, m) {
       .def_property_readonly(
           "width", [](const PyEngine &e) { return e.Get().Width(); },
           "Width l of a, c0, s, s_i and e1 (gadget digits + 2).")
+      .def_property_readonly(
+          "offset_sigma",
+          [](const PyEngine &e) { return e.Get().OffsetSigma(); },
+          "Standard deviation of every coefficient of a user offset g_i "
+          "(GaussSamp's spectral bound): the parameter trace_deviation rests "
+          "on (DECISIONS.md A15).")
       .def_property_readonly(
           "max_abs_value",
           [](const PyEngine &e) { return e.Get().MaxAbsValue(); },

@@ -6,20 +6,20 @@ Who the system protects against, what it trusts, and what it does not try to do.
 
 - **Broadcaster (also the tracer).** Runs Setup, issues credentials, encrypts documents and traces leaks. Holds the store (D6).
 - **Recipients.** Each holds one credential: their user key `s_i = s + g_i` and the broadcaster's verification key (D9). Every recipient receives the same signed payload. Recipients are not trusted: any of them may leak.
-- **Leakers and coalitions.** One recipient, or up to `c_max` of them working together, who publish a document derived from their decrypted copies.
+- **Leakers and coalitions.** One recipient, or any number of them working together, who publish a document derived from their decrypted copies.
 - **Outsiders.** Anyone else. They see payloads and leaked copies, never credentials or the store.
 
 ## What the system guarantees
 
 1. **Confidentiality.** Only recipients can read a document (the key part `c_key` and the Syntax under AES-GCM, §5).
-2. **Traceability.** A leak derived from one recipient's copy identifies that recipient; a leak averaged from at most `c_max` copies identifies its members (§6, A14). Guilty members are caught for certain only up to c ≤ c*/4 (A14).
-3. **No false accusation.** An innocent recipient is accused with probability at most ε per trace (A15). Known gaps: small documents and concentrated residuals (TODO.md); a per-trace bound is pending.
+2. **Traceability.** A leak derived from one recipient's copy identifies that recipient; a leak averaged from c copies identifies its members while c is small enough for the document: all of them up to about c*/4 = M/(8(1 + 1/ℓ) ln(n/ε)), about half at c*, at least one below c* (A14). A leak too small or too noisy to accuse even a single leaker is reported as such (A15, `untraceable`).
+3. **No false accusation.** Any innocent recipient is accused with probability at most ε per trace, whatever the leakers did (any coalition size, noise, rounding, any number of values): the threshold is a bound computed for each leak (A15, revised 2026-10-22). It assumes the key sampler meets its specification (see the trust assumptions).
 4. **Key secrecy.** A recipient's key stays secret even when their decrypted copies are published, because copies are written at a bounded precision (C7) and the client decrypts only payloads signed by the broadcaster (D8).
 
 ## What a leaker can do (in scope)
 
 - Perturb their copy: round coordinates (to any number of decimals or a grid), add noise, re-save the PDF.
-- Average copies with other recipients (up to `c_max`).
+- Average copies with other recipients (any number; large coalitions escape, A14, but cannot get an innocent user accused).
 - Craft or alter payloads and offer them to other recipients: rejected by the signature check, which runs before any lattice decryption (D8).
 
 ## Trust assumptions
@@ -37,6 +37,7 @@ Who the system protects against, what it trusts, and what it does not try to do.
 
   The store's directories are 0700, and a store writable by group or others is refused (D6). **Backups and copies of the store are as sensitive as the store.** Only `public.key` and `signing.key` are needed to encrypt; the master key and the user keys are needed only to add users and to trace, yet today all of them live in the same online directory. The study of 2026-10-19 lists what this exposes and the planned fixes (TODO.md, "Store security").
 - **Credentials reach users over a confidential, authenticated channel.** A credential is a bearer secret: whoever holds it reads that user's documents and leaks in their name.
+- **OpenFHE's key sampler meets its specification.** Guarantee 3 rests on every user offset g_i being a discrete Gaussian on the lattice {g : ⟨a, g⟩ = 0} with the spread `OffsetSigma()` (OpenFHE's `SPECTRAL_BOUND`), up to a small statistical distance (MP12). This is checked by measurement, not proven for OpenFHE's code: offset spread within 0.1–1.4% of the assumption, innocent scores matching the bound (A15). `test_tracing` checks the spread on every CI run. A sampler whose spread exceeds `OffsetSigma` by 1 + δ raises the real ε by about (n/ε)^(2δ). Key-generation changes must preserve it.
 - **Clients follow the protocol.** They verify the signature before decrypting (D8) and publish coordinates only as `inject` writes them (C7); the raw decrypted doubles must never be published.
 
 ## Out of scope

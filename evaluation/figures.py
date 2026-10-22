@@ -117,7 +117,8 @@ def quantization() -> None:
             ax.plot(xs, ys, marker="o", color=SERIES[i], label=labels[attack])
         ax.axhline(1, color=INK_2, linestyle="--", linewidth=1.5, label="threshold")
         for value, text in (
-            (info["delta_corrected"], "δ* corrected"),
+            (info["delta_fixed"], "δ* fixed τ"),
+            (info["delta_per_trace"], "δ* per trace"),
             (info["delta_paper"], "δ* Eq 9"),
         ):
             ax.axvline(value, color=MUTED, linewidth=1)
@@ -143,15 +144,15 @@ def collusion() -> None:
         xs, caught = _mean_by(sub, "c", "caught")
         ax.plot(xs, caught, marker="o", color=SERIES[i], label=f"M = {M:,}: members")
         for r in sub:
-            r["false_rate_c1"] = r["false_accusations_c1"] / data["innocents"]
-        _, false_c1 = _mean_by(sub, "c", "false_rate_c1")
+            r["false_rate"] = r["false_accusations"] / data["innocents"]
+        _, false = _mean_by(sub, "c", "false_rate")
         ax.plot(
             xs,
-            false_c1,
+            false,
             color=SERIES[i],
             linestyle="--",
             linewidth=1.5,
-            label=f"M = {M:,}: innocents, if c_max = 1",
+            label=f"M = {M:,}: innocents",
         )
         c_star = statistics.fmean(r["c_star"] for r in sub if r["c"] == max(xs))
         ax.axvline(c_star, color=SERIES[i], linewidth=1, linestyle=":")
@@ -160,7 +161,7 @@ def collusion() -> None:
     ax.set_ylim(-0.03, 1.05)
     ax.set_xlabel("coalition size c (copies averaged)")
     ax.set_ylabel("fraction accused")
-    ax.set_title("X3. Averaging coalitions, threshold with c_max = c")
+    ax.set_title("X3. Averaging coalitions, per-trace threshold")
     ax.legend(loc="center left")
     fig.tight_layout()
     fig.savefig(FIGURES / "x3-collusion.png", dpi=160)
@@ -206,15 +207,15 @@ def dither() -> None:
 
 
 def calibration() -> None:
-    """X7: the tail of innocent scores, normalized by the spread the threshold
-    assumes (sqrt(c/M)), against the Gaussian it assumes and the measured
-    spread sqrt(1 + 1/l)."""
+    """X7: the tail of innocent scores normalized by their trace's
+    TraceDeviation, against N(0, 1) (the deviation is the scores' standard
+    deviation) and the sub-Gaussian bound 2 exp(-t^2 / 2) that the per-trace
+    threshold rests on (A15)."""
     import math
 
     data = load("X7")
     z = sorted(abs(v) for row in data["rows"] for v in row["z"])
     n = len(z)
-    width = data["width"]
     ts = [0.5 * i for i in range(1, 13)]
     measured = []
     for t in ts:
@@ -227,8 +228,8 @@ def calibration() -> None:
             else:
                 lo = mid + 1
         measured.append((n - lo) / n)
-    assumed = [math.erfc(t / math.sqrt(2)) for t in ts]
-    model = [math.erfc(t / math.sqrt(2 * (1 + 1 / width))) for t in ts]
+    gaussian = [math.erfc(t / math.sqrt(2)) for t in ts]
+    bound = [min(1.0, 2 * math.exp(-t * t / 2)) for t in ts]
     fig, ax = plt.subplots(figsize=(6.4, 3.6))
     shown = [(t, m) for t, m in zip(ts, measured) if m > 0]
     ax.plot(
@@ -237,22 +238,20 @@ def calibration() -> None:
         color=SERIES[0],
         label=f"measured ({n:,} innocent scores)",
     )
+    ax.plot(ts, gaussian, color=SERIES[1], linewidth=1.5, label="N(0, 1)")
     ax.plot(
         ts,
-        assumed,
+        bound,
         color=INK_2,
         linestyle="--",
         linewidth=1.5,
-        label="assumed: N(0, c/M)",
-    )
-    ax.plot(
-        ts, model, color=SERIES[1], linewidth=1.5, label="model: N(0, (1 + 1/l) c/M)"
+        label="bound: 2 exp(-t²/2)",
     )
     ax.set_yscale("log")
     ax.set_ylim(max(0.5 / n, 1e-9), 1.2)
-    ax.set_xlabel("|innocent score| / sqrt(c/M)")
+    ax.set_xlabel("|innocent score| / TraceDeviation")
     ax.set_ylabel("fraction above")
-    ax.set_title("X7. The innocent tail against the threshold's assumption")
+    ax.set_title("X7. The innocent tail against the per-trace bound")
     ax.legend(loc="lower left")
     fig.tight_layout()
     fig.savefig(FIGURES / "x7-calibration.png", dpi=160)

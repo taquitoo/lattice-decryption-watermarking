@@ -89,9 +89,14 @@ int main() {
   }
   std::vector<double> scores =
       engine.TraceScores(residual, sigRecord, users, msk);
-  double tau = ldw::CryptoEngine::AccusationThreshold(
-      layout.size(), users.size(), /*epsilon=*/1e-6, /*cMax=*/3);
-  std::printf("accusation threshold = %.4f\n", tau);
+  // The threshold is computed for this leak (DECISIONS.md A15): it bounds
+  // the probability of accusing any innocent user by epsilon, whatever the
+  // leakers did
+  double tau = engine.TraceThreshold(residual, sigRecord, users.size(),
+                                     /*epsilon=*/1e-6);
+  std::printf("accusation threshold = %.4f (a-priori estimate %.4f)\n", tau,
+              engine.AccusationThreshold(layout.size(), users.size(), 1e-6,
+                                         /*cMax=*/1));
   for (size_t j = 0; j < users.size(); ++j) {
     std::printf("  %-5s score %+.4f%s\n", names[j], scores[j],
                 scores[j] > tau ? "  <- accused" : "");
@@ -100,8 +105,8 @@ int main() {
   // --- Tracer: Alice and Bob average their copies ---------------------------
   // Averaging c copies divides each member's watermark by c, but the
   // normalized score stays ~1 for every member (DECISIONS.md A14). Innocent
-  // scores spread like sqrt(c / M), which the threshold above covers for up to
-  // cMax = 3 colluders (A15). Below 1 it catches at least one member, and
+  // scores spread like sqrt(c / M); the per-trace threshold follows that
+  // without being told c (A15). Below 1 it catches at least one member, and
   // every member reliably only while it stays below about 1/2 (Eq 26).
   std::vector<double> averaged(layout.size());
   for (size_t i = 0; i < layout.size(); ++i) {
@@ -109,10 +114,12 @@ int main() {
   }
   std::vector<double> coalition =
       engine.TraceScores(averaged, sigRecord, users, msk);
-  std::printf("Alice + Bob averaged: threshold = %.4f\n", tau);
+  double tauAvg =
+      engine.TraceThreshold(averaged, sigRecord, users.size(), 1e-6);
+  std::printf("Alice + Bob averaged: threshold = %.4f\n", tauAvg);
   for (size_t j = 0; j < users.size(); ++j) {
     std::printf("  %-5s score %+.4f%s\n", names[j], coalition[j],
-                coalition[j] > tau ? "  <- accused" : "");
+                coalition[j] > tauAvg ? "  <- accused" : "");
   }
 
   // --- Persistence: serialize and reload the public key ----------------------

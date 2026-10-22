@@ -34,10 +34,17 @@ from ldw import (
 )
 
 
+# Every check that "only the leaker is accused" passes epsilon = CHECK_FAILURE:
+# with the per-trace threshold (A15) an innocent user is accused with
+# probability at most epsilon, so that is the check's false-failure
+# probability (F9). The leaker scores 1, far above the threshold.
+
+
 def test_trace_single_leaker(store, copies):
     for user, pdf in copies.items():
-        result = trace_document(store, pdf)
+        result = trace_document(store, pdf, epsilon=CHECK_FAILURE)
         assert result.accused == [user]
+        assert not result.untraceable
         # The leaker's residual is its own watermark up to e_sys/Delta: the
         # score is 1 to within ~1e-6 (std 5e-7 over 150 runs), not a statistic
         assert result.scores[user] == pytest.approx(1, abs=1e-3)
@@ -50,7 +57,9 @@ def test_trace_averaging_coalition(store, payload, copies):
     forged = signal.inject(
         copies["alice"], manifest, [(x + y) / 2 for x, y in zip(a, b)]
     )
-    result = trace_document(store, forged, c_max=2)
+    # No coalition size is passed: the per-trace threshold follows the leak
+    # (A15). An innocent user is accused with probability at most epsilon (F9)
+    result = trace_document(store, forged, epsilon=CHECK_FAILURE)
     assert sorted(result.accused) == ["alice", "bob"]
 
 
@@ -62,7 +71,9 @@ def test_every_copy_has_the_documents_fingerprint(store, payload, document, copi
 
 
 def test_trace_after_stripping_metadata_and_resaving(store, payload, copies):
-    result = trace_document(store, resave_stripped(copies["carol"]))
+    result = trace_document(
+        store, resave_stripped(copies["carol"]), epsilon=CHECK_FAILURE
+    )
     assert result.doc_id == payload.doc_id.hex
     assert result.candidates == [payload.doc_id.hex]
     assert result.accused == ["carol"]
@@ -71,7 +82,7 @@ def test_trace_after_stripping_metadata_and_resaving(store, payload, copies):
 def test_trace_after_an_inserted_noop(store, payload, copies):
     edited = insert_noop(copies["dave"])
     assert signal.fingerprint(edited) == signal.fingerprint(copies["dave"])
-    result = trace_document(store, edited)
+    result = trace_document(store, edited, epsilon=CHECK_FAILURE)
     assert result.doc_id == payload.doc_id.hex
     assert result.accused == ["dave"]
 
@@ -107,7 +118,7 @@ def test_the_same_pdf_twice_is_traced_through_candidates(twice):
     assert len(set(s.fingerprints().values())) == 1
     for doc_id, copies in docs:
         for user, pdf in copies.items():
-            result = trace_document(s, pdf)
+            result = trace_document(s, pdf, epsilon=CHECK_FAILURE)
             assert result.doc_id == doc_id
             assert result.candidates == ids
             assert result.accused == [user]
@@ -199,12 +210,11 @@ def test_rounding_to_the_original_grid_erases_the_watermark(store, payload, copi
     sigma = statistics.pstdev(watermark) * (1 + z * rel_std_of_std(m, slot_kurtosis()))
     limit = 2 * binomial_bound(m, slot_tail(0.25, sigma), CHECK_FAILURE / 2)
     assert sum(1 for x in operand_res if x) <= limit
-    # Who is accused is not asserted: the residual is concentrated on a few
-    # values, where alice scores high but innocent scores are heavy-tailed and
-    # can cross AccusationThreshold (TODO.md, "Concentrated residuals")
-    assert trace_document(store, rounded, payload.doc_id.hex).doc_id == (
-        payload.doc_id.hex
-    )
+    # The residual is concentrated on a few values. The per-trace threshold
+    # covers that (A15): an innocent user is accused with probability at most
+    # epsilon = CHECK_FAILURE (F9), whether or not alice is
+    result = trace_document(store, rounded, payload.doc_id.hex, epsilon=CHECK_FAILURE)
+    assert set(result.accused) <= {"alice"}
 
 
 def test_operand_residual_is_the_chain_difference():
@@ -224,33 +234,34 @@ def test_operand_residual_is_the_chain_difference():
     assert lhs == pytest.approx(sum(a * b for a, b in zip(d, dw)))
 
 
-def test_operand_count_matches_the_operand_domain_spread():
-    """With i.i.d. watermarks, innocent operand-domain scores spread as
-    sqrt(1 / M_op), M_op = tr(D^T D)^2 / tr((D^T D)^2) (E3, A15)."""
-    import random
-    import statistics
+def test_operand_threshold_is_the_per_trace_bound_of_the_rescaled_scores(
+    store, payload, copies
+):
+    """The operand-domain scores are the engine's scores of D^T D r times
+    ||D^T D r||^2 / ||D r||^2; their threshold is the engine's per-trace
+    threshold of D^T D r times the same factor (E3, A15). Deterministic."""
+    from ldw.trace import _operand_residual
 
-    from ldw.trace import _operand_count, _operand_residual
-
-    assert _operand_count([None] * 7) == pytest.approx(7)
-    prev = [None if i % 50 == 0 else i - 1 for i in range(1000)]  # 20 chains
-    m_op = _operand_count(prev)
-    assert m_op == pytest.approx(2 * 1000 / 3, rel=0.02)
-
-    rng = random.Random(6)
-    d, _ = _operand_residual([rng.gauss(0, 1) for _ in prev], prev)  # the leak
-    norm = sum(x * x for x in d)
-    scores = []
-    for _ in range(400):  # innocent users
-        dw, _ = _operand_residual([rng.gauss(0, 1) for _ in prev], prev)
-        scores.append(sum(a * b for a, b in zip(d, dw)) / norm)
-    # Seeded simulation: deterministic, not a statistical check (F9)
-    assert statistics.pstdev(scores) * m_op**0.5 == pytest.approx(1, abs=0.15)
+    record, original, manifest = store.document(payload.doc_id.hex)
+    leak = copies["bob"]
+    residual = [a - b for a, b in zip(signal.extract(leak, manifest), original)]
+    d, dtd = _operand_residual(residual, signal.chains(leak))
+    scale = sum(x * x for x in dtd) / sum(x * x for x in d)
+    result = trace_document(store, leak, epsilon=1e-6)
+    n, eps = store.user_count(), 1e-6 / 2
+    engine = store.engine
+    assert result.threshold == engine.trace_threshold(residual, record, n, eps)
+    assert result.operand_threshold == pytest.approx(
+        engine.trace_threshold(dtd, record, n, eps) * scale, rel=1e-12
+    )
 
 
 def test_trace_is_independent_of_the_batch_size(store, copies):
     leak = copies["carol"]
-    results = [trace_document(store, leak, batch_size=b) for b in (1, 2, len(USERS))]
+    results = [
+        trace_document(store, leak, batch_size=b, epsilon=CHECK_FAILURE)
+        for b in (1, 2, len(USERS))
+    ]
     for r in results[1:]:
         assert r.scores == results[0].scores  # bit-identical
         assert r.threshold == results[0].threshold
@@ -284,7 +295,7 @@ def test_trace_holds_one_batch_of_keys_at_a_time(store, copies, monkeypatch):
             del batch
 
     monkeypatch.setattr(Store, "iter_users", tracking)
-    result = trace_document(store, copies["dave"], batch_size=1)
+    result = trace_document(store, copies["dave"], batch_size=1, epsilon=CHECK_FAILURE)
     assert result.accused == ["dave"]
     assert len(live) == len(USERS)
 
@@ -311,8 +322,12 @@ def test_accusations_against_several_documents_need_a_document_id(twice):
     leak = signal.inject(copies1["alice"], manifest, both)
     with pytest.raises(ValueError, match="against 2 stored documents"):
         trace_document(s, leak)
-    assert trace_document(s, leak, doc_id=first).accused == ["alice"]
-    assert trace_document(s, leak, doc_id=second).accused == ["bob"]
+    assert trace_document(s, leak, doc_id=first, epsilon=CHECK_FAILURE).accused == [
+        "alice"
+    ]
+    assert trace_document(s, leak, doc_id=second, epsilon=CHECK_FAILURE).accused == [
+        "bob"
+    ]
 
 
 def test_a_store_without_users_cannot_trace(tmp_path, document):

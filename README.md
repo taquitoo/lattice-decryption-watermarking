@@ -96,8 +96,8 @@ ldw decrypt report.ldw --key alice.key -o alice.pdf   # client: Alice's watermar
 ldw trace store leaked.pdf                      # tracer: scores every user, accuses the leaker
 ```
 
-- `ldw trace` recognizes the document by the structure of the leaked file; protected PDFs carry no id or other marker. If several stored documents share a structure (the same PDF sent twice), it traces against each and reports the one that produces an accusation. The probability of accusing any innocent user is at most `--epsilon` (default 1e-6) for a single leaker; `--c-max 3` also detects coalitions of up to 3 users that averaged their copies (with a smaller `--c-max` than the real coalition, innocent users can be accused). For coalitions that averaged their copies, at least one member is accused whenever the threshold is below 1; every member is reliably accused only while it stays below about 1/2, since each member's score fluctuates around 1.
-- If a document's coordinates are round numbers (many generators write `72 740 Td`), rounding a copy back to whole points removes the watermark. `ldw encrypt --dither 1` keeps the watermark in that case by adding a secret offset of up to ±0.5 pt to every coordinate, but the shift is visible on close inspection, so it is off by default, and with the current threshold the leaker is then accused only in long documents (see [docs/EVALUATION.md](docs/EVALUATION.md), X5–X6).
+- `ldw trace` recognizes the document by the structure of the leaked file; protected PDFs carry no id or other marker. If several stored documents share a structure (the same PDF sent twice), it traces against each and reports the one that produces an accusation. The probability of accusing any innocent user is at most `--epsilon` (default 1e-6), whatever the leakers did: the threshold is computed for each leak (DECISIONS.md A15), so no coalition size has to be declared. That bound assumes OpenFHE's key sampler meets its specification, which the tests check by measurement. When a leak is too small or too noisy for even a single leaker to be accused, the report says so. For coalitions that averaged their copies, at least one member is accused whenever the threshold is below 1; every member is reliably accused only while it stays below about 1/2, since each member's score fluctuates around 1.
+- If a document's coordinates are round numbers (many generators write `72 740 Td`), rounding a copy back to whole points removes the watermark. `ldw encrypt --dither 1` keeps the watermark in that case by adding a secret offset of up to ±0.5 pt to every coordinate, but the shift is visible on close inspection, so it is off by default. With it, the leaker of a rounded copy is accused (see [docs/EVALUATION.md](docs/EVALUATION.md), X5–X6).
 - For a different ring size, run `ldw init store --n 16384`, which recalibrates Δ.
 - Every payload is signed by the broadcaster, and `ldw decrypt` refuses a payload whose signature doesn't match the broadcaster key in the user's credential.
 - The store directory holds the master key, the signing key and every user key unencrypted, so protect it. `ldw` creates its files 0600 and its directories 0700, and refuses to use a store whose directories others can write to.
@@ -139,8 +139,10 @@ std::vector<double> marked = engine.DecryptSignal(alice, cSig);
 
 // Tracer: score every user against a leaked copy (leaked layout - original)
 std::vector<double> scores = engine.TraceScores(leakedResidual, sigRecord, users, msk);
-double tau = ldw::CryptoEngine::AccusationThreshold(layout.size(), users.size(),
-                                                    1e-6 /* false accusation */, 3 /* max colluders */);
+// Per-trace threshold: P[any innocent user accused] <= epsilon, whatever the
+// leakers did (DECISIONS.md A15)
+double tau = engine.TraceThreshold(leakedResidual, sigRecord, users.size(),
+                                   1e-6 /* false accusation */);
 // accuse every user j with scores[j] > tau
 
 // Persistence: every key, ciphertext and record serializes to bytes, with the

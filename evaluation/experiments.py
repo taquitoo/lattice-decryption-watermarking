@@ -9,8 +9,9 @@ X6  invisible offsets: rigid per-block shifts against a grid-snapping attacker
 X7  calibration: false accusations over ~10^5 innocent scores (not in the
     default run: about 45 minutes)
 
-Every trace accuses with AccusationThreshold (A15) and records how many
-innocent users it accused.
+Every trace accuses with the per-trace threshold (A15, revised 2026-10-22) and
+records how many innocent users it accused; the a-priori AccusationThreshold
+is recorded next to it where the predictions use it.
 
 Each function returns a JSON-serializable dict; run.py saves it.
 """
@@ -28,11 +29,11 @@ from common import (
     EPSILON,
     Population,
     c_star,
-    delta_corrected,
+    delta_fixed,
     delta_paper,
+    delta_per_trace,
     guilty_mean,
     innocent_std,
-    innocent_tail,
     log,
     corpus_pdf,
     corpus_values,
@@ -148,6 +149,7 @@ def quantization(
                             "guilty": t["scores"][0],
                             "innocent_max": max(t["scores"][1:]),
                             "threshold": t["threshold"],
+                            "estimate": t["estimate"],
                             "predicted_guilty": guilty_mean(1, v),
                             "predicted_innocent_std": innocent_std(
                                 M, engine.width, 1, v
@@ -160,7 +162,8 @@ def quantization(
                     )
         log(
             f"X2 {name} (M={M}): delta* paper {delta_paper(M):.2f} pt, "
-            f"corrected {delta_corrected(M, len(users)):.2f} pt"
+            f"per trace {delta_per_trace(M, len(users), engine.width):.2f} pt, "
+            f"fixed threshold {delta_fixed(M, len(users), engine.width):.2f} pt"
         )
     return {
         "n": len(users),
@@ -169,7 +172,8 @@ def quantization(
             name: {
                 "M": len(v),
                 "delta_paper": delta_paper(len(v)),
-                "delta_corrected": delta_corrected(len(v), len(users)),
+                "delta_per_trace": delta_per_trace(len(v), len(users), engine.width),
+                "delta_fixed": delta_fixed(len(v), len(users), engine.width),
             }
             for name, v in datasets.items()
         },
@@ -184,9 +188,8 @@ def collusion(
 
     Members are users[innocents:innocents + c]; the first `innocents` users
     are never in a coalition. Every user (members and innocents) is scored.
-    The tracer accuses with c_max = c (the true coalition size); the
-    threshold for c_max = 1 is recorded too, to show what underestimating the
-    coalition does to innocent users.
+    The tracer accuses with the per-trace threshold, which is not told c; the
+    a-priori estimate for c_max = c is recorded next to it.
     """
     engine = pop.engine
     users = pop.ensure(innocents + max(cs))
@@ -207,7 +210,6 @@ def collusion(
                 scored = users[: innocents + c]
                 t = trace(pop, w, record, scored, c_max=c)
                 members = t["scores"][innocents:]
-                tau1 = engine.accusation_threshold(M, len(scored), EPSILON, 1)
                 rows.append(
                     {
                         "M": M,
@@ -222,14 +224,8 @@ def collusion(
                         "false_accusations": sum(
                             s > t["threshold"] for s in t["scores"][:innocents]
                         ),
-                        "c_star": c_star(M, len(scored)),
-                        "threshold_c1": tau1,
-                        "caught_c1": sum(s > tau1 for s in members) / c,
-                        "false_accusations_c1": sum(
-                            s > tau1 for s in t["scores"][:innocents]
-                        ),
-                        "predicted_false_c1": innocents
-                        * innocent_tail(tau1, innocent_std(M, engine.width, c)),
+                        "estimate": t["estimate"],
+                        "c_star": c_star(M, len(scored), engine.width),
                     }
                 )
                 log(
@@ -256,7 +252,8 @@ INTEGER_DOCUMENT = "reportlab-integer"
 
 def pdf_attacks(store_path, users: int) -> dict:
     """X4: the real pipeline on a real PDF (the corpus's pdfLaTeX article):
-    decrypt, attack the PDF, trace with c_max = the number of copies combined."""
+    decrypt, attack the PDF, trace (the per-trace threshold needs no
+    coalition size)."""
     from ldw import Payload, Store, decrypt_document, encrypt_document, signal
     from ldw import trace_document
 
@@ -274,7 +271,7 @@ def pdf_attacks(store_path, users: int) -> dict:
     integer_originals = sum(abs(v - round(v)) < 1e-9 for v in original) / len(original)
 
     def run(name: str, pdf: bytes, guilty: list[str]) -> dict:
-        result = trace_document(store, pdf, c_max=len(guilty))
+        result = trace_document(store, pdf)
         values = signal.extract(pdf, manifest)
         shifts = [a - b for a, b in zip(values, original)]
         row = {
@@ -286,6 +283,7 @@ def pdf_attacks(store_path, users: int) -> dict:
             "innocent_max": max(s for u, s in result.scores.items() if u not in guilty),
             "false_accusations": sum(u not in guilty for u in result.accused),
             "operand_threshold": result.operand_threshold,
+            "untraceable": result.untraceable,
             "operand_guilty_scores": [result.operand_scores[u] for u in guilty],
             "operand_innocent_max": max(
                 s for u, s in result.operand_scores.items() if u not in guilty
@@ -521,8 +519,8 @@ def calibration(
     coalition: int,
     batch_size: int = 64,
 ) -> dict:
-    """X7: how often AccusationThreshold accuses innocent users, measured over
-    many innocent scores (DECISIONS.md G3).
+    """X7: how often the per-trace threshold accuses innocent users, measured
+    over many innocent scores (DECISIONS.md G3, A15).
 
     A store of `users` users lives on disk at store_path and is reused across
     runs (key generation dominates). Every case encrypts `records` fresh
@@ -530,8 +528,10 @@ def calibration(
     average of `coalition` users' copies (at the largest M). All residuals and
     records are prepared first, then the users are streamed once in batches
     (Store.iter_users) and each batch scores every residual, so each key is
-    loaded once. Every innocent score is kept, normalized by the threshold's
-    assumed spread sqrt(c/M), for the tail comparison in EVALUATION.md.
+    loaded once. Every innocent score is kept, normalized by its trace's
+    TraceDeviation (z, whose tail the sub-Gaussian bound covers) and by the
+    a-priori spread sqrt((1 + 1/l) c/M) (z_apriori), for the tail comparison
+    in EVALUATION.md.
     """
     from pathlib import Path
 
@@ -560,14 +560,15 @@ def calibration(
             members = [ids[(len(traces) * c + k) % n] for k in range(c)]
             copies = [engine.decrypt_signal(store.user_key(m), ct) for m in members]
             average = [sum(col) / c for col in zip(*copies)]
-            traces.append((M, c, members, residual(average, values), record))
+            w = residual(average, values)
+            traces.append((M, c, members, w, record, engine.trace_deviation(w, record)))
     log(f"X7: {len(traces)} traces prepared, scoring {n} users")
 
     scores: list[dict[str, float]] = [{} for _ in traces]
     start = time.time()
     for b, batch in enumerate(store.iter_users(batch_size)):
         keys = [k for _, k in batch]
-        for t, (_, _, _, w, record) in enumerate(traces):
+        for t, (_, _, _, w, record, _) in enumerate(traces):
             scores[t].update(
                 zip((u for u, _ in batch), engine.trace_scores(w, record, keys, msk))
             )
@@ -576,10 +577,11 @@ def calibration(
 
     epsilons = [1e-2, 1e-3, 1e-6]
     rows = []
-    for (M, c, members, _, _), by_user in zip(traces, scores):
+    spread = 1 + 1 / engine.width
+    for (M, c, members, _, _, dev), by_user in zip(traces, scores):
         innocent = [s for u, s in by_user.items() if u not in members]
         thresholds = {
-            str(eps): engine.accusation_threshold(M, n, eps, c) for eps in epsilons
+            str(eps): dev * math.sqrt(2 * math.log(n / eps)) for eps in epsilons
         }
         rows.append(
             {
@@ -588,12 +590,21 @@ def calibration(
                 "members": [by_user[m] for m in members],
                 "innocent_std": statistics.pstdev(innocent),
                 "innocent_max": max(innocent),
+                "deviation": dev,
                 "thresholds": thresholds,
+                "estimates": {
+                    str(eps): engine.accusation_threshold(M, n, eps, c)
+                    for eps in epsilons
+                },
                 "false_accusations": {
                     e: sum(s > tau for s in innocent) for e, tau in thresholds.items()
                 },
-                # normalized by the assumed spread sqrt(c/M)
-                "z": [round(s * math.sqrt(M / c), 4) for s in innocent],
+                # normalized by the per-trace deviation, and by the a-priori
+                # spread sqrt((1 + 1/l) c/M)
+                "z": [round(s / dev, 4) for s in innocent],
+                "z_apriori": [
+                    round(s * math.sqrt(M / (spread * c)), 4) for s in innocent
+                ],
             }
         )
     return {

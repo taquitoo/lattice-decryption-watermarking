@@ -1,6 +1,8 @@
 // Statistics at production parameters (slow tier, DECISIONS.md F8, F9): over
 // several fresh records, the watermark's size is sigma_w = 0.05 pt, innocent
-// scores spread as sqrt((1 + 1/l)/M), and the leaker scores 1. Every bound is
+// scores spread as sqrt((1 + 1/l)/M) and, divided by the per-trace
+// TraceDeviation, as 1 with a tail inside the sub-Gaussian bound (A15), and
+// the leaker scores 1. Every bound is
 // derived for a false-failure probability of kCheckFailure.
 #include "test_util.hpp"
 
@@ -22,7 +24,7 @@ int main() {
   std::mt19937 rng(11);
   std::uniform_real_distribution<double> page(0, 842);
   double wSq = 0, wCount = 0, innocentSq = 0, innocentCount = 0;
-  double worstLeaker = 0;
+  double worstLeaker = 0, zSq = 0, zMax = 0;
   for (size_t r = 0; r < kRecords; ++r) {
     std::vector<double> layout(M);
     for (double &v : layout) {
@@ -37,12 +39,15 @@ int main() {
     wCount += residual.size();
     std::vector<double> scores =
         engine.TraceScores(residual, record, users, msk);
+    double dev = engine.TraceDeviation(residual, record);
     for (size_t j = 0; j < kUsers; ++j) {
       if (j == leaker) {
         worstLeaker = std::max(worstLeaker, std::fabs(scores[j] - 1));
       } else {
         innocentSq += scores[j] * scores[j];
         innocentCount += 1;
+        zSq += scores[j] * scores[j] / (dev * dev);
+        zMax = std::max(zMax, scores[j] / dev);
       }
     }
   }
@@ -72,7 +77,21 @@ int main() {
   Check(std::fabs(spread / model - 1) < tolSpread,
         "innocent scores spread as sqrt((1 + 1/l)/M)");
 
-  // 3. The leaker's score is 1 up to e_sys/Delta (~1e-6)
+  // 3. Per trace (A15): innocent z = S_j / TraceDeviation has std 1, and its
+  // largest value stays below the sub-Gaussian bound: P(any z > t) <=
+  // count * exp(-t^2 / 2), so t = sqrt(2 ln(count / kCheckFailure))
+  std::cout << "[+] Per-trace deviation" << std::endl;
+  double zStd = std::sqrt(zSq / innocentCount);
+  double tolZ = z * RelStdOfSampleStd(innocentCount, 3.0);
+  double zBound = std::sqrt(2 * std::log(innocentCount / kCheckFailure));
+  std::cout << "    innocent S / TraceDeviation: std " << zStd << " (tolerance "
+            << 100 * tolZ << "%), max " << zMax << " (bound " << zBound << ")"
+            << std::endl;
+  Check(std::fabs(zStd - 1) < tolZ,
+        "innocent scores divided by TraceDeviation have standard deviation 1");
+  Check(zMax < zBound, "the largest innocent z stays inside the bound");
+
+  // 4. The leaker's score is 1 up to e_sys/Delta (~1e-6)
   std::cout << "[+] Leaker scores" << std::endl;
   std::cout << "    worst |S_leaker - 1| = " << worstLeaker << std::endl;
   Check(worstLeaker < 1e-3, "every leaker scores 1");

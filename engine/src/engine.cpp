@@ -102,7 +102,7 @@ UserSecretKey CryptoEngine::UserKeyGen(const PublicKey &pk,
   // 2. Setup Gaussian perturbation bound parameters
   size_t k_digits = pk.a.GetCols() - 2;
   double c = (m_config.base + 1) * m_config.sigma;
-  double s_bound = SPECTRAL_BOUND(m_config.N, k_digits, m_config.base);
+  double s_bound = OffsetSigma();
   DCRTPoly::DggType dggLargeSigma(std::sqrt(s_bound * s_bound - c * c));
 
   // 3. Extract short offset vector g_i via MP12 Preimage Sampler
@@ -172,19 +172,20 @@ DCRTPoly CryptoEngine::Encode(const std::vector<double> &values) const {
   return pt;
 }
 
-std::vector<double> CryptoEngine::Decode(DCRTPoly poly) const {
+std::vector<std::complex<double>> CryptoEngine::Embed(DCRTPoly poly,
+                                                      double scale) const {
   poly.SetFormat(Format::COEFFICIENT);
   const NativePoly &nativePoly = poly.GetElementAtIndex(0);
   uint64_t q = nativePoly.GetModulus().ConvertToInt();
   uint64_t qHalf = q / 2;
 
-  // Center each coefficient mod q into [-q/2, q/2] and scale down by Delta
+  // Center each coefficient mod q into [-q/2, q/2] and scale down
   auto centered = [&](size_t j) {
     uint64_t val = nativePoly[j].ConvertToInt();
     int64_t signedVal =
         (val > qHalf) ? (static_cast<int64_t>(val) - static_cast<int64_t>(q))
                       : static_cast<int64_t>(val);
-    return static_cast<double>(signedVal) / m_config.scale;
+    return static_cast<double>(signedVal) / scale;
   };
 
   size_t slots = SlotCount();
@@ -193,10 +194,15 @@ std::vector<double> CryptoEngine::Decode(DCRTPoly poly) const {
     z[i] = {centered(i), centered(i + slots)};
   }
   DiscreteFourierTransform::FFTSpecial(z, m_config.M);
+  return z;
+}
+
+std::vector<double> CryptoEngine::Decode(DCRTPoly poly) const {
+  std::vector<std::complex<double>> z = Embed(std::move(poly), m_config.scale);
 
   // Plaintexts are real; the imaginary parts carry only noise
-  std::vector<double> values(slots);
-  for (size_t i = 0; i < slots; ++i) {
+  std::vector<double> values(z.size());
+  for (size_t i = 0; i < z.size(); ++i) {
     values[i] = z[i].real();
   }
   return values;
@@ -381,14 +387,77 @@ std::vector<double> CryptoEngine::TraceScores(
   return scores;
 }
 
+double CryptoEngine::OffsetSigma() const {
+  // The s that GaussSamp's perturbation targets (OpenFHE's convention: a
+  // standard deviation), so that every coefficient of g_i has standard
+  // deviation s. UserKeyGen samples with it, so the bound and the sampler
+  // cannot drift apart.
+  return SPECTRAL_BOUND(m_config.N, m_width - 2, m_config.base);
+}
+
+double CryptoEngine::TraceDeviation(const std::vector<double> &leakedResidual,
+                                    const SignalRecord &record) const {
+  if (leakedResidual.size() != record.length) {
+    throw std::invalid_argument(
+        "TraceDeviation: residual length does not match the record");
+  }
+  CheckBlockCount(record.length, record.blocks.size());
+  double leakEnergy = 0;
+  for (double v : leakedResidual) {
+    leakEnergy += v * v;
+  }
+  if (!(leakEnergy > 0)) {
+    throw std::invalid_argument("TraceDeviation: leaked residual is zero");
+  }
+
+  // h = L^T w for L: g -> -Re sigma(<e1, g>) / Delta on the slots. Component
+  // c of L g is -Re(sigma(e1_c) . V g_c) / Delta, with V the N/2 x N slot
+  // Vandermonde matrix; with the conjugate roots it is the full canonical
+  // embedding W, W^H W = N I, so ||Re(V^T a)||^2 = N/2 ||a||^2 and
+  //   ||h||^2 = N/2 / Delta^2 * sum_k w_k^2 sum_c |sigma(e1_c)_k|^2.
+  size_t slots = SlotCount();
+  double weighted = 0;
+  for (size_t b = 0; b < record.blocks.size(); ++b) {
+    const Matrix<DCRTPoly> &e1 = record.blocks[b].e1;
+    std::vector<double> energy(slots, 0.0);
+    for (size_t c = 0; c < e1.GetCols(); ++c) {
+      std::vector<std::complex<double>> emb = Embed(e1(0, c), 1.0);
+      for (size_t k = 0; k < slots; ++k) {
+        energy[k] += std::norm(emb[k]);
+      }
+    }
+    size_t stop = std::min(slots, record.length - b * slots);
+    for (size_t k = 0; k < stop; ++k) {
+      double w = leakedResidual[b * slots + k];
+      weighted += w * w * energy[k];
+    }
+  }
+  double normH =
+      std::sqrt(static_cast<double>(slots) * weighted) / m_config.scale;
+  return OffsetSigma() * normH / leakEnergy;
+}
+
+double CryptoEngine::TraceThreshold(const std::vector<double> &leakedResidual,
+                                    const SignalRecord &record, size_t n,
+                                    double epsilon) const {
+  if (n == 0 || !(epsilon > 0 && epsilon < 1)) {
+    throw std::invalid_argument(
+        "TraceThreshold: need n > 0 and 0 < epsilon < 1");
+  }
+  return TraceDeviation(leakedResidual, record) *
+         std::sqrt(2 * std::log(static_cast<double>(n) / epsilon));
+}
+
 double CryptoEngine::AccusationThreshold(size_t M, size_t n, double epsilon,
-                                         size_t cMax) {
+                                         size_t cMax) const {
   if (M == 0 || n == 0 || cMax == 0 || !(epsilon > 0 && epsilon < 1)) {
     throw std::invalid_argument("AccusationThreshold: need M, n, cMax > 0 "
                                 "and 0 < epsilon < 1");
   }
-  double z = std::sqrt(2 * std::log(2 * static_cast<double>(n) / epsilon));
-  return z * std::sqrt(static_cast<double>(cMax) / static_cast<double>(M));
+  double z = std::sqrt(2 * std::log(static_cast<double>(n) / epsilon));
+  double spread = 1.0 + 1.0 / static_cast<double>(m_width);
+  return z *
+         std::sqrt(spread * static_cast<double>(cMax) / static_cast<double>(M));
 }
 
 } // namespace ldw

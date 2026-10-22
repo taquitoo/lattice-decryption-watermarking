@@ -4,6 +4,7 @@
 #include "lattice/trapdoor.h"
 #include "math/dftransform.h"
 #include "openfhe.h"
+#include <complex>
 #include <functional>
 #include <map>
 #include <memory>
@@ -120,8 +121,12 @@ private:
   // CKKS encoding: N/2 real values -> Delta-scaled plaintext polynomial via the
   // inverse canonical embedding (Sec 2.4)
   lbcrypto::DCRTPoly Encode(const std::vector<double> &values) const;
-  // Inverse of Encode for a noisy Delta-scaled polynomial: centers mod q,
-  // divides by Delta and returns the real parts of the N/2 slots
+  // Canonical embedding at the N/2 slot roots: centers the coefficients mod
+  // q, divides by `scale` and returns poly(zeta^(5^k)) for each slot k
+  std::vector<std::complex<double>> Embed(lbcrypto::DCRTPoly poly,
+                                          double scale) const;
+  // Inverse of Encode for a noisy Delta-scaled polynomial: the real parts of
+  // Embed(poly, Delta)
   std::vector<double> Decode(lbcrypto::DCRTPoly poly) const;
   // Decode(c1 - <c0, s_i>)
   std::vector<double> DecryptScaled(const UserSecretKey &usk,
@@ -236,19 +241,49 @@ public:
                                   const SignalRecord &record,
                                   const std::vector<UserSecretKey> &users,
                                   const MasterSecretKey &msk) const;
-  // Accusation threshold for TraceScores: accuse user j if S_j > threshold.
-  // A Gaussian tail with a union bound over n users,
-  //   sqrt(2 ln(2n / epsilon)) * sqrt(cMax / M),
-  // bounds the probability of accusing any innocent user by ~epsilon for
-  // coalitions of up to cMax users. A concrete stand-in for Eq 25, whose
-  // constant C_B the paper leaves unspecified. It bounds false accusations
-  // only. Mirrors Eq 10: at 1, the members' mean score meets the threshold
-  // and about half of them are caught (their scores sum to exactly c, so
-  // below 1 at least one is accused); every member is caught only up to about
-  // 1/2, i.e. cMax <= M / (8 ln(2n / epsilon)) (Eq 26's margin, DECISIONS.md
-  // A14).
-  static double AccusationThreshold(size_t M, size_t n, double epsilon,
-                                    size_t cMax);
+  // Accusation threshold for one trace (DECISIONS.md A15): accuse user j if
+  // S_j > TraceThreshold. Given the record (e1) and the residual v, an
+  // innocent user's TraceScores(v) is linear in that user's offset,
+  //   S_j = <h, g_j> / <v, v>,  h = L^T v,
+  // where L is the known map g -> -Re sigma(<e1, g>) / Delta on the slots.
+  // g_j comes from GaussSamp with a zero syndrome: a discrete Gaussian on the
+  // lattice {g : <a, g> = 0} with standard deviation OffsetSigma(), which is
+  // 0-subgaussian with that parameter (MP12, Lemma 2.8). That assumes
+  // OpenFHE's sampler meets its specification (its output is within a small
+  // statistical distance of that discrete Gaussian, with the spread
+  // SPECTRAL_BOUND): measured, not proven (test_tracing checks the spread).
+  // Given that, for any v,
+  //   P(S_j >= t) <= exp(-t^2 / (2 * TraceDeviation(v)^2)),
+  //   TraceDeviation(v) = OffsetSigma() * ||h|| / <v, v>,
+  // and a union bound over n users gives
+  //   TraceThreshold = TraceDeviation * sqrt(2 ln(n / epsilon))
+  // (one-sided: only S_j > t accuses). v depends only on the leakers' keys,
+  // e1 and e_sys, never on an innocent offset, so the bound holds whatever
+  // the leakers did (averaging, noise, rounding, any coalition size) and for
+  // any number of values. TraceDeviation(v) is the parameter of
+  // TraceScores(v) for any vector v, so a caller that scores a transformed
+  // residual and rescales the scores rescales the deviation alike. Guilty
+  // users score ~1, so above 1 not even a single leaker can be accused;
+  // coalition members are all caught only while it is about 1/2 or less
+  // (DECISIONS.md A14).
+  double TraceDeviation(const std::vector<double> &leakedResidual,
+                        const SignalRecord &record) const;
+  double TraceThreshold(const std::vector<double> &leakedResidual,
+                        const SignalRecord &record, size_t n,
+                        double epsilon) const;
+  // A-priori estimate of TraceThreshold before any leak, for planning (the
+  // M a document needs, the coalitions it can catch): for a coalition of up
+  // to cMax users averaging their copies, innocent scores are close to
+  // N(0, (1 + 1/l) * cMax / M) (the factor 1 + 1/l is the spread of
+  // sum_c |sigma(e1_c)_k|^2, a chi-square with 2l degrees of freedom), so
+  //   sqrt(2 ln(n / epsilon)) * sqrt((1 + 1/l) * cMax / M).
+  // A Gaussian approximation, not a bound: accuse with TraceThreshold.
+  // Mirrors Eq 10: at 1, about half the coalition's members are caught (their
+  // scores sum to exactly c, so below 1 at least one is); every member only up
+  // to about 1/2, i.e. cMax <= M / (8 (1 + 1/l) ln(n / epsilon)) (Eq 26's
+  // margin, DECISIONS.md A14).
+  double AccusationThreshold(size_t M, size_t n, double epsilon,
+                             size_t cMax) const;
 
   // Serialization with this engine's parameters (see ldw::Serialize below)
   std::string Serialize(const PublicKey &obj) const;
@@ -280,6 +315,10 @@ public:
   size_t SlotCount() const { return m_config.N / 2; }
   // Width l of a, c0, s, s_i and e1 (6 gadget digits + 2 with the defaults)
   size_t Width() const { return m_width; }
+  // Standard deviation s of every coefficient of a user offset g_i: the
+  // spectral bound GaussSamp is built for, about 2.72e7 with the defaults.
+  // TraceDeviation's guarantee rests on it (DECISIONS.md A15)
+  double OffsetSigma() const;
   // No-wrap bound (Eq 14): the largest |value| Encrypt accepts. Encoded
   // coefficients never exceed max|value| * Delta, and decryption noise stays
   // far below one unit of Delta, so a margin of 1 keeps c1 - <c0, s_i> from

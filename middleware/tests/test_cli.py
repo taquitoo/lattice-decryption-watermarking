@@ -79,9 +79,22 @@ def test_cli_trace_reports(tmp_path, capsys):
     assert main(["trace", store, str(tmp_path / "flat-ben.pdf")]) == 0
     report = capsys.readouterr().out
     assert "operands" not in report and "(threshold" in report
+    assert "whatever the leakers did" in report and "cannot accuse" not in report
     assert [line for line in report.splitlines() if "ACCUSED" in line][0].split()[
         0
     ] == "ben"
+
+    # Two values: the threshold is above 1, and the report says no leak of
+    # this document can accuse anyone
+    tiny = tmp_path / "tiny.pdf"
+    tiny.write_bytes(make_pdf([b"q 1 0 0 1 5 7 cm Q"]))
+    payload, copy = str(tmp_path / "tiny.ldw"), str(tmp_path / "tiny-ben.pdf")
+    assert main(["encrypt", store, str(tiny), "-o", payload]) == 0
+    assert main(["decrypt", payload, "--key", key, "-o", copy]) == 0
+    capsys.readouterr()
+    assert main(["trace", store, copy, "--epsilon", "1e-7"]) == 0
+    report = capsys.readouterr().out
+    assert "This leak cannot accuse anyone" in report and "ACCUSED" not in report
 
 
 def test_add_user_writes_a_private_credential_once(tmp_path, capsys):

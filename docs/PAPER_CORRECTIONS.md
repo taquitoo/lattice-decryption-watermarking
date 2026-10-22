@@ -26,13 +26,13 @@ Notation used below: k = ⌈log_b q⌉ is the number of gadget digits (the paper
 | 9 | §6.1, Eq 7 | Error | missing minus sign |
 | 10 | §6.1, after Eq 8 | Error | a single block does not give M = 16,384; M is the number of coordinates |
 | 11 | §6.1 / §6.3 / A.1 / A.3 | Error | innocent spread is √((1 + 1/ℓ)c/M), not √(c/M); independence across coordinates is not given |
-| 12 | §6.3, Eqs 23–27 | Gap | C_B: a concrete threshold gives C_B = √2 (a calibration, not a proof); c_max must be fixed in advance; a per-trace bound is the proposed fix |
+| 12 | §6.3, Eqs 23–27 | Gap | replace Eq 25 by the implemented per-trace sub-Gaussian bound (no C_B, no c_max), stating its assumption that the sampler meets its specification; the a-priori estimate has C_B = √(2(1 + 1/ℓ)) |
 | 13 | §6.3 | Error | ℓ does enter the collusion bound (weakly) |
-| 14 | §6.2, Eq 9; A.2 | Error | against a fixed threshold δ\* = σ_w√(12(√M/z − 1)), which grows as M^(1/4): 20–45× below σ_w√(12M) |
-| 15 | §6.2 (new) | Gap | rounding back to the grid of round originals erases the watermark; dither (effective only with item 12's proposed bound or long documents) |
+| 14 | §6.2, Eq 9; A.2 | Error | with the per-trace threshold δ\* = σ_w√(12(M/z² − (1 + 1/ℓ))) ≈ σ_w√(12M)/z: z ≈ 6 below Eq 9 (a fixed threshold would give only M^(1/4)) |
+| 15 | §6.2 (new) | Gap | rounding back to the grid of round originals erases the watermark; a secret dither gets the leaker accused with item 12's per-trace bound, at a visible cost |
 | 16 | §6.1 (new) | Gap | trace in the operand domain as well (relative `Td` operands) |
 | 17 | §7.1, Eq 11 | Error | missing minus sign; slot-domain variance |
-| 18 | §7.2, "54 points" | Error | the corrected scale is ≈ 1.2 pt (≈ 8 pt with a per-trace threshold) |
+| 18 | §7.2, "54 points" | Error | the corrected scale is ≈ 8 pt with the per-trace threshold (1.2 pt with a fixed one) |
 | 19 | §7.2, Eq 13 | Error | missing √(N/2) slot factor and the true width: Δ = N√(ℓ/2)σ_err σ_g/σ_w |
 | 20 | §7.2, Eq 14 and "q ≈ 2^50" | Error | the baseline modulus is ≈ 2^52 with a binary gadget; b = 2^10 adds ≈ 5.7 bits |
 | 21 | §7.3 | Error | ℓ = 6 → 8 polynomials in a/c₀; 88% → 85%; "8-bit increase" → ≈ 5.7 bits |
@@ -53,20 +53,22 @@ Notation used below: k = ⌈log_b q⌉ is the number of gadget digits (the paper
 **Replace with:**
 
 ```latex
-We give a concrete accusation threshold for averaging coalitions of a declared
-size and show, analytically and experimentally, that the admissible coalition
-size grows linearly with the number of watermarked coordinates, while the
-trace survives quantization to a step that grows with the fourth root of that
-number. Finally, by optimizing the gadget base ($b = 2^{10}$), we shrink a
+We give an accusation threshold computed for each leak, which bounds the
+probability of accusing any innocent user by $\epsilon$ whatever the leakers
+did (given that the trapdoor sampler meets its specification, which we verify
+empirically), and show, analytically and experimentally, that the traceable
+coalition size grows linearly with the number of watermarked coordinates and
+that the trace survives quantization to a step that grows with its square
+root. Finally, by optimizing the gadget base ($b = 2^{10}$), we shrink a
 ciphertext block from 61 to 9 polynomials (an 85\% reduction) while keeping
 the modulus at $q \approx 2^{58}$.
 ```
 
 **Why:**
-- (a) The quantization claim does not hold as stated. Against a threshold fixed before the leak, tracing survives quantization only up to about 1 pt for realistic documents (items 14, 18). It also fails for grids aligned with the original coordinates (item 15).
+- (a) The quantization claim holds only in a weaker form. With the per-trace threshold, tracing survives quantization up to δ\* ≈ σ_w√(12M)/z, about 1–4 pt for realistic documents and 8 pt for the paper's example, not 54 pt (items 14, 18); against a threshold fixed before the leak it would be only about 1 pt. It also fails for grids aligned with the original coordinates without a dither (item 15).
 - (b) The collusion bound depends on ℓ through the factor 1 + 1/ℓ (item 13).
 - (c) 88% compares ℓ ≈ 50 to ℓ = 6 polynomials. The real block sizes are 61 (binary gadget, k = 58, plus the 2 MP12 columns and c₁) and 9 (item 21).
-- (d) "Rigorously prove" relied on Bernstein with an unspecified constant and on independence assumptions that do not hold (items 11, 12). The concrete threshold of item 12 is a calibration, not a proof.
+- (d) "Rigorously prove" relied on Bernstein with an unspecified constant and on independence assumptions that do not hold (items 11, 12). Item 12's per-trace bound is rigorous given the sampler's specification, an assumption the abstract must state.
 
 **Evidence:** EVALUATION.md (X2, X3, X5); DECISIONS.md A15, C9.
 
@@ -244,46 +246,64 @@ conditionally on $\mathbf{e}_1$ (Section~6.3).
 
 **Evidence:** TODO.md, "Rigorous accusation threshold"; EVALUATION.md X1 (measured vs predicted innocent σ).
 
-## 12. §6.3, Eqs 23–27: the constant C_B and the threshold [Gap]
+## 12. §6.3, Eqs 23–27: the constant C_B and the threshold [Gap] *(revised 2026-10-22: the per-trace bound is implemented)*
 
 **Paper:** Eq 25, "τ̄ = C_B σ_w² √(ln(2n/ε)/(Mc))", with "universal constants κ, C_B > 0" from Bernstein's inequality.
 
-**Replace** Eq 25's unspecified constant with the threshold used in practice, and state its status:
+**Replace** Eq 25 with the per-trace bound the implementation uses, and state its assumption:
 
 ```latex
-In practice we accuse user $j$ when its normalized score
-$S_j = \langle \mathbf{w}_{\mathrm{leak}}, \mathbf{w}_{\mathrm{exp},j}\rangle /
-\|\mathbf{w}_{\mathrm{leak}}\|^2$ exceeds
+The tracer knows the encryption error $\mathbf{e}_1$ and the leaked residual
+$\mathbf{w}_{\mathrm{leak}}$. Given both, an innocent user's normalized score
+is linear in that user's offset,
 \begin{equation}
-  \tau = \sqrt{2\ln(2n/\epsilon)}\;\sqrt{c_{\max}/M},
+  S_j = \frac{\langle L^{\top}\mathbf{w}_{\mathrm{leak}}, \mathbf{g}_j\rangle}
+             {\|\mathbf{w}_{\mathrm{leak}}\|^2},
+  \qquad L : \mathbf{g} \mapsto -\mathrm{Re}\,\sigma(\langle \mathbf{e}_1,
+  \mathbf{g}\rangle)/\Delta ,
 \end{equation}
-the Gaussian tail of an innocent score of variance $c_{\max}/M$ with a union
-bound over $n$ users; in the notation of Eq~25 this is $C_B = \sqrt{2}$. The
-coalition size $c_{\max}$ must be fixed before tracing: against a larger
-coalition the threshold is too low and innocent users are accused. The
-threshold is a calibration rather than a proof: the innocent variance is
-$(1 + 1/\ell)\,c/M$ (Section~6.1), and the Gaussian tail is observed, not
-derived.
+and $\mathbf{w}_{\mathrm{leak}}$ does not depend on $\mathbf{g}_j$, whatever
+the leakers did. The offsets are sampled by the trapdoor sampler with a zero
+syndrome, i.e.\ from the discrete Gaussian $D_{\Lambda^{\perp}(\mathbf{a}), s}$
+centred at $0$, which is $0$-subgaussian with parameter $s$ (Micciancio and
+Peikert, Lemma~2.8). Hence
+\begin{equation}
+  \Pr[S_j \ge t] \le \exp\!\left(-\frac{t^2}{2D^2}\right), \qquad
+  D = \frac{s\,\|L^{\top}\mathbf{w}_{\mathrm{leak}}\|}
+           {\|\mathbf{w}_{\mathrm{leak}}\|^2},
+\end{equation}
+where $s$ is the sampler's per-coefficient standard deviation and
+$\|L^{\top}\mathbf{w}\|^2 = \tfrac{N}{2\Delta^2} \sum_k w_k^2
+\sum_c |\sigma(\mathbf{e}_{1,c})_k|^2$ is computed exactly from the record. We
+accuse user $j$ when
+\begin{equation}
+  S_j > \tau = D\,\sqrt{2\ln(n/\epsilon)},
+\end{equation}
+so that, by a union bound over the $n$ users, any innocent user is accused
+with probability at most $\epsilon$. The bound holds for any coalition size,
+any post-processing of the copies and any number of coordinates, and needs no
+declared $c_{\max}$. It assumes that the sampler meets its specification: that
+its output is statistically close to $D_{\Lambda^{\perp}(\mathbf{a}), s}$ with
+the configured $s$. We verify this empirically for our implementation (the
+measured per-coefficient spread is within $0.1$--$1.4\%$ of $s$, and the
+normalized innocent scores $S_j/D$ have unit variance), but it is not proven
+for the implementation.
 ```
 
-Then, in place of Eqs 26–27:
-- Members score ≈ 1, so half of a coalition is caught up to $c^{*} = M/(2\ln(2n/\epsilon))$.
-- Eq 27, which asks for a margin of $2\bar\tau$, guarantees every member up to $c_{\max} = M/(4C_B^2\ln(2n/\epsilon)) = c^{*}/4$.
+Then, in place of Eqs 26–27, keep the a-priori estimate for design:
+- For a clean average of c copies, D ≈ √((1 + 1/ℓ)c/M), so τ ≈ √(2 ln(n/ε))·√((1 + 1/ℓ)c/M); in the notation of Eq 25, C_B = √(2(1 + 1/ℓ)) ≈ 1.5 (a prediction of the per-trace threshold, not the accusation rule).
+- Members score ≈ 1, so half of a coalition is caught up to c\* = M/(2(1 + 1/ℓ) ln(n/ε)), at least one member below c\* for an exact average (the members' scores sum to c), and every member up to c\*/4 (Eq 27's margin of 2τ̄).
 
-Update the example of §6.3 ("on the order of 10³ malicious users"): with M = 10⁵, n = 10⁴, ε = 10⁻⁶, **c\* ≈ 2,100**. Eq 27 gives **c_max ≈ 530** with C_B = √2, and ≈ 470 with the measured spread (C_B = √(2(1 + 1/ℓ)) ≈ 1.5).
+Update the example of §6.3 ("on the order of 10³ malicious users"): with M = 10⁵, n = 10⁴, ε = 10⁻⁶, **c\* ≈ 1,930**, and Eq 27 gives **c ≈ 480**.
 
-**Proposed fix, not implemented (TODO.md, "Rigorous accusation threshold"): a per-trace bound.**
-- Given the record $\mathbf{e}_1$ and the leaked residual, an innocent score is linear in that user's offset: $S_j = \langle L^{\top}\mathbf{w}_{\mathrm{leak}}, \mathbf{g}_j\rangle / \|\mathbf{w}_{\mathrm{leak}}\|^2$, with $L : \mathbf{g} \mapsto -\mathrm{Re}\,\sigma(\langle \mathbf{e}_1, \mathbf{g}\rangle)/\Delta$.
-- The MP12 sampler's zero-syndrome offsets are $0$-subgaussian with parameter $s$ (Micciancio–Peikert, Lemma 2.8). Hence $\Pr[S_j \ge t] \le \exp(-t^2/(2\tau_1^2))$ with $\tau_1 = s\,\|L^{\top}\mathbf{w}_{\mathrm{leak}}\| / \|\mathbf{w}_{\mathrm{leak}}\|^2$, for any coalition strategy.
-- That threshold would be rigorous and would need no $c_{\max}$. It also follows the attacker's noise, so quantization would have to reach $\delta \approx \sigma_w\sqrt{12M}/z$ instead of item 14's $M^{1/4}$ scaling, and the dither of item 15 would work.
-- It was implemented and evaluated on a branch, but not adopted. If it is adopted, Eq 25 becomes this explicit bound, with no unspecified $C_B$.
+**State the assumption wherever the bound is claimed** (the abstract, §6.3, the conclusion): "a bound, given that the trapdoor sampler meets its specification (checked empirically)", never "exact" alone. A sampler whose spread exceeds s by a factor 1 + δ raises the real ε by about a factor (n/ε)^(2δ).
 
-**Why:** C_B was never specified, so Eq 25 could not be evaluated. The threshold above makes it concrete, and the need to declare c_max is a property of any such a-priori threshold, which the paper should state. Keep the margin of Eq 26: a member's score spreads around 1 with standard deviation √((1 + 1/ℓ)(c − 1)/M), about the innocent spread, so the threshold reaching 1 at c\* catches only about half the members (DECISIONS.md A14, "Guilty users").
+**Why:** C_B was never specified, so Eq 25 could not be evaluated. The first concrete threshold (√(2 ln(2n/ε))·√(c_max/M), C_B = √2) was a calibration. It was about 6% optimistic in z, it failed for small documents and for residuals concentrated on a few values, and it did not narrow with the attacker's noise. It also needed c_max fixed in advance; a smaller c_max than the real coalition accused 2–33% of innocent users. The per-trace bound has none of these problems. Keep the margin of Eq 26: a member's score spreads around 1 with standard deviation √((1 + 1/ℓ)(c − 1)/M), about the innocent spread (DECISIONS.md A14, "Guilty users").
 
 **Evidence:**
-- DECISIONS.md A15.
-- EVALUATION.md X3: c\* ≈ 100 measured at M = 4,096 (predicted 101–111). No false accusation with c_max = c and coalitions of up to 256. With c_max = 1, 2–33% of innocent users were accused, as predicted.
-- EVALUATION.md, "False accusations against ε".
+- DECISIONS.md A15 (the derivation, the assumption and the measurements).
+- EVALUATION.md X7 (innocent scores normalized by D against the bound) and X3 (coalitions without a declared c_max).
+- Engine tests: the offsets' spread and S_j/D with unit variance (`test_tracing`, `test_statistics`).
 
 ## 13. §6.3, the role of ℓ [Error]
 
@@ -291,33 +311,30 @@ Update the example of §6.3 ("on the order of 10³ malicious users"): with M = 1
 
 **Replace with:** "The trapdoor width $\ell$ enters the collusion bound only through the factor $1 + 1/\ell$ (Section~6.3), which tends to $1$ as $\ell$ grows: the decryption inner product collapses the $\ell$-dimensional vectors into one polynomial, but the per-slot energy of $\mathbf{e}_1$ still fluctuates with $2\ell$ degrees of freedom."
 
-## 14. §6.2, Eq 9 and A.2: the quantization threshold [Error]
+## 14. §6.2, Eq 9 and A.2: the quantization threshold [Error] *(revised 2026-10-22 for the per-trace threshold)*
 
 **Paper:** "Equating the standard deviation of the quantization perturbation with the guilty signal level σ_w² yields the heuristic threshold δ ≳ σ_w √(12M). (9)"
 
 **Replace with:**
 
 ```latex
-With quantization noise of variance $\delta^2/12$ independent of the watermark,
-the leaker's normalized score is $\sigma_w^2/(\sigma_w^2 + \delta^2/12)$, while
-the accusation threshold of Section~6.3 is fixed before the leak at
-$\tau = z/\sqrt{M}$, $z = \sqrt{2\ln(2n/\epsilon)}$ (a single leaker). Tracing
-therefore survives as long as
+With quantization noise of variance $v = \delta^2/12$ independent of the
+watermark, the leaker's normalized score is $\sigma_w^2/(\sigma_w^2 + v)$. The
+noise also narrows the innocent spread, to
+$\sigma_w\sqrt{(\sigma_w^2(1 + 1/\ell) + v)/M}\,/\,(\sigma_w^2 + v)$, and the
+per-trace threshold of Section~6.3 follows it: it is $z$ times that spread,
+$z = \sqrt{2\ln(n/\epsilon)}$. Tracing a single leaker therefore survives as
+long as
 \begin{equation}
-  \delta < \delta^{*} = \sigma_w \sqrt{12\left(\frac{\sqrt{M}}{z} - 1\right)} ,
+  \delta < \delta^{*} = \sigma_w \sqrt{12\left(\frac{M}{z^2} - \left(1 + \frac{1}{\ell}\right)\right)}
+  \approx \frac{\sigma_w\sqrt{12M}}{z} .
 \end{equation}
-which grows only as $M^{1/4}$. (The noise also narrows the innocent spread, to
-$\sigma_w\sqrt{(\sigma_w^2(1 + 1/\ell) + \delta^2/12)/M}\,/\,(\sigma_w^2 + \delta^2/12)$,
-which a fixed threshold cannot exploit.)
 ```
 
 **Why:**
-- Eq 9 sets z = 1 (one standard deviation), which is not a detection criterion.
-- It also lets the threshold scale with the noise, which a threshold fixed in advance does not do.
-- The corrected formula matches the measurements:
-  - On this paper's PDF (M = 4,532, n = 51), δ\* = 0.55 pt (Eq 9: 11.7 pt); the leaker is caught at δ = 0.5 pt in every run and missed at 0.6 pt.
-  - On a full block, δ\* = 0.78 pt (Eq 9: 22.2 pt); caught at 0.7 pt, missed at 0.8 pt.
-- With the per-trace bound proposed in item 12, δ\* would be about σ_w√(12M)/z, z ≈ 6 times below Eq 9.
+- Eq 9 sets z = 1 (one standard deviation), which is not a detection criterion. Its √M form is right, its constant is z ≈ 6 too large.
+- The formula matches the measurements (EVALUATION.md X2): δ\* = 1.26 pt for the corpus's LaTeX article (M = 1,908; caught at 1 pt, missed at 2 pt; Eq 9: 7.6 pt), and 3.7–3.9 pt for a full block (caught at 2 pt, at the threshold at 4 pt; Eq 9: 22–23 pt). For this paper's PDF (M = 4,532, n = 3), δ\* ≈ 2.1 pt (Eq 9: 11.7 pt).
+- A threshold fixed before the leak (the first implementation) cannot exploit the narrower spread: it gives δ\* = σ_w√(12(√M/z − 1)), which grows only as M^(1/4) (0.42–0.78 pt in the same experiments). State that the result depends on the per-trace threshold.
 - Likewise in A.2, replace the Chebyshev statement Eq 20 by the expression above.
 
 **Evidence:** EVALUATION.md X2. It covers three attacks: rounding to an unrelated grid, rounding to multiples of δ, and Gaussian noise. Predicted and measured scores and crossover points agree within a few percent.
@@ -340,19 +357,19 @@ independent of the watermark (subtractive dither) and the attack reduces to
 the unrelated-grid case with $\delta$ equal to the grid step. The price is a
 common displacement of every coordinate: $A/\sqrt{12} \approx 0.29$\,pt RMS
 for $A = 1$\,pt. It affects line and block positions, not glyph spacing
-within a line. Since a 1\,pt step exceeds $\delta^{*}$ (Eq~9) unless $M$ is
-large, the dither preserves a detectable trace but does not by itself get the
-leaker accused under the threshold of Section~6.3.
+within a line. With the per-trace threshold of Section~6.3, a 1\,pt step is
+below $\delta^{*}$ (Eq~9) for documents of a few thousand coordinates, and
+the leaker is accused.
 ```
 
 **Why / evidence:**
 - EVALUATION.md X5: an integer-coordinate PDF at production parameters, M = 4,960.
   - Without the dither, both rounding attacks remove the watermark.
-  - From A = 0.75–1 pt, the watermark survives, but the leaker reaches only 0.35–0.55× the threshold.
-  - With the per-trace bound of item 12 it was caught, with margins of 1.9–2.9×.
+  - From A = 0.75 pt (operand rounding) and A = 1 pt (position rounding), the leaker is accused with margins of 1.8–2.8× over the per-trace threshold (2026-10-22).
+  - With the first, fixed threshold the leaker reached only 0.35–0.55× it; the dither alone was not enough.
 - The dither is off by default in the implementation because its shift is visible (DECISIONS.md C9). The paper should therefore also state the limitation.
   - Rounding is one instance of an attacker *predicting* the original layout (grids, alignment, constant leading) and snapping the copy onto the prediction.
-  - An invisible offset, such as a rigid shift per text block, is undone the same way. EVALUATION.md X6: a trace at 0.35× the threshold after naive rounding, none after snapping blocks back to the grid.
+  - An invisible offset, such as a rigid shift per text block, is undone the same way. EVALUATION.md X6: 1.9× the threshold after naive rounding, no trace after snapping blocks back to the grid.
   - The watermark survives only on coordinates the attacker cannot predict to within its size.
   - Suggested addition after the paragraph above: "Consequently, the scheme's robustness to quantization holds for layouts whose coordinates are not predictable to within $\sigma_w$; for strictly gridded layouts it requires a visible dither."
 
@@ -366,15 +383,19 @@ attacker edits the operands. Rounding them adds independent noise per
 operand, which accumulates as a random walk in absolute positions. The tracer
 therefore also correlates the differences along each text-line chain,
 $(D\mathbf{w})_i = w_i - w_{\mathrm{prev}(i)}$, splitting $\epsilon$ between
-the two domains. The threshold of Section~6.3 applies with $M$ replaced by
-$M_{\mathrm{op}} = \mathrm{tr}(D^\top D)^2/\mathrm{tr}((D^\top D)^2) \approx 2M/3$,
-the number of independent values that gives an innocent operand-domain score
-the same spread.
+the two domains. The operand-domain score
+$\langle D\mathbf{w}_{\mathrm{leak}}, D\mathbf{w}_j\rangle/\|D\mathbf{w}_{\mathrm{leak}}\|^2
+= \langle D^\top D\mathbf{w}_{\mathrm{leak}}, \mathbf{w}_j\rangle/\|D\mathbf{w}_{\mathrm{leak}}\|^2$
+is again linear in $\mathbf{g}_j$, so the per-trace bound of Section~6.3 applies
+with $\mathbf{w}_{\mathrm{leak}}$ replaced by $D^\top D\mathbf{w}_{\mathrm{leak}}$
+in $L^{\top}\mathbf{w}$ and the normalization $\|D\mathbf{w}_{\mathrm{leak}}\|^2$.
 ```
 
+*(Revised 2026-10-22: the first version used the a-priori threshold with M replaced by M_op = tr(DᵀD)²/tr((DᵀD)²) ≈ 2M/3; the per-trace bound accounts for the chains exactly.)*
+
 **Evidence:**
-- EVALUATION.md X4, this paper's PDF with every operand rounded to one decimal: absolute-domain score 0.118 against a threshold of 0.090, operand-domain score 0.862 against 0.110.
-- At whole units, the operand score is 0.078, 10× the largest innocent one but below its threshold.
+- EVALUATION.md X4, the corpus's LaTeX article with every operand rounded to one decimal: absolute-domain score 0.166 against a per-trace threshold of 0.057, operand-domain score 0.848 against 0.159.
+- At whole units, the operand score is 0.034 against 0.046, close but not accused, at 0.65 pt RMS of visible damage.
 - DECISIONS.md C8, E3.
 
 ## 17. §7.1, Eq 11 and the variance statement [Error]
@@ -389,9 +410,9 @@ the same spread.
 
 **Paper:** "For a standard document yielding M ≈ 10⁵ coordinates, an adversary attempting blind quantization must apply a step size on the order of δ ≳ σ_w √(12M) ≈ 54 points … Thus, the watermark survives any utility-preserving quantization floor by a wide margin."
 
-**Replace with:** "For a document with $M \approx 10^5$ coordinates, $n = 10^4$ users and $\epsilon = 10^{-6}$, Eq~9 gives $\delta^{*} \approx 1.2$\,pt: quantizing to an unrelated grid of about 1.2\,pt, which moves lines and words by up to 0.6\,pt, escapes the threshold of Section~6.3. A threshold that adapts to the leak (Section~6.3) would raise this to about 8\,pt. Grids aligned with round original coordinates require the dither of Section~6.2."
+**Replace with:** "For a document with $M \approx 10^5$ coordinates, $n = 10^4$ users and $\epsilon = 10^{-6}$, Eq~9 gives $\delta^{*} \approx 8$\,pt: an attacker must quantize to an unrelated grid of about 8\,pt, moving lines and words by up to 4\,pt, to escape the per-trace threshold of Section~6.3. Grids aligned with round original coordinates require the dither of Section~6.2."
 
-**Why:** The claim "survives any utility-preserving quantization by a wide margin" does not hold with a threshold fixed before the leak. A 1–2 pt quantization is noticeable on close inspection, but far from illegible.
+**Why:** Eq 9's 54 pt is z ≈ 6.8 times too large (item 14). With the per-trace threshold, δ\* ≈ 8 pt, which is far from utility-preserving, so a weaker form of the claim survives: "survives any quantization that keeps the layout's appearance". With a threshold fixed before the leak it would be only 1.2 pt, so the claim depends on the per-trace threshold.
 
 ## 19. §7.2, Eq 13 [Error]
 
@@ -473,7 +494,7 @@ watermark of Section~6.3 and is covered by it.
 - **§8.2, add the three normalizations** that make σ_w hold on the page: values are converted to page points with the scale of the current transformation (a `Td` in a 12-pt text space would otherwise move by 0.6 pt) (C2); values beyond ±1024 pt get a coarse offset stored in the encrypted Syntax (C3); and each `Td` is encrypted as the line's absolute position within its text block, the client writing back differences, so the noise does not accumulate down the block (C8).
 - **§8.3, add:** the broadcaster signs the payload (item 7); the payload carries the engine parameters and a document identifier; optionally the dither of Section 6.2.
 - **§8.4, steps 1 and 3:** the client verifies the signature first, using the verification key bundled with its user key; it writes coordinates rounded to a fixed 10⁻⁶ pt step (item 8).
-- **§8.4, tracing:** the tracer recognizes the document by a fingerprint of the leaked file's layout structure, with no marker in the PDF (tracing against each stored document that shares it), scores both domains (item 16) and accuses with the threshold of item 12 for a coalition size the operator declares (`--c-max`).
+- **§8.4, tracing:** the tracer recognizes the document by a fingerprint of the leaked file's layout structure, with no marker in the PDF (tracing against each stored document that shares it), scores both domains (item 16) and accuses with the per-trace threshold of item 12 (no coalition size is declared; a leak too small or too noisy to accuse anyone is reported as such).
 
 **Evidence:** DECISIONS.md C1–C9, D1–D9 (D5: the fingerprint), E3; `middleware/ldw/`.
 
@@ -499,13 +520,11 @@ $\mathbf{w}_i$. Tracing therefore assumes that the leaked layout is
 add noise, average several copies), but does not replace it. A document whose
 coordinates were set independently of the received copy (re-typeset, retyped
 or recognized from an image) is statistically independent of every user's key,
-and no tracer can identify its source. Such a leak moves the coordinates by
-far more than $\sigma_w$, which only narrows the innocent scores' spread below
-what the threshold of Section~6.3 assumes, so no innocent user is accused; the
-tracer reports that the leak is not derived from a watermarked copy. (A leak
-that changes only a few coordinates concentrates the residual and widens the
-innocent spread, which an a-priori threshold does not cover; the per-trace
-bound proposed in Section~6.3 would.) Perturbations that keep
+and no tracer can identify its source. The per-trace threshold of
+Section~6.3 still bounds false accusations by $\epsilon$ for such a leak (it
+holds for any residual, also one that changes only a few coordinates), and
+the tracer reports when a leak is too small or too noisy for any user to be
+accused. Perturbations that keep
 the document's appearance but move every coordinate by more than
 $\delta^{*}$ (Eq.~9) visibly damage the layout, except where the original
 coordinates are predictable (Section~6.2), which is the scheme's main

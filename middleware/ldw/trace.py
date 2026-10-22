@@ -6,8 +6,13 @@ along each text-line chain. An attacker who rewrites the operands (rounds
 them, say) adds noise that accumulates down every text block in the absolute
 domain but stays per-operand in the operand domain, and vice versa for edits
 to absolute positions. Each domain gets half of epsilon, so the probability
-of accusing any innocent user stays at most epsilon (for coalitions of up to
-c_max users, A15).
+of accusing any innocent user stays at most epsilon.
+
+The thresholds are computed for each trace (DECISIONS.md A15): given the
+record and the leak, an innocent score is sub-Gaussian with a parameter the
+engine computes (trace_deviation), so the bound holds whatever the leakers did
+(any coalition, noise, rounding) and for any number of values, provided
+OpenFHE's key sampler meets its specification.
 
 The tracer recognizes the leaked document by its structural fingerprint
 (DECISIONS.md D5): no marker is written into protected PDFs. Several stored
@@ -28,11 +33,13 @@ from .store import Store
 class TraceResult:
     doc_id: str
     scores: dict[str, float]  # user id -> normalized score, ~1 guilty, ~0 innocent
-    threshold: float  # AccusationThreshold for `scores` (DECISIONS.md A15)
+    threshold: float  # per-trace threshold for `scores` (DECISIONS.md A15)
     accused: list[str]  # users above a threshold in either domain, best first
     coordinates: int  # M, the number of layout values compared
     epsilon: float  # bound on the probability of accusing any innocent user
-    c_max: int  # the coalition size the thresholds assume (A15)
+    # Every threshold is at least 1: not even a single leaker (score ~1) can be
+    # accused from this leak (too few values, or too much added noise)
+    untraceable: bool
     # The same in the operand domain (None when the document has no
     # text-line chains, and then `scores` uses all of epsilon)
     operand_scores: dict[str, float] | None = None
@@ -78,39 +85,19 @@ def _operand_residual(residual: list[float], prev: list[int | None]):
     return d, dtd
 
 
-def _operand_count(prev: list[int | None]) -> float:
-    """The number of independent values the operand domain is worth to
-    AccusationThreshold: M_op = tr(D^T D)^2 / tr((D^T D)^2).
-
-    For i.i.d. watermark values (A15's model) and a leak that averages c
-    copies, an innocent operand-domain score <D r, D w_j> / <D r, D r>
-    spreads as sqrt(c / M_op), as an absolute-domain score does with M
-    (D = I gives M_op = M). Long chains give M_op ~ 2M/3: using M would
-    underestimate the spread by ~sqrt(1.5) and break epsilon."""
-    dtd: dict[tuple[int, int], float] = {}
-    for i, q in enumerate(prev):
-        row = {i: 1.0} if q is None else {i: 1.0, q: -1.0}
-        for a, x in row.items():
-            for b, y in row.items():
-                dtd[a, b] = dtd.get((a, b), 0.0) + x * y
-    trace = sum(v for (a, b), v in dtd.items() if a == b)
-    frobenius = sum(v * v for v in dtd.values())  # tr((D^T D)^2), symmetric
-    return trace * trace / frobenius
-
-
 def trace_document(
     store: Store,
     leaked_pdf: bytes,
     doc_id: str | None = None,
     epsilon: float = 1e-6,
-    c_max: int = 1,
     batch_size: int = 64,
 ) -> TraceResult | NoAccusation:
     """Score every user against a leaked copy.
 
-    epsilon bounds the probability of accusing any innocent user, for
-    coalitions of up to c_max users that averaged their copies (A15); it is
-    split evenly between the two domains. User keys are loaded and scored
+    epsilon bounds the probability of accusing any innocent user, whatever
+    the leakers did to their copies (A15: the thresholds are computed for
+    this leak, so no coalition size is needed); it is split evenly between
+    the two domains. User keys are loaded and scored
     batch_size at a time (a key is about 2 MB at production parameters, and
     peak memory is about 100 MB + 6 MB x batch_size: EVALUATION.md, "Scale");
     the scores do not depend on the batching.
@@ -127,20 +114,20 @@ def trace_document(
     if not n:
         raise ValueError("the store has no users")
     if doc_id is not None:
-        result = _trace(store, layout, doc_id, n, epsilon, c_max, batch_size)
+        result = _trace(store, layout, doc_id, n, epsilon, batch_size)
         result.candidates = [doc_id]
         return result
 
     candidates = find_document(store, layout)
     if len(candidates) == 1:
-        result = _trace(store, layout, candidates[0], n, epsilon, c_max, batch_size)
+        result = _trace(store, layout, candidates[0], n, epsilon, batch_size)
         result.candidates = candidates
         return result
     results, errors = {}, []
     for d in candidates:
         try:
             results[d] = _trace(
-                store, layout, d, n, epsilon / len(candidates), c_max, batch_size
+                store, layout, d, n, epsilon / len(candidates), batch_size
             )
         except ValueError as e:  # the leak equals this candidate's original
             errors.append(e)
@@ -167,7 +154,6 @@ def _trace(
     doc_id: str,
     n: int,
     epsilon: float,
-    c_max: int,
     batch_size: int,
 ) -> TraceResult:
     """Trace a leak (already walked) against one stored document, scoring the
@@ -187,16 +173,17 @@ def _trace(
     has_chains = any(q is not None for q in prev)
     eps = epsilon / 2 if has_chains else epsilon
 
-    # The thresholds depend on the number of users and the document's
-    # structure, not on the keys
-    threshold = engine.accusation_threshold(len(residual), n, eps, c_max)
+    # The thresholds depend on the leak, the record and the number of users,
+    # not on the keys (A15)
+    threshold = engine.trace_threshold(residual, record, n, eps)
     operand_threshold = operand_scores = None
     if has_chains:
         d, dtd = _operand_residual(residual, prev)
-        # Rescale to <D r, D w_j> / <D r, D r>: ~1 for a leaker, as in A14
+        # Rescale to <D r, D w_j> / <D r, D r>: ~1 for a leaker, as in A14.
+        # The engine scores D^T D r, and the deviation of those scores scales
+        # with them, so the threshold takes the same factor
         scale = sum(x * x for x in dtd) / sum(x * x for x in d)
-        m_op = int(_operand_count(prev))  # rounded down: a larger threshold
-        operand_threshold = engine.accusation_threshold(m_op, n, eps, c_max)
+        operand_threshold = engine.trace_threshold(dtd, record, n, eps) * scale
         operand_scores = {}
 
     by_user: dict[str, float] = {}
@@ -225,7 +212,7 @@ def _trace(
         sorted(accused, key=lambda u: -margin(u)),
         len(residual),
         epsilon,
-        c_max,
+        threshold >= 1 and (operand_threshold is None or operand_threshold >= 1),
         operand_scores,
         operand_threshold,
     )
