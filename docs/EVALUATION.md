@@ -15,6 +15,7 @@ Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ 
 - **A single leaker is caught in any document with M ≥ 64 watermarked values** (X1). Real documents have thousands (the corpus's 12-page LaTeX article: 1,908; PIC.pdf: 4,532). Smaller leaks are reported as untraceable instead of risking innocent users.
 - **The closed-form predictions match the measurements** (scores, thresholds, crossover points) to within a few percent.
 - **Quantization (Eq 9).** The per-trace threshold narrows with the attacker's noise, so tracing survives a step δ up to **δ\* = σ_w √(12 (M/z² − (1 + 1/ℓ)))** ≈ σ_w √(12M)/z: 1.3 pt for the LaTeX article (crossover measured between 1 and 2 pt) and 3.7–3.9 pt for a full block (between 2 and 4 pt). With the old fixed threshold it was 0.42–0.78 pt. **Eq 9's σ_w √(12M) is still about 6× (= z) too optimistic** (7.6 and 22–23 pt), but the form √M is now right.
+- **Coalitions near the bounds (X8):** every member is caught at c\*/4 (2,400 member scores, none missed) and half at c\*, as the Gaussian member model predicts to within about 1 point at every c; the members' score tail is Gaussian down to 3.5σ.
 - **Collusion (Eq 10).** Half of an averaging coalition is caught at **c\* = M/(z²(1 + 1/ℓ))**: ≈ 97–103 at M = 4,096 (49% caught at c = 96) and ≈ 370–410 at M = 16,384 (90% at c = 256), without the tracer knowing c. Every member was caught up to c = 32 and 128, about c\*/3. In the paper's notation, C_B = √(2(1 + 1/ℓ)) ≈ 1.5 for the estimate.
 - **Attacks on the real PDF behave as the model predicts** (X4). Rounding the operands to one decimal is traced in both domains; rounding to whole points escapes, at 0.65 pt RMS of visible damage.
 - **Rounding back to the grid of round originals removes the watermark completely** when a document's coordinates are integers (X5). **The opt-in dither (C9) now gets the leaker accused**: from A = 0.75 pt against operand rounding and from A = 1 pt against position rounding, with margins of 1.8–2.8× (it reached only 0.5× the fixed threshold). It is still visible, so it stays off by default. An invisible alternative (a rigid shift per text block) loses its trace to an attacker who snaps blocks back to the grid (X6).
@@ -96,7 +97,7 @@ c users average their copies (w_leak = (1/c) Σ w_k). The 50 users outside the c
 | 16,384 | 192 | 99% | 0.71 | 0.71 | 0 | |
 | 16,384 | 256 | 90% | 0.83 | 0.83 | 0 | ≈ 373 |
 
-- **Where the coalition escapes.** Every member's expected score is 1 (A14), and the threshold grows as √c, so the members' mean score meets it at c\* = M/(z²(1 + 1/ℓ)), z² = 2 ln(n/ε), where about half the members are caught. c\* depends on n = 50 + c, which is why it drifts with c. Measured and predicted c\* agree. Each member's score spreads around 1 by about √((1 + 1/ℓ)(c − 1)/M), so every member is caught only up to about c\*/4 (DECISIONS.md A14, "Guilty users"). Here every member was caught up to c = 32 at M = 4,096 and c = 128 at M = 16,384.
+- **Where the coalition escapes.** Every member's expected score is 1 (A14), and the threshold grows as √c, so the members' mean score meets it at c\* = M/(z²(1 + 1/ℓ)), z² = 2 ln(n/ε), where about half the members are caught. c\* depends on n = 50 + c, which is why it drifts with c. Measured and predicted c\* agree. Each member's score spreads around 1 by about √((1 + 1/ℓ)(c − 1)/M), so every member is caught only up to about c\*/4 (DECISIONS.md A14, "Guilty users"). Here every member was caught up to c = 32 at M = 4,096 and c = 128 at M = 16,384. X8 measures both bounds densely.
 - **Innocent users were never accused**, with up to 256 colluders, although the tracer was not told c. With the old threshold the operator had to declare c_max: with c_max = 1 against a coalition of c ≥ 8, 2–33% of innocent users were accused (run of 2026-10-12). That failure mode is gone.
 - **The per-trace threshold equals the a-priori estimate for a clean average** to within 1–2%, so the estimate is a reliable planning tool for choosing M against an expected coalition size.
 - **Comparison with Eq 10 (= Eq 27).** Eq 10 has the same form, c_max < M / (4 C_B² ln(2n/ε)).
@@ -215,6 +216,51 @@ The per-trace thresholds were z = 4.80, 5.26 and 6.44 deviations D (n = 1,000; o
 - **A smaller version runs in the slow test tier** (`engine/python/tests/test_calibration.py`: N = 2048, 200 users, 75 records). It checks the a-priori spread, that z = S/D has unit variance, and the per-trace false accusations at ε = 10⁻² against a Poisson bound, each with a false-failure probability of 10⁻⁷.
 - *Before 2026-10-22* X7 calibrated the fixed threshold: its innocent spread was 1.056–1.064 × the assumed √(c/M) (the missing 1 + 1/ℓ), and one innocent user was accused at ε = 10⁻² (M = 256).
 
+## X8. Coalitions near both bounds (c\*/4 and c\*)
+
+![X8](evaluation/x8-coalition-bounds.png)
+
+`run.py --only X8` (not in the default full run; in the default `--quick` run, so the nightly smoke test covers it). 799 s on 2026-10-22. It measures how many members of an averaging coalition the per-trace threshold accuses near the two sizes A14 derives:
+- **c\*** = M/(z²(1 + 1/ℓ)), z² = 2 ln(n/ε): the threshold for a clean c-copy average reaches the members' mean score 1, so about half the members are caught;
+- **c\*/4**: the threshold is about 1/2, and every member should clear it by about z member deviations (Eq 26/27's margin).
+
+X3 samples c on a doubling grid; X8 samples it densely around both bounds.
+
+**Method.**
+- **Setup:** production parameters, ε = 10⁻⁶. One pool of n = 200 users is scored in every trace, so z, c\* and c\*/4 are the same for every c.
+- **Sizes:** c\* ≈ 23.8 and c\*/4 ≈ 6.0 at M = 1,024; c\* ≈ 95.2 and c\*/4 ≈ 23.8 at M = 4,096. c = round(f·c\*) for 16 factors from 0.15 to 1.5, dense around 0.25 and 1.
+- **Records:** 100 per M, each a fresh synthetic layout with the pool shuffled (seeded). The first c users of that order average their copies, so coalitions are nested within a record and independent across records.
+- **Tracer:** never told c.
+- **Scoring shortcut (accepted by the user):** each user's expected watermark is computed once per record, and every coalition is scored from it with the formula `trace_scores` uses. This takes 13 minutes instead of about 3 hours. On the first record of each M it is checked against the engine path, and must agree (see the docstring of `experiments.coalition_bounds`).
+
+| M | c (c/c\*) | threshold | members caught: predicted / measured | worst trace | ≥ 1 member accused | member std: measured / predicted |
+|---:|---|---:|---:|---:|---:|---:|
+| 1,024 | 6 (0.25) | 0.50 | 1.000 / 1.000 | 1.000 | 100 of 100 | 0.072 / 0.074 |
+| 1,024 | 14 (0.59) | 0.77 | 0.973 / 0.966 | | 100 of 100 | 0.121 / 0.120 |
+| 1,024 | 24 (1.0) | 1.00 | 0.489 / 0.495 | 0.33 | 100 of 100 | 0.157 / 0.159 |
+| 1,024 | 36 (1.5) | 1.23 | 0.125 / 0.118 | | 100 of 100 | 0.195 / 0.196 |
+| 4,096 | 24 (0.25) | 0.50 | 1.000 / 1.000 | 1.000 | 100 of 100 | 0.081 / 0.080 |
+| 4,096 | 57 (0.60) | 0.77 | 0.966 / 0.963 | | 100 of 100 | 0.124 / 0.124 |
+| 4,096 | 95 (1.0) | 1.00 | 0.505 / 0.509 | 0.40 | 100 of 100 | 0.160 / 0.161 |
+| 4,096 | 143 (1.5) | 1.22 | 0.132 / 0.132 | | 100 of 100 | 0.197 / 0.198 |
+
+- **The member model holds everywhere.** At all 32 points the measured fraction caught matches the Gaussian member model, N(1, (1 + 1/ℓ)(c − 1)/M) against each trace's threshold, to within about 1 percentage point. The members' spread matches √((1 + 1/ℓ)(c − 1)/M) to within 2–4%.
+- **c\*/4: every member caught in every trace.** At M = 4,096, 2,400 member scores were all accused: the per-member miss rate is below 0.13% at 95% confidence (below 0.5% at M = 1,024, from 600 scores). The lowest member scored 2.85 predicted deviations above the threshold (3.63 at M = 1,024). In practice every member was still caught up to c = 38 (1.6 × c\*/4) at M = 4,096 and c = 8 (1.3 × c\*/4) at M = 1,024.
+- **The miss rate at c\*/4 can only be bounded, not observed.** The model predicts about 10⁻¹⁰ per member, which no affordable run can see (the user chose to report the bound, 2026-10-22). As supporting evidence, X8 checks the members' score distribution itself, as X7 does for innocent users. The lower tail of z = (S − 1)/√((1 + 1/ℓ)(c − 1)/M), over all member scores, against N(0, 1):
+
+  | z below | M = 1,024 (27,000 scores) | M = 4,096 (107,600 scores) | N(0, 1) |
+  |---:|---:|---:|---:|
+  | −1 | 1.63·10⁻¹ | 1.60·10⁻¹ | 1.59·10⁻¹ |
+  | −2 | 2.33·10⁻² | 2.21·10⁻² | 2.28·10⁻² |
+  | −3 | 1.56·10⁻³ | 8.4·10⁻⁴ | 1.35·10⁻³ |
+  | −3.5 | 2.6·10⁻⁴ (7 scores) | 8.4·10⁻⁵ (9 scores) | 2.3·10⁻⁴ |
+  | −4 | 0 | 0 | 3.2·10⁻⁵ |
+
+  The tail is Gaussian as far as it can be seen (`docs/evaluation/x8-member-tail.png`). At M = 4,096 it is slightly lighter than the model, so the model's miss rate is if anything pessimistic.
+- **c\*: half the coalition**, 49.5% and 50.9% (model 48.9% and 50.5%). In the worst single trace 33–40% of the members were caught.
+- **At least one member was accused in every one of the 3,200 traces.** Below c\* this is guaranteed: an exact average's member scores sum to c, measured to within 8·10⁻⁶. Above c\*, where the threshold exceeds 1 (908 traces), it still happened every time, because the members' spread puts some above the threshold. That is not a guarantee.
+- **No false accusation** among the 505,400 innocent scores.
+
 ## Exposure: how predictable real layouts are
 
 `evaluation/exposure.py` (2026-10-12; no keys, no engine) measures, for each corpus document, how many Signal values an attacker could predict without any key, and so restore by snapping a copy (TODO.md, "Resist rounding to round originals without visible cost"). It also measures how many decimals the producer wrote against what the client writes after decryption (TODO.md, "The protection is still detectable from the content streams").
@@ -284,6 +330,7 @@ The scheme's hardness assumptions at production parameters, with the lattice est
 ```bash
 uv run python evaluation/run.py       # X1–X6, ~20 min at production parameters
 uv run python evaluation/run.py --only X7   # the calibration, ~35–50 min (keys kept in build/evaluation/X7-store)
+uv run python evaluation/run.py --only X8   # coalitions near c*/4 and c*, ~15 min
 uv run python evaluation/scale.py     # manual: 5,000 users, ~10 GB of keys, deleted afterwards
 uv run python evaluation/figures.py   # regenerates docs/evaluation/*.png
 # security estimate (SageMath in Docker; see evaluation/security_estimate.py)

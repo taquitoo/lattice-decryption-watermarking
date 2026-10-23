@@ -4,11 +4,14 @@
     uv run python evaluation/run.py --quick         # small sizes, a smoke test
     uv run python evaluation/run.py --only X2 X3    # selected experiments
     uv run python evaluation/run.py --only X7       # the calibration (~45 min)
+    uv run python evaluation/run.py --only X8       # coalition bounds (~30 min)
     uv run python evaluation/figures.py             # figures from the results
 
 Results go to build/evaluation/<experiment>.json. The default run takes about
 20 minutes, mostly the 306 user keys (~0.75 s each at N = 2^15) and X2's three
 datasets. X7 keeps its 1,000 users in build/evaluation/X7-store between runs.
+X7 and X8 run only when named (X8 is in the default --quick run, so the
+nightly smoke test covers it).
 """
 
 from __future__ import annotations
@@ -49,6 +52,15 @@ FULL = {
     "X6": {"blocks": 80, "per_block": 50, "users": 20},
     # Not in the default run (about 45 minutes): run with --only X7
     "X7": {"users": 1000, "Ms": [256, 4096], "records": 40, "coalition": 4},
+    # Not in the default run (about 30 minutes): run with --only X8. Factors
+    # of c*: dense around c*/4 (0.25) and around c* (1)
+    "X8": {
+        "Ms": [1024, 4096],
+        "factors": [0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.6, 0.75]
+        + [0.85, 0.95, 1, 1.05, 1.15, 1.3, 1.5],
+        "users": 200,
+        "records": 100,
+    },
 }
 QUICK = {
     "X1": {"Ms": [64, 1024], "innocents": 5, "records": 1},
@@ -58,15 +70,25 @@ QUICK = {
     "X5": {"users": 4, "amplitudes": [0, 1], "records": 1},
     "X6": {"blocks": 8, "per_block": 50, "users": 4},
     "X7": {"users": 8, "Ms": [256], "records": 2, "coalition": 2},
+    "X8": {
+        "Ms": [256],
+        "factors": [0.25, 1],
+        "users": 12,
+        "records": 2,
+        "min_innocents": 4,
+    },
 }
-DEFAULT = [x for x in FULL if x != "X7"]
+DEFAULT = [x for x in FULL if x not in ("X7", "X8")]
+QUICK_DEFAULT = [x for x in FULL if x != "X7"]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--quick", action="store_true", help="small sizes")
-    parser.add_argument("--only", nargs="+", choices=list(FULL), default=DEFAULT)
+    parser.add_argument("--only", nargs="+", choices=list(FULL))
     args = parser.parse_args()
+    if args.only is None:
+        args.only = QUICK_DEFAULT if args.quick else DEFAULT
     sizes = QUICK if args.quick else FULL
     suffix = "-quick" if args.quick else ""
 
@@ -97,6 +119,8 @@ def main() -> None:
         # The users are kept between runs: generating 1,000 keys takes ~15 min
         store = RESULTS / ("X7-store" + suffix)
         save("X7" + suffix, experiments.calibration(store, **sizes["X7"]))
+    if "X8" in args.only:
+        save("X8" + suffix, experiments.coalition_bounds(pop, **sizes["X8"]))
     log(f"total {time.time() - start:.0f} s")
 
 

@@ -409,6 +409,12 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Why:** At ε = 10⁻⁶ false accusations are unobservable, so the threshold's calibration can only be checked through the tail of the innocent distribution and at large ε (10⁻², 10⁻³), where the documented 1 + 1/ℓ excess spread should show. Ten thousand users (TODO's first plan) would need about 20 GB of keys; reusing 1,000 users across many records gives the same number of scores, and the scale script covers the memory question separately at a size the machine can hold.
 - **Alternatives:** Part of the default run (would triple it). Fresh users per record (keygen-bound, 0.8 s per user). Simulated scores (would test the model, not the engine).
 
+### G4. X8 measures coalitions near both bounds, with a scoring shortcut *(2026-10-22)*
+- **Decision:** X8 (`experiments.coalition_bounds`) samples averaging coalitions densely around c\*/4 and c\* (A14) at M = 1,024 and 4,096, with one pool of 200 users scored in every trace and 100 records per M. It is not in the default full run (`--only X8`, about 15 min), but it is in the default `--quick` run, which the nightly CI executes (user's choice). At c\*/4 it reports an upper bound on the per-member miss rate (0 misses in K scores: below 3/K at 95%). As an extra, it checks the lower tail of the members' normalized scores against the Gaussian member model (user's choices). X3 stays as it is and points to X8. M = 16,384 is not measured: about one more hour, for no added value.
+- **Scoring shortcut (user's choice):** each user's expected watermark is computed once per record, and every coalition is scored from it with TraceScores' formula, ⟨w, w_exp⟩/⟨w, w⟩. The threshold still comes from the engine's `trace_deviation`. On the first record of each M the shortcut is checked against `common.trace` and must agree; the reasoning is in the experiment's docstring.
+- **Why:** The model predicts a miss rate of about 10⁻¹⁰ at c\*/4, which no affordable run can observe. Testing the model where misses are frequent, plus its tail, is the strongest available evidence. Calling `trace_scores` once per coalition would recompute the same 200 watermarks 16 times per record: about 3 h per run instead of 13 min, which would also rule out a useful nightly quick run.
+- **Alternatives:** 100× more records (about 22 h; the bound would improve only to 0.0013%). Scoring every coalition through the engine (exact by construction, but 3 h). Folding X3 into X8.
+
 ---
 
 ## Open decisions (to be taken)

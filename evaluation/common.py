@@ -132,8 +132,52 @@ def c_star(M: int, n: int, width: int, epsilon: float = EPSILON) -> float:
     threshold for a c-copy average, z sqrt((1 + 1/l) c / M) (per trace and
     a priori alike): c = M / (z^2 (1 + 1/l)), about half the members caught.
     Eq 27 with C_B = sqrt(2 (1 + 1/l)) and without its margin factor 4
-    (which asks for every member)."""
+    (which asks for every member: c_every)."""
     return M / (z_squared(n, epsilon) * (1 + 1 / width))
+
+
+def c_every(M: int, n: int, width: int, epsilon: float = EPSILON) -> float:
+    """The every-member bound c*/4 = M / (4 z^2 (1 + 1/l)) (A14, "Guilty
+    users"): there the threshold for a c-copy average is about 1/2, so a
+    member's margin 1 - tau equals tau, and every member clears it with the
+    same z that protects innocents (Eq 26's margin, Eq 27's factor 4)."""
+    return c_star(M, n, width, epsilon) / 4
+
+
+def member_std(M: int, width: int, c: int) -> float:
+    """Predicted standard deviation of a coalition member's score around 1
+    for an exact average of c copies (A14, "Guilty users"):
+    sqrt((1 + 1/l)(c - 1) / M), about the innocent spread. Zero for c = 1."""
+    return math.sqrt((1 + 1 / width) * (c - 1) / M)
+
+
+def member_caught(tau: float, M: int, width: int, c: int) -> float:
+    """The fraction of members accused by threshold tau under the Gaussian
+    member model, S_i ~ N(1, member_std^2) (a Gaussian approximation: S_i is
+    a quadratic form in the coalition's keys): Q((tau - 1) / member_std)."""
+    s = member_std(M, width, c)
+    if s == 0:
+        return 1.0 if tau < 1 else 0.0
+    return 0.5 * math.erfc((tau - 1) / (s * math.sqrt(2)))
+
+
+def member_tail(rows: list[dict], width: int, ts: list[float]) -> dict:
+    """The lower tail of coalition members' scores (X8), for comparison with
+    the Gaussian member model: each member score S_i of an exact c-copy
+    average is normalized as z = (S_i - 1) / sqrt((1 + 1/l)(c - 1)/M) and
+    the fraction with z < -t is returned for each t (a miss happens on the
+    low side), with the count of normalized scores. Within one trace the
+    scores sum to c, a mild negative correlation that does not bias the
+    tail fractions."""
+    z = []
+    for r in rows:
+        std = math.sqrt((1 + 1 / width) * (r["c"] - 1) / r["M"])
+        z.extend((s - 1) / std for s in r["members"])
+    return {
+        "count": len(z),
+        "below": {str(t): sum(v < -t for v in z) / len(z) for t in ts},
+        "gaussian": {str(t): 0.5 * math.erfc(t / math.sqrt(2)) for t in ts},
+    }
 
 
 def corpus_pdf(name: str) -> bytes:

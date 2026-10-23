@@ -8,6 +8,8 @@ X5  grid dither: an integer-coordinate PDF rounded back to its grid
 X6  invisible offsets: rigid per-block shifts against a grid-snapping attacker
 X7  calibration: false accusations over ~10^5 innocent scores (not in the
     default run: about 45 minutes)
+X8  coalition bounds: members caught near c*/4 and c* (A14; not in the
+    default full run: about 30 minutes)
 
 Every trace accuses with the per-trace threshold (A15, revised 2026-10-22) and
 records how many innocent users it accused; the a-priori AccusationThreshold
@@ -21,6 +23,7 @@ from __future__ import annotations
 import cmath
 import io
 import math
+import operator
 import random
 import statistics
 import time
@@ -28,6 +31,7 @@ import time
 from common import (
     EPSILON,
     Population,
+    c_every,
     c_star,
     delta_fixed,
     delta_paper,
@@ -35,10 +39,14 @@ from common import (
     guilty_mean,
     innocent_std,
     log,
+    member_caught,
+    member_tail,
+    member_std,
     corpus_pdf,
     corpus_values,
     residual,
     trace,
+    z_squared,
 )
 
 
@@ -234,6 +242,167 @@ def collusion(
                     f"{rows[-1]['member_mean']:.3f}"
                 )
     return {"innocents": innocents, "epsilon": EPSILON, "rows": rows}
+
+
+TAIL_TS = [1.0, 2.0, 3.0, 3.5, 4.0, 4.5]  # X8's member tail points
+
+
+def coalition_bounds(
+    pop: Population,
+    Ms: list[int],
+    factors: list[float],
+    users: int,
+    records: int,
+    min_innocents: int = 20,
+) -> dict:
+    """X8: averaging coalitions sampled densely around c*/4 and c* (A14).
+
+    One pool of `users` users is scored in every trace, so n (and with it z,
+    c* and c*/4) is the same for every coalition size. For each M the sizes
+    are c = round(f · c*(M, n)) for f in `factors` (at least 2, distinct, and
+    leaving at least `min_innocents` innocent users). Each record encrypts a
+    fresh layout, shuffles the pool (seeded), and for every c averages the
+    copies of the first c users of that order: the coalitions of one record
+    are nested, those of different records independent. The tracer accuses
+    with the per-trace threshold (A15), which is not told c.
+
+    Scoring shortcut (accepted by the user, 2026-10-22). The tracer's
+    TraceScores recomputes every user's expected watermark (ExpectedWatermark,
+    about 21 ms per user at production size) each time it is called. X8
+    scores many coalitions of the same record against the same users, so
+    going through TraceScores once per coalition would recompute the same
+    `users` watermarks once per coalition size: about 50 s per record and
+    3 hours for the full run. Instead, every user's ExpectedWatermark is
+    computed once per record, and each coalition's scores are
+    <w, w_exp,j> / <w, w>, the exact formula TraceScores applies (A14), as
+    plain dot products; the threshold still comes from the engine
+    (TraceDeviation) for each coalition. The full run takes about 13 minutes.
+    Safeguard: on the first record of each M the shortcut's scores and
+    threshold are compared with the engine path (common.trace) and must
+    agree, so if TraceScores ever changed, a rerun of X8 fails instead of
+    silently measuring something else.
+
+    Predictions per trace: the Gaussian member model (members ~ N(1,
+    (1 + 1/l)(c - 1)/M), common.member_caught) against the trace's own
+    threshold and against the a-priori estimate; "at least one member
+    accused" is guaranteed whenever the threshold is below 1, since an exact
+    average's member scores sum to c (recorded as member_sum).
+
+    What it resolves: the model predicts no miss at c*/4 (the margin 1 - tau
+    is about z member deviations, z ≈ 6), so the measurement is an upper
+    bound on the per-member miss rate there: with K member scores at c ≈ c*/4
+    and none missed, below 3/K at 95%. With 100 records that is K ≈ 2,400 at
+    M = 4,096 (c ≈ 24, rate < 0.13%; every member caught in each trace, rate
+    of a trace with a miss < 3%) and K ≈ 600 at M = 1,024 (rate < 0.5%).
+    Near c* the caught fraction per point is a mean over records × c member
+    scores, well within a few percent of its value. Because no miss at c*/4
+    can be observed directly, the run also checks the members' score
+    distribution itself (`member_tail`, as X7 does for innocent users): the
+    lower tail of (S_i - 1) / sqrt((1 + 1/l)(c - 1)/M) over all member scores
+    against the Gaussian model that predicts the miss rate.
+    """
+    engine = pop.engine
+    width = engine.width
+    pool = pop.ensure(users)
+    n = len(pool)
+    z = math.sqrt(z_squared(n))
+    sizes = {}
+    for M in Ms:
+        cs = sorted({max(2, round(f * c_star(M, n, width))) for f in factors})
+        if cs[-1] > n - min_innocents:
+            raise ValueError(
+                f"M = {M}: c up to {cs[-1]} leaves fewer than {min_innocents} "
+                f"innocent users among {n}; raise `users`"
+            )
+        sizes[M] = cs
+        log(f"X8 M={M}: c* = {c_star(M, n, width):.1f}, c = {cs}")
+    rng = random.Random(8)
+    rows = []
+    for M in Ms:
+        cs = sizes[M]
+        for r in range(records):
+            start = time.time()
+            values = _layout(M, rng)
+            ct, record = engine.encrypt_signal(pop.public_key, values)
+            order = list(range(n))
+            rng.shuffle(order)
+            expected = [
+                engine.expected_watermark(record, pool[j], pop.master_key)
+                for j in range(n)
+            ]
+            total = [0.0] * M  # running sum of the members' copies
+            joined = 0
+            for c in cs:
+                while joined < c:
+                    copy = engine.decrypt_signal(pool[order[joined]], ct)
+                    total = [a + b for a, b in zip(total, copy)]
+                    joined += 1
+                w = residual([t / c for t in total], values)
+                ww = sum(x * x for x in w)
+                scores = [sum(map(operator.mul, w, e)) / ww for e in expected]
+                deviation = engine.trace_deviation(w, record)
+                threshold = deviation * z
+                estimate = engine.accusation_threshold(M, n, EPSILON, c)
+                if r == 0 and c == cs[0]:
+                    check = trace(pop, w, record, pool, c_max=c)
+                    assert abs(check["threshold"] - threshold) <= 1e-12 * threshold
+                    assert all(
+                        abs(a - b) <= 1e-9 for a, b in zip(check["scores"], scores)
+                    )
+                members = [scores[j] for j in order[:c]]
+                innocent = [scores[j] for j in order[c:]]
+                accused = [s > threshold for s in members]
+                s_pred = member_std(M, width, c)
+                rows.append(
+                    {
+                        "M": M,
+                        "record": r,
+                        "c": c,
+                        "n": n,
+                        "c_star": c_star(M, n, width),
+                        "c_every": c_every(M, n, width),
+                        "threshold": threshold,
+                        "estimate": estimate,
+                        "caught": sum(accused) / c,
+                        "at_least_one": any(accused),
+                        "member_min": min(members),
+                        "member_mean": statistics.fmean(members),
+                        # around their mean, which is exactly 1 (sum c), so
+                        # without Bessel's correction (stdev would be biased
+                        # up by sqrt(c / (c - 1)))
+                        "member_std": statistics.pstdev(members),
+                        "member_sum": sum(members),
+                        "member_std_pred": s_pred,
+                        # the lowest member's margin over the threshold, in
+                        # predicted member deviations
+                        "margin": (min(members) - threshold) / s_pred,
+                        "pred_caught": member_caught(threshold, M, width, c),
+                        "pred_caught_apriori": member_caught(estimate, M, width, c),
+                        "innocents": len(innocent),
+                        "innocent_max": max(innocent),
+                        "false_accusations": sum(s > threshold for s in innocent),
+                        "members": [round(s, 6) for s in members],
+                    }
+                )
+            last = rows[-1]
+            log(
+                f"X8 M={M} r={r}: c={cs[0]}..{cs[-1]}, at c={last['c']} caught "
+                f"{last['caught']:.2f} (threshold {last['threshold']:.3f}), "
+                f"{time.time() - start:.1f} s"
+            )
+    return {
+        "users": n,
+        "width": width,
+        "epsilon": EPSILON,
+        "records": records,
+        "factors": factors,
+        "sizes": {str(M): cs for M, cs in sizes.items()},
+        "member_tail": {
+            str(M): member_tail([r for r in rows if r["M"] == M], width, TAIL_TS)
+            for M in Ms
+        },
+        "rows": rows,
+    }
 
 
 def _round_operands(pdf_bytes: bytes, decimals: int) -> bytes:

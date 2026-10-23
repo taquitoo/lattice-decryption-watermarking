@@ -62,6 +62,14 @@ def _mean_by(rows, key, field):
     return xs, [statistics.fmean(groups[x]) for x in xs]
 
 
+def _min_by(rows, key, field):
+    groups = defaultdict(list)
+    for r in rows:
+        groups[r[key]].append(r[field])
+    xs = sorted(groups)
+    return xs, [min(groups[x]) for x in xs]
+
+
 def separation() -> None:
     data = load("X1")
     rows = data["rows"]
@@ -258,6 +266,129 @@ def calibration() -> None:
     plt.close(fig)
 
 
+def coalition_bounds(name: str = "X8", out: Path | None = None) -> None:
+    """X8: the fraction of coalition members accused against c/c*, with the
+    Gaussian member model's prediction, and the members' spread against
+    sqrt((1 + 1/l)(c - 1)/M) (A14). `name` and `out` let a quick run be
+    drawn elsewhere (e.g. "X8-quick" into a scratch file)."""
+    data = load(name)
+    rows = data["rows"]
+    Ms = sorted({r["M"] for r in rows})
+    fig, axes = plt.subplots(
+        2, len(Ms), figsize=(3.4 * len(Ms) + 0.4, 5.6), squeeze=False
+    )
+    for i, M in enumerate(Ms):
+        sub = [r for r in rows if r["M"] == M]
+        c_star = sub[0]["c_star"]
+        for r in sub:
+            r["x"] = r["c"] / c_star
+            r["one"] = 1.0 if r["at_least_one"] else 0.0
+        xs, caught = _mean_by(sub, "x", "caught")
+        _, worst = _min_by(sub, "x", "caught")
+        _, one = _mean_by(sub, "x", "one")
+        _, pred = _mean_by(sub, "x", "pred_caught")
+        _, pred_apriori = _mean_by(sub, "x", "pred_caught_apriori")
+        ax = axes[0][i]
+        ax.plot(xs, pred_apriori, color=INK_2, linewidth=1.5, label="model, a priori")
+        ax.plot(
+            xs,
+            pred,
+            color=INK_2,
+            linestyle="--",
+            linewidth=1.5,
+            label="model, per-trace τ",
+        )
+        ax.plot(xs, caught, marker="o", color=SERIES[0], label="members caught (mean)")
+        ax.plot(
+            xs,
+            worst,
+            marker="v",
+            linewidth=1,
+            color=SERIES[0],
+            alpha=0.5,
+            label="worst trace",
+        )
+        ax.plot(
+            xs,
+            one,
+            marker="s",
+            linewidth=1,
+            color=SERIES[1],
+            label="≥ 1 member accused",
+        )
+        for x, text in ((0.25, "c*/4"), (1, "c*")):
+            ax.axvline(x, color=MUTED, linewidth=1, linestyle=":")
+            ax.text(x, 1.06, text, color=INK_2, fontsize=8, ha="center")
+        ax.set_ylim(-0.03, 1.05)
+        ax.set_xlabel(f"c / c*   (c* ≈ {c_star:.0f})")
+        ax.set_title(f"M = {M:,}", pad=14)
+        if i == 0:
+            ax.set_ylabel("fraction of members accused")
+            ax.legend(loc="lower left", fontsize=7)
+
+        ax = axes[1][i]
+        _, measured = _mean_by(sub, "x", "member_std")
+        _, predicted = _mean_by(sub, "x", "member_std_pred")
+        ax.plot(
+            xs, predicted, color=INK_2, linewidth=1.5, label="√((1 + 1/ℓ)(c − 1)/M)"
+        )
+        ax.plot(xs, measured, marker="o", color=SERIES[0], label="measured")
+        ax.set_xlabel("c / c*")
+        if i == 0:
+            ax.set_ylabel("member score std")
+            ax.legend(loc="upper left", fontsize=7)
+    fig.suptitle(
+        f"X8. Coalitions near c*/4 and c*\n{data['records']} records per "
+        f"point, n = {data['users']} users scored",
+        x=0.01,
+        ha="left",
+        fontsize=11,
+        fontweight="bold",
+        color=INK,
+    )
+    fig.tight_layout()
+    fig.savefig(out or FIGURES / "x8-coalition-bounds.png", dpi=160)
+    plt.close(fig)
+    member_tail_figure(data, None if out is None else out.with_name("x8-tail.png"))
+
+
+def member_tail_figure(data: dict, out: Path | None = None) -> None:
+    """X8 (c): the lower tail of members' normalized scores against the
+    Gaussian member model, the distribution behind the predicted miss rate
+    at c*/4 (computed from the member scores, so older X8 results work too)."""
+    import math
+
+    from common import member_tail
+
+    ts = [0.5 * i for i in range(2, 10)]
+    fig, ax = plt.subplots(figsize=(6.4, 3.6))
+    for i, M in enumerate(sorted({r["M"] for r in data["rows"]})):
+        tail = member_tail([r for r in data["rows"] if r["M"] == M], data["width"], ts)
+        shown = [(t, tail["below"][str(t)]) for t in ts if tail["below"][str(t)] > 0]
+        ax.plot(
+            *zip(*shown),
+            marker="o",
+            color=SERIES[i],
+            label=f"M = {M:,} ({tail['count']:,} member scores)",
+        )
+    ax.plot(
+        ts,
+        [0.5 * math.erfc(t / math.sqrt(2)) for t in ts],
+        color=INK_2,
+        linestyle="--",
+        linewidth=1.5,
+        label="model: N(0, 1)",
+    )
+    ax.set_yscale("log")
+    ax.set_xlabel("t, with z = (S − 1) / √((1 + 1/ℓ)(c − 1)/M)")
+    ax.set_ylabel("fraction of members with z < −t")
+    ax.set_title("X8. The members' lower tail against the Gaussian model")
+    ax.legend(loc="lower left", fontsize=8)
+    fig.tight_layout()
+    fig.savefig(out or FIGURES / "x8-member-tail.png", dpi=160)
+    plt.close(fig)
+
+
 def main() -> None:
     FIGURES.mkdir(parents=True, exist_ok=True)
     separation()
@@ -266,6 +397,8 @@ def main() -> None:
     dither()
     if (RESULTS / "X7.json").is_file():  # X7 is not part of the default run
         calibration()
+    if (RESULTS / "X8.json").is_file():  # nor is X8
+        coalition_bounds()
     print(f"figures in {FIGURES}")
 
 

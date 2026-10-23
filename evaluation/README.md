@@ -18,6 +18,7 @@ uv run python evaluation/figures.py          # docs/evaluation/*.png from the re
 | X5 `dither` | An integer-coordinate PDF rounded back to its grid (operands or absolute positions), for dither widths A = 0 to 2 pt, with the displacement every copy pays | §6.2 (DECISIONS.md C9) |
 | X6 `invisible_offsets` | Whether an offset that keeps every text block's internal alignment (a rigid shift per block, invisible) protects integer coordinates against rounding, and against an attacker who snaps each block back onto the grid | §6.2 (DECISIONS.md C9) |
 | X7 `calibration` | Not in the default run (`--only X7`, about 35–50 min): false accusations of the per-trace threshold over about 10⁵ innocent scores (1,000 users reused across 120 records at M = 256 and 4,096, single leakers and 4-user coalitions), and the tail of the scores normalized by `TraceDeviation` against N(0, 1) and the sub-Gaussian bound | §6.3 (DECISIONS.md A15, G3) |
+| X8 `coalition_bounds` | Not in the default full run (`--only X8`, about 15 min; in the default `--quick` run): averaging coalitions sampled densely around c\*/4 and c\* (200 users, M = 1,024 and 4,096, 100 records), the fraction of members caught against the Gaussian member model, the members' spread and their score tail | §6.3, Eqs 26–27 (DECISIONS.md A14, G4) |
 
 - `common.py`: the population of users, tracing helpers, the corpus loader, and the closed-form predictions (innocent spread, δ*, c*).
 - `experiments.py`: the experiments; `run.py` runs them and writes `build/evaluation/<X>.json` (git-ignored).
