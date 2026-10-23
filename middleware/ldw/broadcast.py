@@ -9,9 +9,10 @@ a secret offset d ~ U(-A/2, A/2) pt to every Signal value before encryption,
 so every user receives m + d + w_i and the published layout no longer lies on
 any grid the attacker knows. The store keeps m + d as the original, so
 tracing is unchanged. The cost is a shift of up to A/2 pt on every coordinate,
-the same for all users. The watermark then survives the rounding, but with
-AccusationThreshold (A15) it stays below the threshold unless the document is
-long (EVALUATION.md X5).
+the same for all users. The watermark then survives the rounding, and the
+per-trace threshold (A15) narrows with the rounding noise, so the leaker is
+accused (EVALUATION.md X5). The shift is visible, so the dither is off by
+default.
 """
 
 from __future__ import annotations

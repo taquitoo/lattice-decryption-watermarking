@@ -157,7 +157,9 @@ of dimension $\ell N = 2^{18}$ with $q = 2^{58}$, far beyond known attacks
 decrypted values) the error drops below one unit, and about 58 leaked
 documents the size of this paper suffice to solve for $\mathbf{s}_i$ by
 linear algebra.
-Clients must never publish unrounded decryptions.
+Clients must never publish unrounded decryptions, and our implementation never
+writes a step below $10^{-9}$\,pt, a floor with a wide margin above that
+breaking point (at that floor the lattice estimate still gives over 100 bits down to dimension 1{,}024).
 
 \emph{Chosen ciphertexts.} If an attacker can make user $i$ decrypt a crafted
 $c_{\mathrm{sig}}$ (e.g.\ $\mathbf{c}_0 = t\,\mathbf{e}_k$) and obtains the
@@ -219,7 +221,7 @@ and make "encoded as an integer vector" concrete: "K is encoded as 32 slots hold
 
 **Paper:** "Even for the smallest admissible instance, namely a single-block document (D = 1) with ring dimension N = 2^15, we still obtain M = 16,384, so the fluctuation scale of the normalized score is already on the order of M^{−1/2} = 1/128."
 
-**Replace with:** "Here $M$ is the number of watermarked coordinates, not the number of slots: a document with fewer than $N/2$ coordinates uses one block whose remaining slots are padding, which carries no signal. For example, the 29-page PDF of this paper has $M = 4{,}532$. The innocent fluctuation scale is $\sqrt{(1 + 1/\ell)/M}$ (Section~6.3), about $0.016$ here, and a single leaker is caught as soon as $M \gtrsim 2\ln(2n/\epsilon)$, i.e.\ $M \approx 47$ for $n = 10^4$, $\epsilon = 10^{-6}$."
+**Replace with:** "Here $M$ is the number of watermarked coordinates, not the number of slots: a document with fewer than $N/2$ coordinates uses one block whose remaining slots are padding, which carries no signal. For example, the 29-page PDF of this paper has $M = 4{,}532$. The innocent fluctuation scale is $\sqrt{(1 + 1/\ell)/M}$ (Section~6.3), about $0.016$ here, and a single leaker is caught as soon as $M \gtrsim 2(1 + 1/\ell)\ln(n/\epsilon)$ (the per-trace threshold of Section~6.3 reaches $1$ there), i.e.\ $M \approx 52$ for $n = 10^4$, $\epsilon = 10^{-6}$."
 
 **Evidence:** EVALUATION.md X1: the leaker is caught from M = 64 with 51 users, and for them the threshold reaches 1 at M ≈ 37.
 
