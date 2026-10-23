@@ -11,3 +11,5 @@ dist
 .claude
 docker/compose.override.yaml
 docs/PIC.pdf
+# Development records (review and coverage passes): never shipped (DECISIONS.md F12)
+docs/dev-logs/

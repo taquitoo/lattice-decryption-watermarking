@@ -1,5 +1,5 @@
-"""Shared fixtures: a small engine (N = 2048, Delta = 2^40, sigma_w ~ 0.08 pt,
-as in the C++ test) and builders for synthetic PDFs."""
+"""Shared fixtures: a small engine (N = 2048, calibrated to sigma_w = 0.05 pt
+like production, as in the C++ tests) and builders for synthetic PDFs."""
 
 from __future__ import annotations
 
@@ -11,7 +11,13 @@ import pytest
 
 from ldw import Payload, Store, decrypt_document, encrypt_document, signal
 
-SMALL_CONFIG = {"N": 2048, "scale": 2.0**40}
+# Delta = Engine.calibrate_scale(N=2048): the root mean square of 2,000
+# calibrations (2026-10-23; one spreads by 2.4%, the mean by 0.05%), so
+# sigma_w = 0.05 pt as at production. The former 2^40 gave sigma_w = 0.0825,
+# at which a key slot misrounds with probability 9e-7 per slot and the suite
+# failed by chance about once in 1,000 runs (DECISIONS.md F9). The same value
+# as engine/tests/test_util.hpp's kSmallScale and engine/python/tests.
+SMALL_CONFIG = {"N": 2048, "scale": 1.815e12}
 USERS = ["alice", "bob", "carol", "dave"]
 
 

@@ -1,0 +1,14 @@
+# Development logs
+
+These are development records of the project: the logs of review and coverage passes over the code and tests, kept for their reasoning (what was found, what was changed, how each bound was derived, what was left for a decision). They are not product documentation. For the scheme, the decisions and the threat model read `docs/PIC.pdf`, `docs/DECISIONS.md`, `docs/THREAT_MODEL.md` and `docs/EVALUATION.md`; where a log and those documents disagree, those documents and the code are right, since a log describes the code as it was when it was written.
+
+They are not shipped: the wheels contain only the `ldw_engine` and `ldw` packages (no `docs/`), and `docker/Dockerfile.dockerignore` excludes `docs/dev-logs/` from every image (DECISIONS.md F12).
+
+| Directory or file | What |
+|---|---|
+| `test-review-2026-10-22/` | A review of the test suite in rounds (C++ engine tests; engine Python tests and helpers; signal, payload, credential, store; client, broadcast, trace, CLI, corpus). `LOG.md` is the index; `round*-findings.md` are the reviewers' reports and `fix-*.md` the fixers' logs. |
+| `coverage-2026-10-22/` | A spec-coverage pass: `ALICE.md` lists what the tests assert (read from the tests only), `BOB.md` what the specification requires (read from the paper and the docs only), `COMPARISON.md` maps one onto the other, lists the tests added, and the code findings fixed in c031353. |
+| `test-merge-2026-10-23.md` | Merging both onto main after c031353: conflict resolution, the σ_w = 0.05 calibration of the test rings, the tests for the c031353 fixes. |
+| `critic-review-2026-10-23/` | A critical review of the merged tests: `MIDDLEWARE.md` (middleware tests and the pytest configuration, findings C-M1 to C-M14). The fixes are logged in `test-merge-2026-10-23.md`. |
+
+Paths inside the logs are relative to the repository root unless they name a worktree (`build/wt-test-review`, `build/wt-coverage`), which no longer exist.

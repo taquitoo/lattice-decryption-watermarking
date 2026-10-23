@@ -285,10 +285,21 @@ def _offsets(manifest: dict, count: int) -> list[float]:
         raise ValueError("malformed Signal manifest: offsets must be a mapping")
     offsets = [0.0] * count
     for index, o in entries.items():
+        # A JSON number only: not a string (float() would parse "nan"), not a
+        # boolean (an int to Python), and finite (json reads 1e400 as inf); a
+        # non-finite offset would make inject write an unreadable operand
+        if isinstance(o, bool) or not isinstance(o, (int, float)):
+            raise ValueError(
+                f"malformed Signal manifest offset {index!r}: {o!r} is not a number"
+            )
         try:
             i, value = int(index), float(o)
-        except (TypeError, ValueError) as e:
+        except (TypeError, ValueError, OverflowError) as e:
             raise ValueError(f"malformed Signal manifest offset {index!r}") from e
+        if not math.isfinite(value):
+            raise ValueError(
+                f"malformed Signal manifest offset {index!r}: {o!r} is not finite"
+            )
         if not 0 <= i < count:
             raise ValueError(
                 f"malformed Signal manifest: offset index {i} outside 0..{count - 1}"
@@ -377,11 +388,17 @@ def inject(syntax_pdf: bytes, manifest: dict, signal: list[float]) -> bytes:
                 f"{len(signal)} Signal values for {len(slots)} layout slots"
             )
         positions = [p + o for p, o in zip(signal, offsets)]
-        for slot, p in zip(slots, positions):
+        for n, (slot, p) in enumerate(zip(slots, positions)):
             if slot.prev is not None:
                 p -= positions[slot.prev]
+            operand = p / slot.k
+            # As in rewrite_signal (C10): a non-finite operand would be written
+            # as a token that makes the instruction unreadable, and the value
+            # would silently drop out of the Signal
+            if not math.isfinite(operand):
+                raise ValueError(f"Signal value {n}: {signal[n]} is not finite")
             _operands(streams, slot)[slot.operand] = format_operand(
-                p / slot.k, decimals_for(slot.k)
+                operand, decimals_for(slot.k)
             )
         _write_back(pdf, streams)
         return _save(pdf)

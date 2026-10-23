@@ -13,7 +13,7 @@ import pymupdf
 import pytest
 
 from ldw import decrypt_document, encrypt_document, signal, trace_document
-from stat_bounds import CHECK_FAILURE, Z, rel_std_of_std, slot_kurtosis
+from stat_bounds import CHECK_FAILURE
 
 CORPUS = Path(__file__).resolve().parents[2] / "corpus"
 MANIFEST = json.loads((CORPUS / "manifest.json").read_text())
@@ -110,19 +110,29 @@ def test_a_leaked_copy_is_traced_to_its_user(store, name):
     copy = decrypt_document(payload, store.credentials()["bob"])
     assert _text(copy) == _text(data)
     # An innocent user is accused with probability at most epsilon (A15, F9).
-    # The leaker scores 1 up to e_sys / Delta (deterministic), so it is accused
-    # exactly when a threshold is below 1: small documents (lualatex-a0,
-    # M = 56) can sit near 1, so that is asserted as an identity, and every
-    # document with at least 200 values must be traceable (there tau is about
-    # 6.1 sqrt(1.125 / M) < 0.46, and D's relative std, about sqrt(3.3 / M) <
-    # 13%, keeps it below 1 by more than 5 std)
+    # The leaker scores 1 + delta, where delta comes from the C7 write step
+    # (1e-6 pt; e_sys alone gives ~1e-8): |delta| is ~6e-7 on lualatex-a0, so
+    # |delta| < 1e-4 holds with a margin of over 100 of its std. Bob is then
+    # accused exactly when a threshold is below 1, which is checked outside a
+    # guard band of 1e-4 around 1: a threshold landing in the band (tau's
+    # density near 1 is about 1 for lualatex-a0, M = 56, so ~2e-4 of runs) is
+    # simply not checked, and the identity can no longer fail by chance.
+    # Every document with at least 200 values must be traceable (there tau is
+    # about 6.1 sqrt(1.125 / M) < 0.46, and D's relative std, about
+    # sqrt(3.3 / M) < 13%, keeps it below 1 by more than 5 std)
     result = trace_document(store, copy, epsilon=CHECK_FAILURE)
     assert result.doc_id == payload.doc_id.hex
     assert set(result.accused) <= {"bob"}
+    band = 1e-4
+    assert abs(result.scores["bob"] - 1) < band
     thresholds = [result.threshold]
     if result.operand_threshold is not None:
+        assert abs(result.operand_scores["bob"] - 1) < band
         thresholds.append(result.operand_threshold)
-    assert ("bob" in result.accused) == (min(thresholds) < 1)
+    if min(thresholds) < 1 - band:
+        assert "bob" in result.accused
+    elif min(thresholds) > 1 + band:
+        assert "bob" not in result.accused
     if DOCUMENTS[name]["signal_count"] >= 200:
         assert result.accused == ["bob"]
 
@@ -145,13 +155,17 @@ def test_large_operand_units_shift_by_points_not_units(store):
     large = [s for s, v in zip(shifts, values) if v.k > 5]
     unit = [s for s, v in zip(shifts, values) if v.k == 1]
     assert len(large) > 250 and len(unit) > 40
-    # sigma_w = 0.0835 pt at the test parameters (test_client); the window is
-    # Z sample-std deviations wide (F9), [0.03, 0.14] pt for the 44 k = 1
-    # values, while unnormalized shifts would be 8-40 times larger
+    # sigma_w = 0.050 pt at the test parameters (calibrated; measured 0.0501,
+    # test_client).
+    # The sample variance of n slots with kurtosis 3(1 + 1/l) is about
+    # chi-square with nu = 2n/(kurtosis - 1) degrees of freedom over nu
+    # (nu = 37 for the 44 k = 1 values): sigma / sigma_w falls below 0.4 with
+    # probability 1.1e-9 and above 2 with 3e-15 (a single slot cannot carry
+    # it either: P(v z^2 > 132) ~ e^-46), less for larger groups (F9).
+    # Unnormalized shifts would be 8-40 times larger
     for group in (large, unit):
-        spread = Z * rel_std_of_std(len(group), slot_kurtosis())
         sigma = statistics.pstdev(group)
-        assert 0.0835 * (1 - spread) < sigma < 0.0835 * (1 + spread)
+        assert 0.4 * 0.05 < sigma < 2 * 0.05
 
 
 def test_the_same_form_xobject_is_drawn_more_than_once():

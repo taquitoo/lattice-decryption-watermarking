@@ -36,7 +36,9 @@ def _poisson_upper(mean: float, p: float = 1e-7) -> int:
 
 @pytest.fixture(scope="module")
 def population():
-    engine = Engine(N=2048, scale=2.0**40)
+    # Scores and S/D do not depend on Delta; the test ring's calibrated Delta
+    # (sigma_w = 0.05 pt, as SMALL_CONFIG in test_bindings.py) for uniformity
+    engine = Engine(N=2048, scale=1.815e12)
     pk, msk = engine.setup()
     users = [engine.user_keygen(pk, msk) for _ in range(USERS)]
     return engine, pk, msk, users
@@ -45,7 +47,7 @@ def population():
 def _innocent_scores(population, c: int, records: int):
     engine, pk, msk, users = population
     rng = random.Random(3)
-    out = []
+    out, guilty = [], []
     for r in range(records):
         values = [rng.uniform(0, 800) for _ in range(M)]
         ct, record = engine.encrypt_signal(pk, values)
@@ -55,13 +57,14 @@ def _innocent_scores(population, c: int, records: int):
         scores = engine.trace_scores(leak, record, users, msk)
         deviation = engine.trace_deviation(leak, record)
         out.extend((s, deviation) for j, s in enumerate(scores) if j not in members)
-    return out
+        guilty.extend(scores[m] for m in members)
+    return out, guilty
 
 
 @pytest.mark.parametrize("c, records", [(1, RECORDS), (4, RECORDS // 2)])
 def test_innocent_spread_and_false_accusations(population, c, records):
     engine = population[0]
-    pairs = _innocent_scores(population, c, records)
+    pairs, guilty = _innocent_scores(population, c, records)
     innocent = [s for s, _ in pairs]
     z = [s / d for s, d in pairs]
     n = len(innocent)
@@ -89,3 +92,15 @@ def test_innocent_spread_and_false_accusations(population, c, records):
     assert expected <= n * EPSILON / USERS
     accused = sum(v > z_tau for v in z)
     assert accused <= _poisson_upper(expected)
+
+    if c > 1:
+        # Coalition members (A14, "Guilty users"): each scores about 1 with
+        # std sqrt((1 + 1/l)(c - 1)/M), a Gaussian approximation (each
+        # member's marginal std). The scores of one record's members sum to
+        # exactly c, so a record gives only c - 1 independent deviations: the
+        # root mean square over all records * c members, kurtosis <= 4 as
+        # above, has relative spread at most sqrt(3 / (4 records (c - 1)))
+        member = math.sqrt((1 + 1 / engine.width) * (c - 1) / M)
+        spread = math.sqrt(sum((s - 1) ** 2 for s in guilty) / len(guilty))
+        tolerance = Z * math.sqrt(3 / (4 * records * (c - 1)))
+        assert spread / member == pytest.approx(1, abs=tolerance)

@@ -52,4 +52,30 @@ def test_slot_tail_matches_a_simulation():
     for t in (2.0, 3.0):
         measured = sum(abs(x) > t for x in draws) / len(draws)
         assert measured == pytest.approx(slot_tail(t, 1.0), rel=0.1)
-    assert slot_tail(max_abs_bound(1.0, 1000), 1.0) * 1000 <= 1e-7 * 1.001
+
+
+def _reference_tail(t: float, width: int = 8) -> float:
+    """P(|w| > t) for sigma = 1 by a finer, wider sum than slot_tail's
+    (100,000 steps over v in (0, 100]), independent of its grid."""
+    steps, vmax = 100_000, 100.0
+    total = 0.0
+    for i in range(1, steps):
+        v = vmax * i / steps
+        log_pdf = (
+            width * math.log(width)
+            + (width - 1) * math.log(v)
+            - width * v
+            - math.lgamma(width)
+        )
+        total += math.exp(log_pdf) * math.erfc(t / math.sqrt(2 * v))
+    return total * vmax / steps
+
+
+def test_slot_tail_in_the_deep_tail():
+    # max_abs_bound works at 8-11 sigma, beyond the simulation's reach
+    for t in (8.0, 10.0):
+        assert slot_tail(t, 1.0) == pytest.approx(_reference_tail(t), rel=1e-6)
+    # and the max of 1,000 slots exceeds its bound (~8.9 sigma) with exactly
+    # the requested probability by the reference, not by slot_tail itself
+    bound = max_abs_bound(1.0, 1000)
+    assert 1000 * _reference_tail(bound) == pytest.approx(1e-7, rel=1e-4)

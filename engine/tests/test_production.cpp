@@ -4,8 +4,8 @@
 
 int main() {
   std::cout << "[production]" << std::endl;
-  // 6. Production parameters (Sec 7): the default Delta yields sigma_w ~ 0.05
-  // pt and page coordinates fit the no-wrap bound (Eq 14)
+  // The default Delta yields sigma_w ~ 0.05 pt and page coordinates fit the
+  // no-wrap bound (Eq 14)
   std::cout << "[+] Production parameters (N = 2^15, defaults)" << std::endl;
   CryptoEngine prod;
   auto [prodPk, prodMsk] = prod.Setup();
@@ -37,5 +37,21 @@ int main() {
           prod.Encrypt(key, {prod.MaxAbsValue() + 1});
         }),
         "Encrypt rejects values beyond the no-wrap bound");
+
+  // The production ring and bounds (A4, A12, A15)
+  ldw::EngineParams p = prod.Params();
+  lbcrypto::NativeInteger q(p.q);
+  Check(prod.GetRingParams()->GetParams().size() == 1 && q.GetMSB() == 58 &&
+            lbcrypto::MillerRabinPrimalityTest(q),
+        "q is a single 58-bit prime below 2^64 (one tower)");
+  Check(prod.SlotCount() == 16384 && prod.Width() == 8,
+        "16,384 slots per block, width 8");
+  double noWrap = static_cast<double>(p.q) / 2 / p.scale - 1;
+  Check(prod.MaxAbsValue() == noWrap && noWrap > 1266 && noWrap < 1268,
+        "MaxAbsValue = q/2/Delta - 1 = " + Sci(noWrap) + " pt");
+  double s = prod.OffsetSigma();
+  Check(s == lbcrypto::SPECTRAL_BOUND(32768, 6, 1024) && s > 2.7e7 &&
+            s < 2.75e7,
+        "OffsetSigma = SPECTRAL_BOUND(N, 6, 2^10) = " + Sci(s));
   return Finish("production");
 }

@@ -27,8 +27,11 @@ testpaths = ["engine/python/tests", "middleware/tests"]
 cache_dir = "build/pytest_cache"   # keep generated files under build/
 # Tiers (DECISIONS.md F8): the default run skips `slow` tests; run them with
 # `uv run pytest -m slow`, or everything with `uv run pytest -m ""`
+# --strict-markers: a misspelled marker (e.g. `slwo`) is an error, not a test
+# silently in the fast tier; xfail_strict: an xfail that passes fails the run
 markers = ["slow: long statistical or production-size tests, excluded by default"]
-addopts = ["-m", "not slow"]
+addopts = ["-m", "not slow", "--strict-markers"]
+xfail_strict = true
 
 [tool.ruff]
 cache-dir = "build/ruff_cache"

@@ -35,3 +35,16 @@ def test_each_credential_failure_is_named(store):
     for data, message in cases.items():
         with pytest.raises(ValueError, match=message):
             Credential.from_bytes(data)
+
+
+def test_credential_layout(store):
+    """D9: magic LDWK, u16 version 1, then the 32-byte broadcaster key and
+    the user key blob, each after a u64 length, little-endian."""
+    import struct
+
+    blob = store.credentials()["bob"]
+    assert blob[:4] == b"LDWK" and struct.unpack_from("<H", blob, 4)[0] == 1
+    assert struct.unpack_from("<Q", blob, 6)[0] == 32
+    assert blob[14:46] == store.broadcaster_key
+    (length,) = struct.unpack_from("<Q", blob, 46)
+    assert blob[54:] == store.user_key("bob").to_bytes() and len(blob) == 54 + length

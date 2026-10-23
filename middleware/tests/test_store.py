@@ -7,6 +7,7 @@ import pytest
 
 from conftest import SMALL_CONFIG, USERS, text_document
 from ldw import Credential, Store, encrypt_document
+from ldw_engine import MasterKey, PublicKey
 from ldw.store import _write_private
 
 
@@ -31,9 +32,17 @@ def test_users_and_credentials_agree(store):
         assert store.credential(user) == blob
 
 
-def test_users_are_listed_without_loading_keys(store):
-    assert store.user_ids() == sorted(USERS)
-    assert store.user_count() == len(USERS)
+def test_users_are_listed_without_loading_keys(store, monkeypatch):
+    def no_loading(*args, **kwargs):
+        raise AssertionError("a key or credential was read")
+
+    with monkeypatch.context() as m:
+        m.setattr(type(store.engine), "load_user_key", no_loading)
+        m.setattr(Store, "user_key", no_loading)
+        m.setattr(Store, "credential", no_loading)
+        m.setattr(Credential, "from_bytes", no_loading)
+        assert store.user_ids() == sorted(USERS)
+        assert store.user_count() == len(USERS)
     batches = list(store.iter_users(batch_size=3))
     assert [len(b) for b in batches] == [3, len(USERS) - 3]
     assert [u for b in batches for u, _ in b] == sorted(USERS)
@@ -53,7 +62,7 @@ def test_store_reopens_with_the_same_keys(store):
 
 def test_invalid_and_duplicate_user_ids_are_rejected(store):
     before = sorted(os.listdir(store.path / "users"))
-    for bad in ("", "a/b", "../x", "with space", "dave\n", ".", "..", "-x", "_x"):
+    for bad in ("", "a/b", "../x", "with space", "dave\n", ".", "..", "-x", "_x", ".a"):
         with pytest.raises(ValueError, match="invalid user id"):
             store.add_user(bad)
         with pytest.raises(ValueError, match="unknown user"):
@@ -65,9 +74,10 @@ def test_invalid_and_duplicate_user_ids_are_rejected(store):
 
 def test_user_ids_with_dots_dashes_and_underscores_pass(tmp_path):
     s = Store.create(tmp_path / "s", SMALL_CONFIG)
-    for good in ("a", "7", "Bob_2", "carol.smith", "d-e.f_g"):
-        s.add_user(good)
-    assert s.user_ids() == sorted(["a", "7", "Bob_2", "carol.smith", "d-e.f_g"])
+    good = ["a", "7", "A1", "Bob_2", "carol.smith", "d-e.f_g", "x_y.z-1"]
+    for user in good:
+        s.add_user(user)
+    assert s.user_ids() == sorted(good)
 
 
 def test_a_planted_symlink_is_never_followed(tmp_path):
@@ -115,8 +125,15 @@ def test_a_second_add_user_for_one_id_fails(tmp_path, monkeypatch):
     assert sorted(os.listdir(s.path / "users")) == ["ann.key", "ben.key"]
 
 
-@pytest.mark.parametrize("umask", [0o000, 0o022], ids=["umask000", "umask022"])
+@pytest.mark.parametrize(
+    "umask",
+    [0o000, 0o022, 0o077, 0o277],
+    ids=["umask000", "umask022", "umask077", "umask277"],
+)
 def test_modes_do_not_follow_the_umask(tmp_path, umask):
+    """0000-0077 never remove an owner bit, so `open(..., 0o600)` alone would
+    pass them; 0277 removes the owner's write bit, which only the explicit
+    fchmod / chmod in _write_private and _mkdir_private restore (D6)."""
     old = os.umask(umask)
     try:
         s = Store.create(tmp_path / "s", SMALL_CONFIG)
@@ -148,11 +165,13 @@ def test_stores_writable_by_others_are_refused(tmp_path, subdir):
     d = s.path / subdir
     os.chmod(d, 0o755)  # stores created before 0700 directories: still open
     Store(s.path)
+    assert mode(d) == 0o755  # and left as they are
     for writable in (0o775, 0o757):
         os.chmod(d, writable)
         with pytest.raises(ValueError, match="writable by group or others") as e:
             Store(s.path)
         assert "chmod go-w" in str(e.value) and str(d) in str(e.value)
+        assert f"mode {writable:04o}" in str(e.value)
     os.chmod(d, 0o700)
     Store(s.path)
 
@@ -181,3 +200,112 @@ def test_unknown_documents_are_rejected(store):
 def test_a_directory_without_a_store_is_rejected(tmp_path):
     with pytest.raises(ValueError, match="not an ldw store"):
         Store(tmp_path)
+
+
+def test_reopening_keeps_the_master_key_and_caches_loaded_keys(store):
+    again = Store(store.path)
+    assert again.master_key.to_bytes() == store.master_key.to_bytes()
+    assert isinstance(again.public_key, PublicKey)
+    assert isinstance(again.master_key, MasterKey)
+    assert again.public_key is again.public_key and again.master_key is again.master_key
+
+
+def test_users_are_listed_without_reading_any_key(tmp_path):
+    """user_ids and user_count never open a key file (D6): they work with
+    a corrupt key and an unreadable one."""
+    s = Store.create(tmp_path / "s", SMALL_CONFIG)
+    for user in ("ann", "ben"):
+        s.add_user(user)
+    (s.path / "users" / "ann.key").chmod(0o600)
+    with open(s.path / "users" / "ann.key", "wb") as f:
+        f.write(b"corrupt")
+    (s.path / "users" / "ben.key").chmod(0o000)
+    try:
+        assert s.user_ids() == ["ann", "ben"] and s.user_count() == 2
+    finally:
+        (s.path / "users" / "ben.key").chmod(0o600)
+
+
+def test_a_failed_link_leaves_no_file(tmp_path, monkeypatch):
+    """A write that fails before its link (as a crash would) leaves neither
+    the file nor its temporary file (D6)."""
+    target = tmp_path / "secret.key"
+
+    def crash(*args):
+        raise OSError("simulated crash before the link")
+
+    monkeypatch.setattr(os, "link", crash)
+    with pytest.raises(OSError, match="simulated"):
+        _write_private(target, b"secret")
+    assert os.listdir(tmp_path) == []
+
+
+def test_documents_are_stored_as_specified(tmp_path):
+    """add_document's files (D6, D5): the record, the original as f64 LE, the
+    manifest and meta.json; document() returns them; a document id is
+    never overwritten."""
+    import json
+    import struct
+    from datetime import datetime
+
+    from ldw import signal
+
+    s = Store.create(tmp_path / "s", SMALL_CONFIG)
+    s.add_user("ann")
+    pdf = text_document(pages=1, lines=3)
+    payload = encrypt_document(s, pdf, "doc.pdf")
+    doc_id = payload.doc_id.hex
+    d = s.path / "documents" / doc_id
+    _, manifest, values = signal.split(pdf)
+    record, original, stored_manifest = s.document(doc_id)
+    assert original == values and stored_manifest == manifest  # dither 0: exact
+    assert record.length == len(values)
+    raw = (d / "original.bin").read_bytes()
+    assert raw == struct.pack(f"<{len(values)}d", *values)
+    meta = json.loads((d / "meta.json").read_text())
+    assert meta["name"] == "doc.pdf" and meta["count"] == len(values)
+    assert meta["dither"] == 0
+    assert meta["fingerprint"] == {
+        "format": signal.FINGERPRINT_FORMAT,
+        "shape": signal.fingerprint(pdf),
+    }
+    datetime.fromisoformat(meta["created"])
+    assert s.documents()[doc_id] == meta
+    before = {p.name: p.read_bytes() for p in d.iterdir()}
+    with pytest.raises(FileExistsError):
+        s.add_document(doc_id, record, [0.0] * len(values), manifest, "x", "y")
+    assert {p.name: p.read_bytes() for p in d.iterdir()} == before
+
+
+@pytest.mark.slow
+def test_concurrent_add_user_processes(tmp_path):
+    """Two processes adding the same id at once: exactly one succeeds, and
+    its credential is the stored one (D6). Slow: two interpreters start."""
+    import subprocess
+    import sys
+
+    s = Store.create(tmp_path / "s", SMALL_CONFIG)
+    code = (
+        "import sys; from ldw import Store\n"
+        "try:\n"
+        "    sys.stdout.buffer.write(Store(sys.argv[1]).add_user('zoe'))\n"
+        "except ValueError as e:\n"
+        "    print(e, file=sys.stderr); sys.exit(3)\n"
+    )
+    runs = [
+        subprocess.Popen(
+            [sys.executable, "-c", code, str(s.path)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        for _ in range(2)
+    ]
+    outputs = [p.communicate() for p in runs]  # never block on a full pipe
+    results = [(p.returncode, out, err) for p, (out, err) in zip(runs, outputs)]
+    codes = sorted(r[0] for r in results)
+    assert codes == [0, 3], results
+    (winner,) = [out for code, out, _ in results if code == 0]
+    (loser,) = [err for code, _, err in results if code == 3]
+    assert b"already exists" in loser
+    assert s.credential("zoe") == winner
+    assert sorted(os.listdir(s.path / "users")) == ["zoe.key"]

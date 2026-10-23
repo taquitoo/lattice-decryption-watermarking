@@ -49,7 +49,14 @@ def encrypt_document(
 
     syntax_pdf, manifest, values = signal.split(pdf_bytes)
     if not values:
-        raise ValueError("the document has no layout coordinates to watermark")
+        raise ValueError(
+            "the document has no layout coordinates to watermark: the watermark "
+            "lives in the positions of text and drawings (Td, Tm and cm "
+            "translations), and this PDF has none in its content streams. A "
+            "scanned page (an image only), an empty document, or text drawn "
+            "without positioning operators cannot carry a watermark, so its "
+            "copies could never be traced"
+        )
     if dither > 0:
         # Secret: from the system CSPRNG, never stored apart from m + d (which
         # original.bin keeps, so the dither is only as secret as the store)

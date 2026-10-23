@@ -2,8 +2,9 @@
 
 OpenFHE's randomness cannot be seeded, so a statistical check can fail by
 chance. Every bound in a test is derived for a stated false-failure
-probability: at most CHECK_FAILURE per assertion (a test run has fewer than
-ten such assertions, so a run fails by chance less than once in 10^6).
+probability: at most CHECK_FAILURE per assertion. A run's chance failure
+probability is at most CHECK_FAILURE times its number of such assertions
+(dozens in the fast tier, so well below 10^-5).
 """
 
 from __future__ import annotations
@@ -43,7 +44,13 @@ def slot_kurtosis(width: int = 8) -> float:
 
 def slot_tail(t: float, sigma: float, width: int = 8) -> float:
     """P(|w| > t) for one watermark slot of overall standard deviation sigma:
-    given e1, w ~ N(0, sigma^2 v) with v ~ Gamma(l, 1/l) (mean 1)."""
+    given e1, w ~ N(0, sigma^2 v) with v ~ Gamma(l, 1/l) (mean 1).
+
+    A midpoint sum over v in (0, 10]. Valid for t <= 20 sigma (relative error
+    below 1e-7 against a 100,000-step integral to v = 100, test_stat_bounds):
+    the integrand peaks at v ~ t / (2 sigma sqrt(2 l)), so deeper tails are
+    underestimated (2e-245 instead of 5e-162 at t = 100 sigma). The callers
+    stay below 11 sigma (max_abs_bound: 8-11 sigma; test_trace: 5 sigma)."""
     k, steps, vmax = width, 1500, 10.0
     total = 0.0
     for i in range(1, steps):

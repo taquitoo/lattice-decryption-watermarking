@@ -57,7 +57,10 @@ def test_cli_trace_reports(tmp_path, capsys):
         assert main(["decrypt", payload, "--key", key, "-o", copy]) == 0
     capsys.readouterr()
 
-    assert main(["trace", store, str(tmp_path / "a-ben.pdf")]) == 0
+    # The two traces below fail only if an innocent user is accused (in the
+    # other candidate's trace, or in either for the unrelated layout):
+    # probability at most epsilon = 1e-7 (A15, F9)
+    assert main(["trace", store, str(tmp_path / "a-ben.pdf"), "--epsilon", "1e-7"]) == 0
     report = capsys.readouterr().out
     assert "matches 2 stored documents" in report and "ACCUSED" in report
 
@@ -72,7 +75,7 @@ def test_cli_trace_reports(tmp_path, capsys):
             source.read_bytes(), manifest, [v + rng.gauss(0, 1) for v in original]
         )
     )
-    assert main(["trace", store, str(unrelated)]) == 0
+    assert main(["trace", store, str(unrelated), "--epsilon", "1e-7"]) == 0
     report = capsys.readouterr().out
     assert "traced against each" in report and "No user accused." in report
 
@@ -97,11 +100,14 @@ def test_cli_trace_reports(tmp_path, capsys):
     assert "This leak cannot accuse anyone" in report and "ACCUSED" not in report
 
 
-def test_add_user_writes_a_private_credential_once(tmp_path, capsys):
+# 0277 removes the owner's write bit: only the explicit fchmod in
+# _write_private gives the credential 0600 then (D6)
+@pytest.mark.parametrize("umask", [0o022, 0o277], ids=["umask022", "umask277"])
+def test_add_user_writes_a_private_credential_once(tmp_path, capsys, umask):
     store = str(tmp_path / "store")
     assert main(["init", store, "--n", "2048"]) == 0
     key = tmp_path / "ann.key"
-    old = os.umask(0o022)
+    old = os.umask(umask)
     try:
         assert main(["add-user", store, "ann", "-o", str(key)]) == 0
     finally:
@@ -138,3 +144,102 @@ def test_python_m_ldw(monkeypatch, capsys):
         runpy.run_module("ldw", run_name="__main__")
     assert exit_.value.code == 0
     assert "trace" in capsys.readouterr().out
+
+
+def test_cli_init_recalibrates_a_non_default_ring(tmp_path, capsys):
+    """`init --n 2048` calibrates the scale for that ring (σ_w = 0.05 pt):
+    the result is a one-record measurement, within Z sqrt(2) of another
+    calibration's relative spread (sample std of 1,024 slots, F9)."""
+    from ldw_engine import Engine
+    from stat_bounds import Z, rel_std_of_std, slot_kurtosis
+
+    store = tmp_path / "store"
+    assert main(["init", str(store), "--n", "2048"]) == 0
+    out = capsys.readouterr().out
+    assert f"Created store {store}" in out and "'N': 2048" in out
+    scale = Store(store).config["scale"]
+    reference = Engine.calibrate_scale(N=2048)
+    spread = Z * 2**0.5 * rel_std_of_std(1024, slot_kurtosis())
+    assert scale != Engine().config["scale"]
+    assert scale == pytest.approx(reference, rel=spread)
+
+
+@pytest.mark.slow
+def test_cli_init_at_production(tmp_path):
+    """`init` without options keeps the production scale; `--calibrate`
+    recalibrates it at the default N (A10: within its 1% plus one
+    calibration's spread over 16,384 slots, F9). Slow: production keys."""
+    from ldw_engine import Engine
+    from stat_bounds import Z, rel_std_of_std, slot_kurtosis
+
+    default = Engine().config
+    assert main(["init", str(tmp_path / "a")]) == 0
+    assert Store(tmp_path / "a").config == default
+    assert main(["init", str(tmp_path / "b"), "--calibrate"]) == 0
+    scale = Store(tmp_path / "b").config["scale"]
+    spread = 0.01 + Z * rel_std_of_std(16384, slot_kurtosis())
+    assert scale != default["scale"]
+    assert scale == pytest.approx(default["scale"], rel=spread)
+
+
+def test_cli_encrypt_decrypt_and_trace_options(tmp_path, capsys):
+    """encrypt prints the document id and takes --dither; decrypt refuses a
+    tampered payload with `ldw: error:`; trace takes --doc-id and fails
+    cleanly when nothing matches; there is no --c-max (A15)."""
+    source = tmp_path / "doc.pdf"
+    source.write_bytes(text_document(pages=2))
+    store = str(tmp_path / "store")
+    assert main(["init", store, "--n", "2048"]) == 0
+    key = str(tmp_path / "ann.key")
+    assert main(["add-user", store, "ann", "-o", key]) == 0
+    assert main(["add-user", store, "ben"]) == 0
+    payload = tmp_path / "doc.ldw"
+    capsys.readouterr()
+    assert (
+        main(["encrypt", store, str(source), "-o", str(payload), "--dither", "1"]) == 0
+    )
+    (doc_id,) = Store(store).documents()
+    assert f"Document {doc_id}" in capsys.readouterr().out
+    assert Store(store).documents()[doc_id]["dither"] == 1.0
+
+    tampered = tmp_path / "tampered.ldw"
+    blob = bytearray(payload.read_bytes())
+    blob[-5] ^= 0x01
+    tampered.write_bytes(bytes(blob))
+    copy = str(tmp_path / "copy.pdf")
+    assert main(["decrypt", str(tampered), "--key", key, "-o", copy]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("ldw: error:") and "signature" in err
+    assert "Traceback" not in err and not os.path.exists(copy)
+
+    assert main(["decrypt", str(payload), "--key", key, "-o", copy]) == 0
+    capsys.readouterr()
+    assert main(["trace", store, copy, "--doc-id", doc_id, "--epsilon", "1e-7"]) == 0
+    report = capsys.readouterr().out
+    assert (
+        f"Document {doc_id}" in report
+        and "P[any innocent user accused] <= 1e-07" in report
+    )
+    assert [line.split()[0] for line in report.splitlines() if "ACCUSED" in line] == [
+        "ann"
+    ]
+
+    other = tmp_path / "other.pdf"
+    other.write_bytes(text_document(pages=1, lines=4))
+    assert main(["trace", store, str(other)]) == 1
+    assert "no stored document matches" in capsys.readouterr().err
+    assert main(["trace", store, str(tmp_path / "missing.pdf")]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("ldw: error:") and "Traceback" not in err
+    # epsilon is a probability bound: outside (0, 1) it is refused before any
+    # tracing (a value >= 1 would reach the engine as a valid-looking share)
+    for bad in ("0", "1", "1.5", "-1e-3", "nan"):
+        assert main(["trace", store, copy, f"--epsilon={bad}"]) == 1
+        err = capsys.readouterr().err
+        assert err.startswith("ldw: error:") and "epsilon must be in (0, 1)" in err
+    with pytest.raises(SystemExit) as exit_:
+        main(["trace", store, copy, "--c-max", "3"])
+    assert exit_.value.code == 2
+    assert main(["add-user", store, "dave\n"]) == 1
+    assert "invalid user id" in capsys.readouterr().err
+    assert Store(store).user_ids() == ["ann", "ben"]

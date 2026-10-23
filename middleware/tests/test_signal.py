@@ -9,6 +9,7 @@ import pytest
 
 from conftest import (
     insert_noop,
+    uncompressed,
     make_pdf,
     resave_stripped,
     text_document,
@@ -420,3 +421,315 @@ def test_rewrite_signal_rejects_values_that_are_not_finite():
     for bad in (float("nan"), float("inf"), Decimal("NaN"), Decimal("-Infinity")):
         with pytest.raises(ValueError, match="Signal value 3: "):
             signal.rewrite_signal(pdf, lambda v: bad if v.index == 3 else None)
+
+
+def _content(pdf_bytes: bytes, page: int = 0) -> bytes:
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as doc:
+        return doc.pages[page].Contents.read_bytes()
+
+
+def test_only_translations_are_signal():
+    """Leading, the quote operators, TJ kerning, path coordinates and a Form
+    XObject's /Matrix translation are Syntax and are written back exactly
+    (C1); only cm/Tm e, f, Td tx, ty and TD tx are Signal."""
+    content = (
+        b"BT /F1 10 Tf 14.5 TL 72 700 Td (a) Tj (b) ' 1.5 0.25 (c) \" "
+        b"[(d) -120.5 (e)] TJ T* ET 10.25 20.5 m 30 40.75 l 5 6 7 8 re S /X1 Do"
+    )
+    pdf = make_pdf([content], xobjects={"X1": ([2, 0, 0, 2, 33, 44], TEXT)})
+    syntax, _, values = signal.split(pdf)
+    # Td (72, 700), then the form's Td (3, 4) at k = 2; the /Matrix's 33, 44
+    # move the form but are not Signal
+    assert values == pytest.approx([72, 700, 6, 8])
+    data = _content(syntax)
+    for kept in (
+        b"14.5 TL",
+        b"(b) '",
+        b'1.5 0.25 (c) "',
+        b"[ (d) -120.5 (e) ] TJ",
+        b"10.25 20.5 m",
+        b"30 40.75 l",
+        b"5 6 7 8 re",
+    ):
+        assert kept in data, kept
+    with pikepdf.open(io.BytesIO(syntax)) as doc:
+        matrix = doc.pages[0].Resources.XObject.X1.Matrix
+        assert [float(x) for x in matrix] == [2, 0, 0, 2, 33, 44]
+
+
+def test_nested_form_xobjects_are_walked():
+    """A Form XObject drawn inside another is walked at its first Do, with
+    both /Matrix scales in its unit (C5)."""
+    pdf = pikepdf.new()
+    inner = pdf.make_stream(
+        TEXT,
+        Type=pikepdf.Name.XObject,
+        Subtype=pikepdf.Name.Form,
+        BBox=[0, 0, 100, 100],
+        Matrix=[3, 0, 0, 3, 0, 0],
+    )
+    outer = pdf.make_stream(
+        b"q 1 0 0 1 5 6 cm /X2 Do Q",
+        Type=pikepdf.Name.XObject,
+        Subtype=pikepdf.Name.Form,
+        BBox=[0, 0, 100, 100],
+        Matrix=[2, 0, 0, 2, 0, 0],
+        Resources=pikepdf.Dictionary(XObject=pikepdf.Dictionary(X2=inner)),
+    )
+    page = pikepdf.Dictionary(
+        Type=pikepdf.Name.Page,
+        MediaBox=[0, 0, 612, 792],
+        Resources=pikepdf.Dictionary(XObject=pikepdf.Dictionary(X1=outer)),
+        Contents=pdf.make_stream(b"/X1 Do /X1 Do"),
+    )
+    pdf.pages.append(pikepdf.Page(page))
+    out = io.BytesIO()
+    pdf.save(out)
+    values = signal.signal_values(out.getvalue())
+    # outer cm at k = 2; inner Td at k = 2 * 3
+    assert [v.k for v in values] == pytest.approx([2, 2, 6, 6])
+    assert [v.point for v in values] == pytest.approx([10, 12, 18, 24])
+
+
+def test_annotation_appearances_are_untouched():
+    """Annotation appearance streams are not walked (C5): not Signal, and
+    written back as they were."""
+    appearance = b"q 1 0 0 1 5 5 cm BT /F1 10 Tf 3 4 Td (x) Tj ET Q"
+    base = make_pdf([TEXT])
+    with pikepdf.open(io.BytesIO(base)) as doc:
+        ap = doc.make_stream(
+            appearance,
+            Type=pikepdf.Name.XObject,
+            Subtype=pikepdf.Name.Form,
+            BBox=[0, 0, 50, 50],
+        )
+        annot = doc.make_indirect(
+            pikepdf.Dictionary(
+                Type=pikepdf.Name.Annot,
+                Subtype=pikepdf.Name.Square,
+                Rect=[0, 0, 50, 50],
+                AP=pikepdf.Dictionary(N=ap),
+            )
+        )
+        doc.pages[0].obj.Annots = pikepdf.Array([annot])
+        out = io.BytesIO()
+        doc.save(out)
+    pdf = out.getvalue()
+    syntax, manifest, values = signal.split(pdf)
+    assert values == pytest.approx([3, 4])
+    for written in (syntax, signal.inject(syntax, manifest, [3.5, 4.5])):
+        with pikepdf.open(io.BytesIO(written)) as doc:
+            assert doc.pages[0].Annots[0].AP.N.read_bytes() == appearance
+
+
+def test_the_syntax_keeps_no_signal_value_and_no_metadata():
+    """Every Signal operand becomes 0 in the Syntax and no original value
+    survives anywhere in it (THREAT_MODEL guarantee 1); split and inject
+    write nothing into the metadata (D5)."""
+    pdf = make_pdf(
+        [
+            b"q 1 0 0 1 123.457 654.321 cm BT /F1 10 Tf 1 0 0 1 417.293 538.761 Tm "
+            b"(a) Tj 0 -13.913 Td (b) Tj ET Q"
+        ]
+    )
+    syntax, manifest, values = signal.split(pdf)
+    plain = uncompressed(syntax)
+    for text in (b"123.457", b"654.321", b"417.293", b"538.761", b"13.913"):
+        assert text not in plain
+    assert b"0 0 0 1 0 0 cm" not in plain and b"1 0 0 1 0 0 cm" in plain
+    injected = signal.inject(syntax, manifest, values)
+    for out in (syntax, injected):
+        with pikepdf.open(io.BytesIO(out)) as doc:
+            assert len(doc.docinfo.keys()) == 0 and "/Metadata" not in doc.Root
+    assert signal.count(pdf) == len(signal.signal_values(pdf)) == len(values)
+
+
+def test_units_of_non_uniform_and_degenerate_spaces():
+    """k is the row norm of the linear map, so x and y units differ under a
+    non-uniform scale (C2); a degenerate space (k = 0) leaves its Td in the
+    Syntax."""
+    pdf = make_pdf([b"q 2 0 0 3 0 0 cm BT 1 2 Td ET Q q 0 0 0 0 0 0 cm BT 5 5 Td ET Q"])
+    values = signal.signal_values(pdf)
+    assert [(v.operator, v.k) for v in values] == [
+        ("cm", 1),
+        ("cm", 1),
+        ("Td", 2),
+        ("Td", 3),
+        ("cm", 1),
+        ("cm", 1),
+    ]
+    assert [v.point for v in values][2:4] == pytest.approx([2, 6])
+    syntax, _, _ = signal.split(pdf)
+    assert b"5 5 Td" in _content(syntax)
+
+
+def test_every_chain_reset_operator():
+    """A Td chain is broken by BT, Tm, cm, q and Q (C8), and chains() gives
+    the same links as signal_values and read()."""
+    pdf = make_pdf(
+        [
+            b"BT 1 2 Td 3 4 Td q 5 6 Td Q 7 8 Td 1 0 0 1 0 0 cm 9 10 Td "
+            b"1 0 0 1 0 0 Tm 11 12 Td 13 14 Td ET BT 15 16 Td ET"
+        ]
+    )
+    values = signal.signal_values(pdf)
+    xs = [v for v in values if v.operator == "Td" and v.position == 0]
+    # Only the second Td (same BT as the first) and the Td after the Tm's
+    # first one are linked; q, Q, cm, Tm and BT each start a new chain
+    assert [v.prev for v in xs] == [
+        None,
+        xs[0].index,
+        None,
+        None,
+        None,
+        None,
+        xs[5].index,
+        None,
+    ]
+    assert [v.prev for v in values] == signal.chains(pdf) == signal.read(pdf).chains
+
+
+def test_coarse_offsets_leave_at_most_half_a_step():
+    pdf = make_pdf([b"q 1 0 0 1 1500 -1600 cm Q q 1 0 0 1 2600 3583 cm Q"])
+    _, manifest, values = signal.split(pdf)
+    assert set(manifest["offsets"]) == {"0", "1", "2", "3"}
+    assert all(abs(v) <= signal.OFFSET_STEP / 2 for v in values)
+
+
+def test_written_precision_constants_and_sweep():
+    """WRITE_STEP = 1e-6 pt and MIN_SAFE_STEP = 1e-9 pt (C7); for any unit k
+    the written step k 10^-d lies in [WRITE_STEP, 10 WRITE_STEP)."""
+    assert signal.WRITE_STEP == 1e-6 and signal.MIN_SAFE_STEP == 1e-9
+    for exponent in range(-5, 5):
+        for mantissa in (1.0, 1.2345, 3.0, 9.99):
+            k = mantissa * 10.0**exponent
+            step = k * 10.0 ** -signal.decimals_for(k)
+            assert signal.WRITE_STEP * (1 - 1e-9) <= step < 10 * signal.WRITE_STEP, k
+    # Fixed-point text in the file, never an exponent
+    assert format(signal.format_operand(1.23e-7, 9), "f") == "0.000000123"
+
+
+def test_inject_writes_the_c7_rounding_of_each_value():
+    """The written operand is format_operand(p / k, decimals_for(k)), with p
+    the value (minus the previous point along a chain), never the double."""
+    pdf = make_pdf([LAYOUT])
+    syntax, manifest, values = signal.split(pdf)
+    noisy = [v + 0.0123456789 * (i + 1) for i, v in enumerate(values)]
+    points = [
+        x + float(manifest["offsets"].get(str(i), 0)) for i, x in enumerate(noisy)
+    ]
+    written = signal.signal_values(signal.inject(syntax, manifest, noisy))
+    for v in written:
+        p = points[v.index] - (points[v.prev] if v.prev is not None else 0)
+        assert v.written == signal.format_operand(p / v.k, signal.decimals_for(v.k))
+
+
+def test_signal_values_are_immutable():
+    import dataclasses
+
+    v = signal.signal_values(make_pdf([LAYOUT]))[0]
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        v.value = 1.0
+
+
+def test_rewrite_signal_writes_like_inject():
+    """Rewriting a decrypted copy with its own values gives the same content
+    streams (C10: one write path)."""
+    pdf = make_pdf([LAYOUT])
+    syntax, manifest, values = signal.split(pdf)
+    marked = signal.inject(syntax, manifest, [v + 0.0567 for v in values])
+    for fn in (lambda v: None, lambda v: v.value):
+        assert _content(signal.rewrite_signal(marked, fn)) == _content(marked)
+
+
+def test_no_private_signal_name_is_used_outside_signal_py():
+    """C10: callers use the public API only."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    # Attribute access, imports of a private name (absolute or relative) and
+    # getattr: the probes below
+    pattern = re.compile(
+        r"\bsignal\._[A-Za-z]"
+        r"|from\s+(ldw)?\.?signal\s+import\s+[^\n]*\b_[A-Za-z]"
+        r"|getattr\(\s*signal\s*,\s*[\"']_"
+    )
+    u = "_"  # kept apart so that this file itself passes the scan
+    for probe in (
+        f"signal.{u}walk(x)",
+        f"from ldw.signal import {u}walk",
+        f"from .signal import split, {u}offsets",
+        f"getattr(signal, '{u}walk')",
+    ):
+        assert pattern.search(probe), probe
+    assert not pattern.search("from ldw.signal import split, inject")
+    for directory in ("middleware", "evaluation", "corpus", "scripts"):
+        for path in (root / directory).rglob("*.py"):
+            if path.name != "signal.py":
+                assert not pattern.search(path.read_text()), path
+
+
+def test_fingerprint_definition():
+    """D5: FINGERPRINT_FORMAT 1 hashes, per slot, the stream index, operator,
+    operand index, k as %.9g and the chain link."""
+    import hashlib
+
+    pdf = make_pdf([b"q 2 0 0 2 1 2 cm BT 3 4 Td 5 6 Td ET Q"])
+    lines = "0 cm 4 1 -\n0 cm 5 1 -\n0 Td 0 2 -\n0 Td 1 2 -\n0 Td 0 2 2\n0 Td 1 2 3\n"
+    assert signal.FINGERPRINT_FORMAT == 1
+    assert signal.fingerprint(pdf) == hashlib.sha256(lines.encode()).hexdigest()
+
+
+def test_layout_and_manifest_round_trip():
+    pdf = make_pdf([LAYOUT])
+    syntax, manifest, values = signal.split(pdf)
+    assert signal.MANIFEST_FORMAT == 1 and manifest["format"] == 1
+    assert signal.load_manifest(signal.dump_manifest(manifest)) == manifest
+    layout = signal.read(pdf)
+    assert layout.signal(manifest) == signal.extract(pdf, manifest)
+    assert layout.fingerprint == signal.fingerprint(pdf)
+
+
+@pytest.mark.parametrize(
+    "offsets",
+    [
+        [1.0],
+        {"99999": 1.0},
+        {"-1": 1.0},
+        {"x": 1.0},
+        {"0": "big"},
+        {"0": "nan"},
+        {"0": "inf"},
+        {"0": "1e400"},
+        {"0": "1024"},
+        {"0": True},
+        {"0": None},
+        {"0": float("nan")},
+        {"0": float("-inf")},
+        {"0": 10**400},
+        signal.load_manifest(b'{"0": 1e400}'),  # json reads it as infinity
+    ],
+)
+def test_malformed_offsets_raise_value_error(offsets):
+    """A manifest whose offsets are not a mapping of in-range indices to
+    finite JSON numbers is a ValueError naming the manifest, not an
+    AttributeError or IndexError (fixed in c031353), and not a NaN or
+    infinite value (C3). Both readers (extract) and inject check it."""
+    pdf = make_pdf([TEXT])
+    syntax, manifest, values = signal.split(pdf)
+    bad = {**manifest, "offsets": offsets}
+    with pytest.raises(ValueError, match="malformed Signal manifest"):
+        signal.extract(pdf, bad)
+    with pytest.raises(ValueError, match="malformed Signal manifest"):
+        signal.inject(syntax, bad, values)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_inject_refuses_non_finite_values(bad):
+    """A non-finite value would be written as an unreadable operand and drop
+    out of the Signal silently, as rewrite_signal refuses too (C10)."""
+    syntax, manifest, values = signal.split(make_pdf([TEXT]))
+    values[1] = bad
+    with pytest.raises(ValueError, match="Signal value 1: .* is not finite"):
+        signal.inject(syntax, manifest, values)

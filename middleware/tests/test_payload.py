@@ -1,12 +1,17 @@
 """Payload file format and authentication (DECISIONS.md D1-D2, D8)."""
 
+import json
 import os
+import struct
+import uuid
 
 import pytest
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from ldw import (
     Payload,
     decrypt_document,
+    encrypt_document,
 )
 from ldw.payload import KEY_BYTES, open_syntax, seal_syntax
 
@@ -37,7 +42,9 @@ def test_tampering_is_detected(store, payload, where):
         "signature": len(blob) - 5,
     }[where]
     blob[index] ^= 0x01
-    with pytest.raises(ValueError):
+    # decrypt_document verifies the signature first (D8), so every tampered
+    # region must be caught there, not later by AES-GCM or the parser.
+    with pytest.raises(ValueError, match="signature check failed"):
         decrypt_document(Payload.from_bytes(bytes(blob)), store.credentials()["alice"])
 
 
@@ -89,6 +96,156 @@ def test_each_parsing_failure_is_named(payload):
             Payload.from_bytes(data)
 
 
+@pytest.mark.parametrize("length", [0, 11, 13])
+def test_a_nonce_of_the_wrong_size_is_named(payload, length):
+    """The nonce is exactly 12 bytes: the parser says so itself rather than
+    leaving it to AES-GCM (fixed in c031353)."""
+    bad = Payload.from_bytes(payload.to_bytes())
+    bad.nonce = bytes(length)
+    with pytest.raises(
+        ValueError, match=f"malformed payload: nonce of {length} bytes, expected 12$"
+    ):
+        Payload.from_bytes(bad.to_bytes())
+
+
+@pytest.mark.parametrize("length", [0, 63, 65])
+def test_a_signature_of_the_wrong_size_is_named(payload, length):
+    """The Ed25519 signature is exactly 64 bytes, checked by the parser
+    before any verification (fixed in c031353)."""
+    bad = Payload.from_bytes(payload.to_bytes())
+    bad.signature = bytes(length)
+    with pytest.raises(
+        ValueError,
+        match=f"malformed payload: signature of {length} bytes, expected 64$",
+    ):
+        Payload.from_bytes(bad.to_bytes())
+
+
 def test_a_wrong_syntax_key_fails_authentication(payload):
     with pytest.raises(ValueError, match="Syntax authentication failed"):
         open_syntax(os.urandom(KEY_BYTES), payload)
+
+
+def _sections(blob: bytes) -> dict[str, tuple[int, int]]:
+    """(start, end) of each length-prefixed section's body."""
+    pos, out = 54, {}
+    for name in ("c_key", "c_sig", "nonce", "c_syn", "signature"):
+        (length,) = struct.unpack_from("<Q", blob, pos)
+        out[name] = (pos + 8, pos + 8 + length)
+        pos += 8 + length
+    assert pos == len(blob)
+    return out
+
+
+def _key(store, payload) -> bytes:
+    engine = store.engine
+    slots = engine.decrypt_key(
+        store.user_key("alice"), engine.load_ciphertext(payload.c_key)
+    )
+    return bytes(slots[:KEY_BYTES])
+
+
+def test_payload_layout(store, payload):
+    """D1, D8: magic, u16 version 2, the engine config, the 16-byte doc id,
+    then five length-prefixed sections, little-endian; the GCM associated
+    data is everything before C_syn and the signature covers everything
+    before itself."""
+    blob = payload.to_bytes()
+    magic, version, n, bit_size, base, sigma, scale, doc_id = struct.unpack_from(
+        "<4sHIIqdd16s", blob
+    )
+    assert (magic, version) == (b"LDWP", 2)
+    assert (
+        {"N": n, "bit_size": bit_size, "base": base, "sigma": sigma, "scale": scale}
+        == (store.engine.config)
+        == payload.config
+    )
+    assert doc_id == payload.doc_id.bytes
+    sections = _sections(blob)
+    assert blob[slice(*sections["c_key"])] == payload.c_key
+    assert blob[slice(*sections["c_sig"])] == payload.c_sig
+    assert sections["nonce"][1] - sections["nonce"][0] == 12
+    assert sections["signature"][1] - sections["signature"][0] == 64
+    assert payload.associated_data() == blob[: sections["c_syn"][0] - 8]
+    assert payload.signed_bytes() == blob[: sections["signature"][0] - 8]
+    # c_key is a Ciphertext blob and c_sig a SignalCiphertext blob
+    store.engine.load_ciphertext(payload.c_key)
+    assert store.engine.load_signal_ciphertext(payload.c_sig).length == 1224
+
+
+def test_other_magics_and_versions_are_rejected(payload):
+    blob = payload.to_bytes()
+    with pytest.raises(ValueError, match="not an LDW payload"):
+        Payload.from_bytes(b"XXXX" + blob[4:])
+    newer = bytearray(blob)
+    newer[4:6] = (3).to_bytes(2, "little")
+    with pytest.raises(ValueError, match="unsupported payload version 3"):
+        Payload.from_bytes(bytes(newer))
+
+
+@pytest.mark.parametrize(
+    "section", ["header", "c_key", "c_sig", "nonce", "c_syn", "signature"]
+)
+def test_the_signature_covers_every_byte(store, payload, section):
+    """verify passes for the store's key and fails for one flipped bit in
+    any part of the file (D8)."""
+    blob = payload.to_bytes()
+    payload.verify(store.broadcaster_key)
+    start, end = (20, 54) if section == "header" else _sections(blob)[section]
+    flipped = bytearray(blob)
+    flipped[(start + end) // 2] ^= 0x01
+    with pytest.raises(ValueError, match="signature"):
+        Payload.from_bytes(bytes(flipped)).verify(store.broadcaster_key)
+
+
+@pytest.mark.parametrize("field", ["config", "doc_id", "c_key", "c_sig", "nonce"])
+def test_gcm_binds_the_header_and_ciphertexts(store, payload, field):
+    """Tampering with any field before C_syn fails AES-GCM on its own,
+    independently of the signature (D1)."""
+    key = _key(store, payload)
+    tampered = Payload(**vars(payload))
+    if field == "config":
+        tampered.config = {**payload.config, "sigma": 3.2}
+    elif field == "doc_id":
+        tampered.doc_id = uuid.UUID(int=payload.doc_id.int ^ 1)
+    else:
+        value = bytearray(getattr(payload, field))
+        value[len(value) // 2] ^= 0x01
+        setattr(tampered, field, bytes(value))
+    open_syntax(key, payload)
+    with pytest.raises(ValueError, match="Syntax authentication failed"):
+        open_syntax(key, tampered)
+
+
+def test_syntax_container_and_fresh_keys(store, payload, document):
+    """C_syn is AES-256-GCM of u32 len | manifest JSON | Syntax PDF under a
+    32-byte K (D2); each encryption draws a new K and nonce."""
+    key = _key(store, payload)
+    container = AESGCM(key).decrypt(
+        payload.nonce, payload.c_syn, payload.associated_data()
+    )
+    (length,) = struct.unpack_from("<I", container)
+    manifest, syntax = open_syntax(key, payload)
+    assert container[4 : 4 + length] == manifest and container[4 + length :] == syntax
+    assert json.loads(manifest)["count"] == 1224 and syntax.startswith(b"%PDF")
+    again = encrypt_document(store, document, "again.pdf")
+    assert len(payload.nonce) == len(again.nonce) == 12
+    assert again.nonce != payload.nonce and _key(store, again) != key
+    assert again.doc_id != payload.doc_id
+    # The doc id appears in clear only in the header (D5)
+    assert again.to_bytes().count(again.doc_id.bytes) == 1
+
+
+def test_the_payload_carries_nothing_in_clear(store, payload, document):
+    """Neither the Syntax PDF, nor its manifest, nor a layout value appears
+    in the payload's bytes (THREAT_MODEL guarantee 1, C3)."""
+    blob = payload.to_bytes()
+    manifest, syntax = open_syntax(_key(store, payload), payload)
+    # Every pattern is at least 8 bytes long: the ~445 KB of c_key and c_sig
+    # are close to uniform bytes, so a k-byte pattern turns up there by
+    # chance with probability ~445e3 * 2^(-8k): 6e-5 for b"%PDF", 2e-14 at
+    # k = 8, far over and under the 1e-7 budget of F9.
+    assert syntax[:64] not in blob and b'"offsets"' not in blob
+    assert syntax[1000:1064] not in blob and manifest not in blob
+    for text in (b"Page 0 line", b"Helvetica", b"/BaseFont"):
+        assert text not in blob

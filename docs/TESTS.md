@@ -1,0 +1,574 @@
+# Tests
+
+What each test of the project checks, suite by suite and file by file. It describes the tests as they are in the code; where this file and a test disagree, the test is right and this file is out of date (see "Keeping this file current").
+
+References in the tables are to `docs/DECISIONS.md` (A1, C7, …), `docs/THREAT_MODEL.md` (TM: guarantees 1–4 and the trust assumptions), `docs/PAPER_CORRECTIONS.md` (PC) and `docs/EVALUATION.md` (X1, …).
+
+## Overview
+
+### Suites
+
+| Suite | Where | Runner | What it covers | Size |
+|---|---|---|---|---|
+| C++ engine tests | `engine/tests/test_*.cpp` | CTest | the scheme, tracing, serialization and configuration, white-box where useful | 6 executables, 141 checks |
+| Python engine tests | `engine/python/tests/` | pytest | the `ldw_engine` bindings: objects, bytes, parameter checks, errors; a large threshold calibration | 2 files, 24 functions, 55 collected tests |
+| Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, and the statistics helpers | 10 files, 142 functions, 206 collected tests |
+| Corpus checks | `middleware/tests/test_corpus.py` with `corpus/` | pytest | nine real PDFs pinned by `corpus/manifest.json` and run through the whole pipeline | part of the middleware tests (29 collected tests) |
+
+In total: 141 C++ checks and 166 Python test functions (261 collected tests once parametrized: 251 in the fast tier, 10 in the slow one).
+
+The rules behind the layout are DECISIONS.md F6 (module tests: one executable or file per module, shared helpers in one place, no monolith), F7 (the corpus), F8 (tiers), F9 (statistical bounds), F10 (coverage), F11 (CI) and F12 (development logs: the reasoning behind many of the bounds below is in `docs/dev-logs/`).
+
+### Running them
+
+| What | Command | Time (about) |
+|---|---|---|
+| Python, fast tier | `uv run pytest` | 15 s |
+| Python, slow tier | `uv run pytest -m slow` | 70 s, mostly `test_calibration.py` |
+| Python, everything | `uv run pytest -m ""` | |
+| One file or test | `uv run pytest middleware/tests/test_trace.py -k coalition` | |
+| C++ build | `cmake -S engine -B build/host && cmake --build build/host -j` (`build/container` in the dev container) | |
+| C++, fast tier | `ctest --test-dir build/host -L fast --output-on-failure` (`-j` runs the areas in parallel processes) | 8–10 s |
+| C++, slow tier | `ctest --test-dir build/host -L slow --output-on-failure` | 25 s |
+| One C++ area | `ctest --test-dir build/host -R tracing`, or run `build/host/test_tracing` directly (it prints every check) | |
+| Coverage | `uv run python scripts/coverage.py` (`--all`: the slow tiers too) | |
+| What CI runs | `./dev sh scripts/ci.sh fast` or `./dev sh scripts/ci.sh nightly` | |
+
+Tiers (F8): pytest's `slow` marker is excluded by default (`addopts = ["-m", "not slow", "--strict-markers"]` in `pyproject.toml`, so a misspelled marker is an error; `xfail_strict = true`, so an xfail that passes fails the run). The C++ areas carry the CTest label `fast` (60 s timeout) or `slow` (600 s timeout); only `statistics` is slow. A test that takes more than about a second is marked slow.
+
+Each C++ executable prints `[PASS]` or `[FAIL]` and the message for every check, plus diagnostics (measured values next to their windows), and exits 0 only when all its checks pass.
+
+### What CI runs (F11)
+
+- **Every push** (`lint.yml`): `pre-commit run --all-files` (clang-format, ruff, ruff-format, whitespace, YAML).
+- **Every push that touches more than `docs/**` and `*.md`** (`ci.yml`, in the dev container, `scripts/ci.sh fast`): `uv run pytest -q` (fast tier), the CMake build (tests and `end_to_end`), `ctest -L fast`.
+- **Nightly**, 03:00 UTC, only when `main` moved (`nightly.yml`, `scripts/ci.sh nightly`): `uv run pytest -q -m slow`, `ctest -L slow`, `evaluation/run.py --quick`, `scripts/coverage.py`.
+- **By hand only:** the full evaluation (X1–X8), `evaluation/scale.py`, the lattice estimator, corpus regeneration. `engine/examples/end_to_end.cpp` is built by CI but not run by any test.
+
+### The statistical rule (F9)
+
+OpenFHE's randomness cannot be seeded, so keys, encryptions and watermarks differ on every run. Every assertion on a random quantity has a bound derived for a false-failure probability of at most 10⁻⁷ (z = 5.33 for a two-sided Gaussian bound), with the distribution stated in a comment next to it. A failure is then almost surely a bug, not bad luck.
+
+- Sample standard deviations and their ratios get exact χ² and F quantile windows at 5·10⁻⁸ per side (`ChiSquareStdWindow`, `FStdWindow`), or the delta-method spread √((κ − 1)/(4n)) where that is accurate enough. Where the same users are scored in several records, the dependence through their shared offsets is accounted for with an effective number of degrees of freedom or with disjoint slots.
+- A watermark slot is Gaussian given e1 with a χ²₂ℓ/(2ℓ) variance factor, so its kurtosis is 3(1 + 1/ℓ) and its tails are heavier than a Gaussian's; maxima use `max_abs_bound` / `SlotTail`, not a fixed multiple of σ.
+- An "only the leaker is accused" check passes ε = 10⁻⁷ to the per-trace threshold (A15): an innocent user is accused with probability at most ε, which is then the check's false-failure probability. The leaker scores 1 (up to e_sys/Δ and the C7 write step), far above it.
+- **The test rings are calibrated like production** (F9 revision of 2026-10-23): N = 2048 with Δ = 1.815e12 (`kSmallScale` in `test_util.hpp`, `SMALL_CONFIG` in `middleware/tests/conftest.py` and `engine/python/tests/test_bindings.py`), so σ_w = 0.05 pt. A key-path slot misrounds (|w| > 0.5) with probability 2.5·10⁻¹², so no test needs a separate high-Δ engine. σ-dependent bounds are derived at 0.05.
+- Seeded simulations (the C++ coordinates from `std::mt19937_64(42)`, `random.Random(n)` in Python, the byte-flip fuzz) are deterministic and need no bound.
+
+### Kinds of check
+
+The tables classify each check:
+
+- **exact**: a deterministic equality, identity or format (including floating-point comparisons whose only error is rounding or e_sys/Δ, many orders of magnitude below the tolerance).
+- **error path**: invalid input is rejected, usually with the message checked.
+- **statistical**: a random quantity against a bound derived under F9.
+- **end-to-end**: drives the whole pipeline (store, encryption, decryption, tracing) or the CLI.
+- **mutation-sensitive**: built to fail under a specific plausible wrong implementation (a negative control, a rejected alternative formula, stubbed values for which every wrong ordering differs).
+
+### Shared helpers and fixtures
+
+- **`engine/tests/test_util.hpp`**: `Check` and `Finish` (one line per check, exit code), `ThrowsInvalid`, vector helpers (`Dot`, `MaxAbs`, `Sub`), `Centered(poly)` (coefficients centred mod q, for white-box checks), `PeakRssKb`/`CurrentRssKb` (memory checks), `Sci`, and the statistics: `kCheckFailure` = 10⁻⁷, `TwoSidedZ`, `RelStdOfSampleStd`, `UpperGammaQ`, `IncompleteBeta`, `InvertCdf`, `ChiSquareStdWindow`, `FStdWindow`, `SlotKurtosis`, `SlotTail`; `SmallConfig()` (N = 2048, Δ = `kSmallScale`).
+- **`middleware/tests/conftest.py`**: `SMALL_CONFIG`, `USERS` (alice, bob, carol, dave); PDF builders `make_pdf` (pages, Form XObjects, `/UserUnit`) and `text_document` (default 12 pages × 50 lines: 1,224 Signal values in two blocks at N = 2048, integer coordinates, one scaled text space per page); `word_origins` (PyMuPDF word positions); module-scoped fixtures `store` (four users), `document`, `payload` and `copies` (each user's copy decrypted from the serialized payload), so each test file gets its own store; attack and edit helpers `round_operands`, `resave_stripped`, `insert_noop`, `uncompressed`.
+- **`middleware/tests/stat_bounds.py`**: `CHECK_FAILURE`, `two_sided_z`, `Z`, `rel_std_of_std`, `slot_kurtosis`, `slot_tail`, `max_abs_bound`, `binomial_bound`; tested in `test_stat_bounds.py`.
+- **`engine/python/tests/test_bindings.py`** has its own module fixtures: `keys` (an engine, its keys and three users), `signal` (2,500 values in three blocks), `own_objects` and `foreign` (one object of each kind from this engine and from a base-2^11 engine).
+
+---
+
+## C++ engine tests (`engine/tests/`)
+
+Every area builds its own fixture; all but `production` and `statistics` use `SmallConfig()`. The tables list each `Check` by its message (shortened where long), grouped by the section the executable prints.
+
+### `test_config` (fast, 21 checks)
+
+Configuration validation and `CalibrateScale`. Each rejection builds an engine from a valid N = 2048 config with one field changed; the calibration checks build fresh engines, keys and records at N = 2048.
+
+| Check | What it checks | Kind | Protects |
+|---|---|---|---|
+| **Config validation** | | | |
+| M != 2N is rejected | the constructor rejects a cyclotomic order that is not 2N | error path | A4 |
+| N not a power of two is rejected | N = 3000 is rejected | error path | A4 |
+| numTowers != 1 is rejected | two RNS towers are rejected | error path | A4 |
+| bitSize above MAX_MODULUS_SIZE is rejected | bitSize 61 is rejected | error path | A4 |
+| a base that is not a power of two is rejected | base 1000 is rejected | error path | A5 |
+| sigma <= 0 is rejected | σ = 0 is rejected | error path | |
+| balanced = true is rejected | a balanced trapdoor is rejected | error path | A6 |
+| scale <= 0 is rejected | Δ = 0 is rejected | error path | A10 |
+| bitSize = log2(M) is rejected; log2(M) + 2 and 60 are accepted | the edges of the (log₂M, 60] range | error path, exact | A4 |
+| bitSize = log2(M) + 1 (no NTT-friendly prime) is invalid_argument saying there is no prime | a bitSize with no prime q ≡ 1 mod M is a configuration error naming the bitSize, not OpenFHE's own exception | error path | A24 |
+| base 0, 1 and -1024 are rejected, base 2 is accepted | the edges of the base rule | error path | A5 |
+| a negative sigma or scale is rejected | σ = −3.19 and Δ = −1 are rejected | error path | |
+| PKEConfig defaults: N 2^15, one 58-bit tower, base 2^10, sigma 3.19, not balanced, scale 1.136e14 | the default configuration is production | exact | A4–A6, A10 |
+| q is a single 58-bit prime (one tower, below 2^64) | the ring has one tower whose modulus is a prime (Miller–Rabin) of exactly bitSize bits | exact | A4 |
+| Params() reports N, base, sigma and Delta of the configuration | `Params()` echoes the configuration | exact | A17 |
+| **CalibrateScale** | | | |
+| calibrated Delta gives sigma_w = 0.05 pt within the derived bound | over 8 fresh records, each with a fresh user, the Δ returned gives σ_w = 0.05 pt (F-distribution window 0.877–1.152) | statistical | A10, A11 |
+| the corrected Eq 13 closed form matches the calibrated Delta, the printed one does not | Δ = N√(ℓ/2)σ s/0.05 agrees with the calibration within its spread, and the paper's printed Eq 13 is off by more than 10× that tolerance | statistical, mutation-sensitive | A10, PC 19 |
+| CalibrateScale ignores config.scale | two calibrations at scales 10⁻³ and 10²⁰ agree within an F window (0.834–1.200) | statistical | A10 |
+| CalibrateScale rejects an invalid configuration | M = N is rejected | error path | |
+| the watermark scales exactly as 1/Delta | the same keys and record decoded by an engine with 2Δ give exactly half the expected watermark | exact | A10 |
+| CalibrateScale rejects a target sigma that is not positive | targets 0 and −0.05 are rejected | error path | |
+
+### `test_scheme` (fast, 29 checks)
+
+Encryption and decryption (§4, Eqs 1–5). One engine at `SmallConfig()`, two users, layout coordinates uniform in [0, 842] pt.
+
+| Check | What it checks | Kind | Protects |
+|---|---|---|---|
+| **Key path (DecryptKey, Eq 4)** | | | |
+| user 1 / user 2 recovers K exactly (padding slots round to 0) | one check per user: all 1,024 slots of a 32-byte key ciphertext round to the key bytes and the padding to 0 (P(any misround) = 5·10⁻⁹) | statistical | A9, D3 |
+| **Signal path (DecryptSignal, Eq 5)** | | | |
+| master-key decryption matches the coordinates | decrypting with s alone leaves only e_sys/Δ (< 10⁻⁴ pt) | exact | A7, A8 |
+| watermark is non-zero | a user's decryption differs from the coordinates | exact | |
+| watermark stays small relative to the coordinates | every slot's watermark is below 1 pt (9·10⁻²⁵ by `SlotTail`) | statistical | A11 |
+| **Signal blocking (EncryptSignal)** | | | |
+| 2.3 blocks of values use 3 ciphertexts | 2,348 values give 3 ciphertext and record blocks | exact | |
+| decryption returns exactly the encrypted length | no padding values are returned | exact | |
+| multi-block residual equals the expected watermark | the decrypted residual equals `ExpectedWatermark` over all three blocks (< 10⁻⁴) | exact | A14 |
+| **Input validation** | | | |
+| Encrypt rejects more than N/2 values | 1,025 values are rejected | error path | A12 |
+| a signal whose length does not match its block count is rejected | `DecryptSignal` and `ExpectedWatermark` reject a length of N/2 with 3 blocks | error path | |
+| Encrypt rejects \|value\| > MaxAbsValue on either side, naming the index and value | the no-wrap error names `value[i] = v` for negative and positive values | error path | A12 |
+| Encrypt and EncryptSignal reject NaN, +inf and -inf, naming the index and saying it is not finite | non-finite values are rejected with "is not finite" | error path | A25 |
+| values at +-MaxAbsValue decrypt to value + watermark without wrapping | a full block at ±bound decrypts to the value plus the expected watermark | exact | A12, Eq 14 |
+| **Key generation (Setup, UserKeyGen)** | | | |
+| a is 1 x l, s is l x 1, the trapdoor rows are 1 x (l - 2) | key and trapdoor shapes | exact | A5 |
+| a_0 is the constant polynomial 1 | the first public-key polynomial is 1 (OpenFHE's computational MP12) | exact | PC (§4.1) |
+| b - <a, s> is a small error e0 ..., b + <a, s> is not | b = ⟨a, s⟩ + e0 with e0 below σ·z(10⁻⁷/N), and the opposite sign convention gives no small error | statistical, mutation-sensitive | A7 |
+| s has standard deviation sigma | the ℓN coefficients of s have std σ (χ² window) | statistical | §4.1 |
+| every offset g_i = s_i - s satisfies <a, g_i> = 0 mod q | user offsets lie in the nullspace exactly | exact | §4.1, A6 |
+| offsets are non-zero and two users' keys differ | g_i ≠ 0 and keys are distinct | exact | |
+| copied keys keep their allocator: s_i - s works on them and throws on a key without one | copy-constructed and copy-assigned keys do arithmetic with the key on the left; a matrix assigned into a default-constructed one throws `bad_function_call` (negative control) | exact, mutation-sensitive | A18 |
+| keys and ciphertexts stay usable after their engine is destroyed | a key and ciphertext made by a destroyed engine still multiply, subtract and decrypt identically | exact | A18 |
+| **Encryption and decryption** | | | |
+| c0 and e1 are 1 x l (a block is l + 1 polynomials) | ciphertext and record shapes | exact | PC (§8.1) |
+| two encryptions of the same values differ in c0, c1 and e1 | encryption is randomized | exact | |
+| decryption is deterministic, and a fresh encryption gives the same user another watermark | the same ciphertext decrypts identically twice; a new encryption of the same values decrypts differently | exact | |
+| the master key recovers K exactly | the master key on the key path gives the key bytes | exact | |
+| Encrypt zero-pads: the padding slots decrypt to 0 with the master key | padding slots are 0 | exact | |
+| slot k is the plaintext polynomial at zeta^(5^k) | slots 0–3, 100 and N/2 − 1 match a naive evaluation of (c1 − ⟨c0, s⟩)/Δ at ζ^(5^k), independent of the engine's FFT | exact | A8 |
+| **Signal blocking at the edges** | | | |
+| lengths 1, N/2, N/2 + 1 and 3N/2 use 1, 1, 2 and 3 blocks | D = ⌈length/(N/2)⌉ | exact | |
+| DecryptSignal and ExpectedWatermark return exactly length values | for each of those lengths | exact | |
+| a whole signal's results are the blocks' results concatenated and truncated | the whole-signal overloads equal the per-block calls | exact | |
+
+### `test_tracing` (fast, 30 checks)
+
+Tracing (§6, A14, A15). Six users, user 2 the leaker; a one-block signal and a 2,348-value (three-block) signal. The brute-force section builds its own N = 256 engine.
+
+| Check | What it checks | Kind | Protects |
+|---|---|---|---|
+| **Tracing (ExpectedWatermark, Eqs 6–8)** | | | |
+| residual equals user 1's expected watermark | a decrypted residual equals `ExpectedWatermark` (< 10⁻⁴) | exact | A14 |
+| tracing identifies the leaking user | the leaker has the highest normalized score | exact | A14 |
+| **Offsets (OffsetSigma)** | | | |
+| every component of the offsets has standard deviation OffsetSigma | each of the ℓ components of g_i over 6 users has std `OffsetSigma()` | statistical | A15, TM trust (sampler) |
+| every component of the offsets is centered | √n·\|mean\| of each component stays below the sub-Gaussian bound | statistical | A15, TM trust (sampler) |
+| OffsetSigma is OpenFHE's SPECTRAL_BOUND(N, l - 2, base), ~6.9e6 at N = 2048 | the value and its source | exact | A15 |
+| **Per-trace deviation (TraceDeviation)** | | | |
+| innocent scores divided by TraceDeviation have standard deviation 1 | over 30 records (rotating leaker), innocent S/D for the leak and for a random residual has std 1 (300 scores, effective χ²₂₈₄ window) | statistical, mutation-sensitive | A15 |
+| for a residual on 4 values, innocent S / TraceDeviation also has standard deviation 1 | the same for a residual concentrated on 4 disjoint slots per record (χ²₁₅₀) | statistical | A15 |
+| **Tracing API (TraceScores, TraceThreshold)** | | | |
+| a single leaker is the only user accused | at ε = 10⁻⁷ on the three-block leak | statistical | A15, TM 2–3 |
+| the leaker scores 1 | within 10⁻³ (its residual is its own watermark) | exact | A14 |
+| TraceThreshold = TraceDeviation * sqrt(2 ln(n / epsilon)) | the threshold's definition (10⁻¹²) | exact | A15 |
+| AccusationThreshold estimates the per-trace threshold of a clean leak, up to the cross-block factor | estimate·√f matches τ within 5.33√(3.3/M), with f = 1 + Σ B_k(B_k − 1)/(2(ℓ + 1)M) | statistical | A15, TODO "A-priori estimate on multi-block leaks" |
+| every member of an averaging coalition of 3 is accused, nobody else | a 3-copy average at ε = 10⁻⁷ | statistical | A14, A15, TM 2–3 |
+| the members' scores sum to the coalition size | the scores of an exact average sum to 3 (10⁻³) | exact, mutation-sensitive | A14 |
+| TraceScores rejects a residual of the wrong length | | error path | |
+| TraceScores rejects a zero residual (a copy with no watermark) | | error path | |
+| TraceDeviation rejects a residual of the wrong length | | error path | |
+| TraceDeviation rejects a zero residual | | error path | |
+| TraceThreshold rejects n = 0 and epsilon outside (0, 1) | n = 0, ε = 0 and ε = 1 | error path | A15 |
+| TraceThreshold rejects a residual of the wrong length and a zero one | | error path | |
+| a record whose length does not match its block count is rejected by TraceScores, TraceDeviation and TraceThreshold | | error path | |
+| **Score and deviation identities** | | | |
+| TraceScores = <w, ExpectedWatermark> / <w, w> for every user | the score's definition, computed independently | exact | A14, PC (Eqs 7, 11) |
+| scores come in the users' order; no users give no scores | reversed users give reversed scores; an empty list gives none | exact | |
+| TraceScores(alpha w) = TraceScores(w) / alpha and TraceDeviation(alpha w) = TraceDeviation(w) / \|alpha\| | for α = 3.7 and −2 | exact | A15 |
+| scores and deviation do not depend on Delta | an engine with 2Δ, given half the leak, gives the same scores and D | exact | A14 |
+| AccusationThreshold = sqrt(2 ln(n/eps)) sqrt((1 + 1/l) cMax / M) | the a-priori estimate's closed form | exact | A15 |
+| AccusationThreshold rejects M, n or cMax = 0 and epsilon outside (0, 1) | | error path | |
+| a leak of 2 values has a threshold above 1 ...: untraceable | a two-value leak can never accuse (probability ε/n otherwise) | statistical | A15, TM 2 |
+| with added noise the deviation narrows as predicted | D of a leak plus Gaussian noise matches the closed form σ√((σ²(1 + 1/ℓ)f + v)/M)/(σ² + v) | statistical | A15, X2 |
+| the leaker's score is sigma^2 / (sigma^2 + v) | the noisy leaker's score lies in the derived interval around A/(A + C) | statistical | A14 |
+| **TraceDeviation closed form (brute force, N = 256)** | | | |
+| TraceDeviation matches s \|\|L^T w\|\| / <w, w> for 100 values (1 block) / 200 values (2 blocks) | one check per length (two lines): the closed form equals a brute force over every basis offset, including the cross-block terms of two blocks (10⁻⁹) | exact, mutation-sensitive | A15 (fix in c031353) |
+
+### `test_serialization` (fast, 43 checks)
+
+Serialization and hardened loading (A17, A23). Objects: keys, a key ciphertext and record, a three-block signal and record; a second engine with the same parameters loads them. Further engines differ in ring (N = 4096), base (2^15: width 6; 2^11: width 8), Δ, σ or q.
+
+| Check | What it checks | Kind | Protects |
+|---|---|---|---|
+| **Serialization** | | | |
+| Ciphertext + UserSecretKey: DecryptKey is identical | reloaded objects decrypt the key path identically | exact | A17 |
+| SignalCiphertext: DecryptSignal is identical | | exact | A17 |
+| SignalRecord + MasterSecretKey: ExpectedWatermark is identical | | exact | A17 |
+| EncryptionRecord: ExpectedWatermark is identical | | exact | A17 |
+| deserialized MasterSecretKey issues a new user with <a, s_new - s> = 0 exactly | the reloaded trapdoor still works | exact | A17 |
+| deserialized PublicKey encrypts for it: decryption = values + expected watermark | | exact | A17 |
+| a blob of the wrong type is rejected | | error path | A17 |
+| a blob from a different ring is rejected | N = 4096 engine | error path | A17 |
+| with forged matching parameters, the structure check rejects its size | a blob re-labelled with the other ring's parameters fails `CheckStructure` | error path | A23 |
+| a truncated blob is rejected | | error path | A23 |
+| **Deserialization hardening** | | | |
+| Width() matches the trapdoor (8 for b = 2^10, 6 for b = 2^15) | | exact | A5 |
+| a public key from another base is rejected (parameters) | | error path | A17 |
+| a public key of the wrong width is rejected (its size) | with forged parameters | error path | A23 |
+| a master key of the wrong width is rejected (its size) | with forged parameters | error path | A23 |
+| base 2^11 has the same width as 2^10 | the case only the parameters block can catch | exact | A17 |
+| blobs from base 2^11 are rejected by a base-2^10 engine, naming the base | every key, signal ciphertext and record | error path | A17 |
+| and blobs from base 2^10 by a base-2^11 engine | the other direction | error path | A17 |
+| keys load into an engine that differs only in Delta | keys survive a recalibrated Δ | exact | A17, B2 |
+| ciphertexts and records from another Delta are rejected | | error path | A17 |
+| a blob declaring an impossible size is rejected | a 2^63 − 1 length prefix | error path | A23 |
+| a blob declaring a huge but allocatable size is rejected | a 2^26-element declaration | error path | A23 |
+| and nothing of that size was allocated | peak memory grows by less than 64 MB | exact | A23 |
+| a signal record declaring 2^40 values is rejected | before a template of that size is built | error path | A23 |
+| **Header checks for every type** | | | |
+| each type rejects another type's blob, naming both | for all seven types | error path | A17 |
+| each type rejects another format version | version 1 for all seven types | error path | A17 |
+| a tag length beyond any type's is rejected before reading the tag | tag length 1000 | error path | A17 |
+| a key from another sigma is rejected, naming sigma | | error path | A17 |
+| a key from another modulus is rejected, naming q | | error path | A17 |
+| a coefficient equal to q is rejected | per-polynomial check after the structure check | error path | A17 |
+| 20 shapes load twice, correctly across the template cache's clears | | exact | A23 |
+| the template cache is bounded (64 large shapes keep < 48 MB) | resident memory after 64 distinct 1.3 MB shapes | exact | A23 |
+| **Round trips and layout** | | | |
+| every type re-serializes bit-identically after loading | | exact | A17 |
+| loaded polynomials are in EVALUATION format on the engine's ring | | exact | A17 |
+| a blob starts with its tag, version 2 and the 36-byte parameters block; ldw::Serialize writes the parameters given | the header layout, byte by byte | exact | A17 |
+| the empty blob, every sampled prefix and a trailing byte are rejected | 13 prefix lengths and one extra byte | error path | A23 |
+| format version 3 and a tag length of 65 are rejected | | error path | A17 |
+| each parameter mismatch names the parameter and both values | exact messages for N, q, base, σ and the scale's prefix | error path | A17 |
+| a Delta differing in the last bit rejects ciphertexts and records | Δ is compared exactly | error path, mutation-sensitive | A17 |
+| a coefficient equal to q - 1 is accepted | the largest valid coefficient | exact | A17 |
+| a signal blob whose length and block count disagree is rejected by its size (the structure check) | | error path | A23, F10 |
+| **Byte-flip fuzz** | | | |
+| every flipped header byte of a SignalRecord blob is rejected | bits 0 and 7 of every header byte | error path | A17, A23 |
+| a flipped declared length loads only as a length with the same block count | | exact | A23 |
+| a flipped byte anywhere either loads or is rejected with invalid_argument | 300 seeded flips over three blobs: no other exception | error path | A17, A23 |
+
+### `test_production` (fast, 9 checks)
+
+Production parameters (§7): one engine with the defaults (N = 2^15), one user, one record of 16,384 slots at 842 pt.
+
+| Check | What it checks | Kind | Protects |
+|---|---|---|---|
+| trapdoor has 6 gadget digits (b = 2^10) | the public key has width 8 | exact | A5 |
+| sigma_w is within 10% of 0.05 pt | one record's watermark size (a margin over 5 std of sampling plus the ±1% calibration) | statistical | A10, A11 |
+| A3 page coordinates (1191 pt) fit | `MaxAbsValue()` > 1191 | exact | A12, Eq 14 |
+| decryption = coordinates + expected watermark | | exact | A14 |
+| Encrypt rejects values beyond the no-wrap bound | | error path | A12 |
+| q is a single 58-bit prime below 2^64 (one tower) | | exact | A4 |
+| 16,384 slots per block, width 8 | | exact | A5 |
+| MaxAbsValue = q/2/Delta - 1 = ... pt | exactly, between 1266 and 1268 | exact | A12 |
+| OffsetSigma = SPECTRAL_BOUND(N, 6, 2^10) = ... | between 2.7e7 and 2.75e7 | exact | A15 |
+
+### `test_statistics` (slow, 9 checks)
+
+Statistics at production parameters (about 25 s): 24 users, 30 records of 16,384 random layout values, the leaker rotating through the users.
+
+| Check | What it checks | Kind | Protects |
+|---|---|---|---|
+| sigma_w = 0.05 pt within the calibration and sampling bound | over 491,520 slots, within 1% plus sampling | statistical | A10, A11 |
+| innocent scores spread as sqrt((1 + 1/l)/M) | 690 innocent scores against the a-priori model | statistical | A14, A15 |
+| innocent scores divided by TraceDeviation have standard deviation 1 | χ²₆₈₀ window | statistical | A15 |
+| the largest innocent z stays inside the bound | max S/D below √(2 ln(count/10⁻⁷)) | statistical | A15, TM 3 |
+| every leaker scores 1 | within 10⁻³ in all 30 records | exact | A14 |
+| the slots beyond 0.15 pt follow the scale-mixture tail | the count beyond 3σ_w matches `SlotTail` (about 0.5%, not 0.27%) | statistical | Eq 12, PC 11 |
+| the slot kurtosis is 3(1 + 1/l) | mean per-record kurtosis | statistical | PC 11 |
+| AccusationThreshold matches the per-trace threshold at production | mean ratio over 30 one-block records | statistical | A15 |
+| CalibrateScale at production reproduces the default Delta | within 1% plus one calibration's spread | statistical | A10 |
+
+---
+
+## Python engine tests (`engine/python/tests/`)
+
+### `test_bindings.py` (fast, 23 functions, 53 collected)
+
+The `ldw_engine` API (B1–B3): opaque objects, bytes I/O, parameter checks and errors as `ValueError`. Fixtures: `keys` (an engine at `SMALL_CONFIG`, keys, three users), `signal` (2,500 values, three blocks), `own_objects`, `foreign` (base 2^11).
+
+| Test | What it checks | Kind | Tier | Protects |
+|---|---|---|---|---|
+| `test_config_and_properties` | `config`, `slot_count` 1,024, `width` 8 and `max_abs_value` of the small engine | exact | fast | B2 |
+| `test_objects_have_types_and_no_constructor` | `setup` and `encrypt_signal` return the opaque types, `.length`/`.blocks` are (2500, 3), the repr names N, `PublicKey()` is a `TypeError` | exact | fast | B2 |
+| `test_bytes_round_trip` | every type survives `to_bytes` and its `load_*` with identical bytes; a reloaded key decrypts a reloaded ciphertext in a second engine | exact | fast | A17, B2 |
+| `test_key_path_is_exact` | all 1,024 slots of three users decrypt to 256 byte values and zero padding | statistical | fast | A9, D3 |
+| `test_signal_path_matches_expected_watermark` | each user's residual is non-zero, below 1 pt and equal to `expected_watermark` | statistical, exact | fast | A14 |
+| `test_trace_scores` | only the leaker exceeds `trace_threshold` at ε = 10⁻⁷; τ = D√(2 ln(n/ε)); the a-priori estimate times the cross-block factor matches τ; bad n, ε, residual length, zero residual and c_max = 0 raise | statistical, error path | fast | A15 |
+| `test_bad_blobs_and_objects_raise` | junk, another type's blob and a `SignalCiphertext` blob as `Ciphertext` raise `ValueError`; a wrong object type raises `TypeError`; objects and blobs from N = 2048 are rejected by an N = 1024 engine naming N | error path | fast | A17, B2 |
+| `test_objects_carry_their_engine_parameters` | base 2^11 (same width): objects and blobs are rejected both ways naming the base and both values; scale 2^41: keys are accepted as objects and bytes and decrypt correctly, ciphertexts and records are rejected naming the scale | error path, mutation-sensitive | fast | A17, B2 |
+| `test_every_method_rejects_an_object_of_another_engine` (16 cases: every method × object argument) | each call succeeds with its own objects, and fails naming the argument and both bases when that one argument comes from the base-2^11 engine | error path | fast | B2 |
+| `test_only_ciphertexts_and_records_depend_on_the_scale` (16 cases, as above) | a scale-2^41 engine accepts every key argument and rejects every ciphertext and record argument, naming the scale | error path | fast | B2 |
+| `test_invalid_config_and_values` | N = 3000, base 1000 and `bit_size` 13 ("no prime") raise; a value twice the no-wrap bound raises | error path | fast | A12, A24 |
+| `test_type_stubs_match_the_module` | `_native.pyi` declares exactly the classes and public members of the compiled module | exact | fast | B2 |
+| `test_defaults_are_production_and_keyword_only` | `Engine().config` is production; a positional argument is a `TypeError` | exact | fast | A4–A6, A10 |
+| `test_no_object_has_a_python_constructor` | none of the six object types can be constructed from Python | exact | fast | B2 |
+| `test_results_have_the_documented_types` | `decrypt_key` gives `slot_count` ints (not bools); `decrypt_signal` and `expected_watermark` give floats of the signal's length | exact | fast | |
+| `test_properties_match_their_definitions` | q is 58-bit, `max_abs_value` = q/2/Δ − 1, `offset_sigma` ≈ 6.9e6, `accusation_threshold`'s closed form (an instance method), `calibrate_scale` static | exact | fast | A12, A15 |
+| `test_input_limits_raise_value_error` | more than N/2 values; the no-wrap message names index and value; NaN and ±inf "is not finite", through `encrypt` and `encrypt_signal` | error path | fast | A12, A25 |
+| `test_sigma_and_modulus_mismatches_are_named` | engines with σ = 6.38 and a 50-bit q reject objects, naming the parameter | error path | fast | B2 |
+| `test_to_bytes_writes_the_parameters_the_object_carries` | a key loaded by a scale-2^41 engine re-serializes differing only in the 8-byte scale field | exact | fast | A17, B2 |
+| `test_loaded_objects_trace_like_the_originals` | `trace_scores` with reloaded record, keys and master key in a second engine equals the originals' exactly | exact | fast | A17 |
+| `test_the_package_ships_its_stubs_and_warns_about_raw_doubles` | `py.typed` ships, every public method and property has a docstring, `decrypt_signal`'s says "Never publish" | exact | fast | B2, C7 |
+| `test_every_method_documents_each_argument` | every argument in a method's signature line appears in its docstring | exact | fast | B2 |
+| `test_an_empty_signal_has_no_blocks` | an empty signal encrypts to 0 blocks; `decrypt_signal` and `expected_watermark` return empty lists | exact | fast | A25 |
+
+### `test_calibration.py` (slow, 1 function, 2 collected)
+
+Calibration of the accusation threshold over about 10⁴ innocent scores (G3, A15), about 1 minute: 200 users at N = 2048 (Δ = 1.815e12), records of 1,024 values.
+
+| Test | What it checks | Kind | Tier | Protects |
+|---|---|---|---|---|
+| `test_innocent_spread_and_false_accusations` (c = 1 over 50 records; c = 4 over 25 records) | the innocent spread is √((1 + 1/ℓ)c/M); innocent S/D has std 1; false accusations at ε = 10⁻² stay within a Poisson bound of the Gaussian expectation; for c = 4, members spread around 1 as √((1 + 1/ℓ)(c − 1)/M) | statistical | slow | A14, A15, TM 3 |
+
+---
+
+## Middleware tests (`middleware/tests/`)
+
+### `test_signal.py` (fast, 46 functions, 62 collected)
+
+The Signal/Syntax split (`ldw.signal`, C1–C10, D5): which values are Signal, their units, chains, offsets, written precision, the fingerprint and the public read/rewrite API. Synthetic PDFs from `make_pdf`/`text_document`; no store. `assert_round_trip` checks that the Syntax has zeros, and that injecting the original Signal restores every word position (10⁻⁴ pt) and the extracted values.
+
+| Test | What it checks | Kind | Tier | Protects |
+|---|---|---|---|---|
+| `test_pymupdf_document` | a two-page PyMuPDF document (20 values) round-trips | exact | fast | C6 |
+| `test_syntax_hides_positions` | a `Tm`'s e, f are Signal and the Syntax draws the word at the origin | exact | fast | C1, C6 |
+| `test_scaled_text_space_is_normalized_to_points` | a `Td` in 12-pt text space is normalized by k = 12 | exact | fast | C2 |
+| `test_text_line_chains_are_absolute` | each `Td` is the line's position since `BT`; noise on one line moves no later line | exact | fast | C8 |
+| `test_td_leading_stays_in_syntax` | only `TD`'s tx is Signal; its ty (the leading `T*` reuses) stays | exact | fast | C1 |
+| `test_nested_cm` | nested `cm` translations normalized by the accumulated scale | exact | fast | C2 |
+| `test_rotation_keeps_unit_length` | a rotation has unit k | exact | fast | C2 |
+| `test_linear_parts_stay_in_syntax` | the linear part of `cm` is written unchanged | exact | fast | C1 |
+| `test_form_xobject_processed_once` | a Form XObject is walked at its first `Do` (k from its `/Matrix`); later uses add nothing | exact | fast | C5 |
+| `test_multiple_content_streams` | a page's several content streams are all walked | exact | fast | C5 |
+| `test_user_unit` | `/UserUnit` 2 doubles the normalized values | exact | fast | C2 |
+| `test_out_of_range_values_get_coarse_offsets` | values beyond ±1024 pt get multiples of 1024 in the manifest, and inject restores the original operands | exact | fast | C3 |
+| `test_count_and_fingerprint_of_split` | `count`, the manifest's count and the values agree (16); the fingerprint is 64 hex digits and equal for the PDF, its Syntax and `read` | exact | fast | D5 |
+| `test_same_count_different_documents_have_different_fingerprints` | four pairs with equal counts but another operator, unit, chain link or layout have different fingerprints | exact, mutation-sensitive | fast | D5 |
+| `test_fingerprint_survives_resaving_without_metadata` | a re-saved, linearized copy without metadata keeps the fingerprint | exact | fast | D5 |
+| `test_fingerprint_ignores_an_inserted_noop` | an inserted `q Q` changes neither the fingerprint nor the extracted values | exact | fast | D5 |
+| `test_structure_mismatch_is_rejected` | extracting with another document's manifest, and injecting too few values, raise `ValueError` | error path | fast | C6 |
+| `test_written_precision_is_a_fixed_step_in_points` | for units 0.01, 1 and 12 every written step is in [WRITE_STEP, 10·WRITE_STEP) and WRITE_STEP ≥ MIN_SAFE_STEP | exact | fast | C7, TM 4 |
+| `test_format_keeps_integer_digits` | `format_operand` cases (integers, negative zero, trailing zeros, rounding) | exact | fast | C7 |
+| `test_unreadable_instructions_are_skipped` | an unmatched `Q`, malformed `cm`/`Td`, a `Td` with k below the write step and an inline image stay in the Syntax, written back unchanged | exact | fast | C6, C7 |
+| `test_operands_are_written_exactly` | operands below 10⁻⁶ or beyond 15 significant digits keep their digits (pikepdf's own encoding rounds them); a k = 40 value gets 7 decimals | exact | fast | C7 |
+| `test_resources_inherited_from_the_page_tree` | a page without `/Resources` uses its parent's Form XObjects | exact | fast | C5 |
+| `test_form_xobject_drawn_at_several_scales_takes_its_first_unit` | a form drawn at scale 2 then 1 takes k = 2, and its second use moves half as far | exact | fast | C5, TODO "Middleware coverage gaps" |
+| `test_malformed_manifests_are_rejected` | undecodable, non-JSON and non-object manifests, and an unknown format, raise named `ValueError`s | error path | fast | C6 |
+| `test_signal_values_describe_each_value` | `signal_values` gives index, operator, operand position, k, chain link, the written `Decimal` (trailing zeros kept), value and point | exact | fast | C10 |
+| `test_rewrite_signal_with_none_keeps_the_signal` | `fn` returning None leaves every operand's text and the fingerprint | exact | fast | C10 |
+| `test_rewrite_signal_writes_a_float_with_the_c7_step` | a float is written with `decimals_for(k)` decimals | exact | fast | C7, C10 |
+| `test_rewrite_signal_writes_a_decimal_exactly` | a `Decimal` is written as given | exact | fast | C10 |
+| `test_rewrite_signal_changes_only_the_values_fn_replaces` | `fn` sees the original values; only the replaced operand changes, and the later points of its chain move | exact | fast | C8, C10 |
+| `test_rewrite_signal_rejects_values_that_are_not_finite` | NaN and infinities (float and `Decimal`) raise, naming the value's index | error path | fast | C10, A25 |
+| `test_only_translations_are_signal` | `TL`, `'`, `"`, `TJ` kerning, path coordinates and a form's `/Matrix` translation are Syntax and written back exactly | exact | fast | C1 |
+| `test_nested_form_xobjects_are_walked` | a form inside a form is walked with both `/Matrix` scales in its k | exact | fast | C5 |
+| `test_annotation_appearances_are_untouched` | annotation appearance streams are not Signal and are written back unchanged | exact | fast | C5 |
+| `test_the_syntax_keeps_no_signal_value_and_no_metadata` | no original value survives anywhere in the uncompressed Syntax; split and inject write no metadata | exact | fast | TM 1, D5 |
+| `test_units_of_non_uniform_and_degenerate_spaces` | x and y units differ under a non-uniform scale (row norms); a degenerate space leaves its `Td` in the Syntax | exact | fast | C2 |
+| `test_every_chain_reset_operator` | `BT`, `Tm`, `cm`, `q` and `Q` each start a new chain; `chains`, `signal_values` and `read` agree | exact | fast | C8 |
+| `test_coarse_offsets_leave_at_most_half_a_step` | after the offset every value is within ±512 pt | exact | fast | C3 |
+| `test_written_precision_constants_and_sweep` | WRITE_STEP = 10⁻⁶, MIN_SAFE_STEP = 10⁻⁹; for k from 10⁻⁵ to 10⁴ the step is in range; fixed-point text, never an exponent | exact | fast | C7, TM 4 |
+| `test_inject_writes_the_c7_rounding_of_each_value` | each written operand is `format_operand(p/k, decimals_for(k))` of the chain difference, never the raw double | exact | fast | C7, C8 |
+| `test_signal_values_are_immutable` | `SignalValue` is frozen | exact | fast | C10 |
+| `test_rewrite_signal_writes_like_inject` | rewriting a decrypted copy with its own values gives identical content streams | exact | fast | C10 |
+| `test_no_private_signal_name_is_used_outside_signal_py` | no file in `middleware/`, `evaluation/`, `corpus/` or `scripts/` uses a private `signal._*` name (the pattern is checked against probes first) | exact | fast | C10 |
+| `test_fingerprint_definition` | the fingerprint is the SHA-256 of the documented per-slot lines (format 1) | exact | fast | D5 |
+| `test_layout_and_manifest_round_trip` | manifest format 1 round-trips through `dump_manifest`/`load_manifest`; `Layout.signal` equals `extract` | exact | fast | C6 |
+| `test_malformed_offsets_raise_value_error` (15 cases: a list, out-of-range, negative and non-integer indices, strings, booleans, None, NaN, infinities, 1e400, a huge integer, a JSON 1e400) | `extract` and `inject` raise "malformed Signal manifest", not another exception or a non-finite value | error path | fast | C3 (fix in c031353) |
+| `test_inject_refuses_non_finite_values` (NaN, +inf, −inf) | `inject` raises naming the value's index | error path | fast | C10, A25 |
+
+### `test_payload.py` (fast, 14 functions, 30 collected)
+
+The payload file and its authentication (D1, D2, D8): conftest's store and the standard document's payload.
+
+| Test | What it checks | Kind | Tier | Protects |
+|---|---|---|---|---|
+| `test_payload_round_trip` | `from_bytes(to_bytes())` is equal; a truncated payload and a PDF are rejected | exact, error path | fast | D1 |
+| `test_unsigned_payload_versions_are_rejected` | version 1 (unsigned) is rejected | error path | fast | D8 |
+| `test_tampering_is_detected` (header, c_sig, c_syn, signature) | one flipped bit in each region is caught by the signature check, before GCM or the parser | error path | fast | D8 |
+| `test_recipient_cannot_forge_a_payload` | a recipient re-sealing C_syn around a crafted c_sig passes GCM but not the client, also when re-signed with another key | error path, mutation-sensitive | fast | D8, TM 4 |
+| `test_each_parsing_failure_is_named` | truncation inside a length and inside a body, at the signature, a trailing byte and a bare magic are named | error path | fast | D1 |
+| `test_a_nonce_of_the_wrong_size_is_named` (0, 11, 13 bytes) | the parser names the nonce length | error path | fast | D1 (fix in c031353) |
+| `test_a_signature_of_the_wrong_size_is_named` (0, 63, 65 bytes) | the parser names the signature length | error path | fast | D8 (fix in c031353) |
+| `test_a_wrong_syntax_key_fails_authentication` | a random K fails AES-GCM | error path | fast | D2 |
+| `test_payload_layout` | magic, version 2, engine config, doc id, five length-prefixed sections (nonce 12, signature 64 bytes), the associated-data and signed-bytes boundaries, and the blob types of c_key and c_sig | exact | fast | D1, D4, D8 |
+| `test_other_magics_and_versions_are_rejected` | another magic and version 3 | error path | fast | D1 |
+| `test_the_signature_covers_every_byte` (header, c_key, c_sig, nonce, c_syn, signature) | `verify` passes, and fails after one flipped bit in that section | error path | fast | D8 |
+| `test_gcm_binds_the_header_and_ciphertexts` (config, doc_id, c_key, c_sig, nonce) | tampering with any field before C_syn fails AES-GCM on its own | error path | fast | D1 |
+| `test_syntax_container_and_fresh_keys` | C_syn is u32 length, manifest, Syntax PDF; a new encryption draws a new K, nonce and doc id; the doc id appears once in clear | exact | fast | D2, D5 |
+| `test_the_payload_carries_nothing_in_clear` | neither the Syntax, the manifest nor any document text appears in the payload's bytes (patterns of 8+ bytes: chance hit ~2·10⁻¹⁴) | exact | fast | TM 1 |
+
+### `test_credential.py` (fast, 3 functions)
+
+User credential files (D9), from conftest's store.
+
+| Test | What it checks | Kind | Tier | Protects |
+|---|---|---|---|---|
+| `test_credential_round_trip` | the fields and bytes round-trip; truncated, padded, wrong-magic blobs and a bare user key are rejected | exact, error path | fast | D9 |
+| `test_each_credential_failure_is_named` | a newer version, truncation at each section, trailing bytes and a 31-byte broadcaster key each have their message | error path | fast | D9 |
+| `test_credential_layout` | magic LDWK, u16 version 1, u64 32 and the broadcaster key, u64 length and the user key | exact | fast | D9 |
+
+### `test_store.py` (19 functions, 24 collected; 1 slow)
+
+The broadcaster's store (D6, D8, D9): conftest's store, or a fresh store per test in `tmp_path`.
+
+| Test | What it checks | Kind | Tier | Protects |
+|---|---|---|---|---|
+| `test_secrets_are_private` | `master.key`, `signing.key` and every user key are 0600 | exact | fast | D6, TM trust (store) |
+| `test_users_and_credentials_agree` | `credentials()` is sorted like `user_ids()`; each holds the broadcaster key and the user's key | exact | fast | D9 |
+| `test_users_are_listed_without_loading_keys` | with every key loader patched to fail, `user_ids` and `user_count` work; `iter_users(3)` gives batches of 3 and 1 in order; batch size 0 and an unknown user raise | exact, error path | fast | D6 |
+| `test_store_reopens_with_the_same_keys` | reopening gives the same config, broadcaster key and public key | exact | fast | D6 |
+| `test_invalid_and_duplicate_user_ids_are_rejected` | ten invalid ids (empty, slashes, `..`, whitespace, leading `-`, `_`, `.`) and a duplicate are rejected; `users/` is unchanged | error path | fast | D6 |
+| `test_user_ids_with_dots_dashes_and_underscores_pass` | valid ids with `.`, `-`, `_` are accepted | exact | fast | D6 |
+| `test_a_planted_symlink_is_never_followed` | a dangling symlink at a user's key path makes `add_user` fail and writes nothing at its target; `_write_private` refuses it without leaving a temporary file | error path | fast | D6, TM trust (store) |
+| `test_a_second_add_user_for_one_id_fails` | a second `add_user` fails; a simulated concurrent one finishing after the existence check also fails and the winner's credential stays | error path | fast | D6 |
+| `test_modes_do_not_follow_the_umask` (umask 000, 022, 077, 277) | every store directory is 0700 and every file (the nine kinds) 0600, also under 0277, which only the explicit `fchmod`/`chmod` survive | exact | fast | D6 |
+| `test_stores_writable_by_others_are_refused` (root, `users`, `documents`) | 0755 is accepted and left; 0775 and 0757 are refused naming the directory, mode and `chmod go-w` | error path | fast | D6 |
+| `test_stores_without_a_signing_key_are_rejected` | a store without `signing.key` is refused | error path | fast | D8 |
+| `test_create_refuses_a_non_empty_directory` | | error path | fast | D6 |
+| `test_unknown_documents_are_rejected` | an unknown id and a non-UUID | error path | fast | D6 |
+| `test_a_directory_without_a_store_is_rejected` | "not an ldw store" | error path | fast | D6 |
+| `test_reopening_keeps_the_master_key_and_caches_loaded_keys` | same master key; the loaded public and master keys are cached objects | exact | fast | D6 |
+| `test_users_are_listed_without_reading_any_key` | listing works with a corrupt and an unreadable (0000) key file | exact | fast | D6 |
+| `test_a_failed_link_leaves_no_file` | a write failing before its hard link leaves neither the file nor a temporary file | error path | fast | D6 |
+| `test_documents_are_stored_as_specified` | `document()` returns record, original (f64 LE in `original.bin`) and manifest; `meta.json` has name, count, dither, fingerprint and creation time; an existing document id is never overwritten | exact | fast | D5, D6 |
+| `test_concurrent_add_user_processes` | two processes adding the same id: exactly one succeeds and its credential is the stored one | end-to-end | slow | D6 |
+
+### `test_client.py` (10 functions; 1 slow)
+
+Client decryption (§5.2): conftest's store, payload and the four users' copies.
+
+| Test | What it checks | Kind | Tier | Protects |
+|---|---|---|---|---|
+| `test_syntax_is_recovered_exactly` | every copy has the original's text and fonts on every page | exact | fast | D2 |
+| `test_copies_carry_no_document_id` | copies add no document info keys or XMP, and contain neither "LDW" nor the doc id in any form | exact | fast | D5 |
+| `test_layout_carries_a_small_watermark` | per-line shifts (612 per axis) have σ between 0.03 and 0.0725 pt and a maximum below `max_abs_bound` | statistical | fast | A11, C8 |
+| `test_users_get_different_copies` | four distinct PDFs | exact | fast | |
+| `test_wrong_key_is_rejected` | another broadcaster's credential fails the signature; the right broadcaster key with another store's user key fails "key decryption" | error path | fast | D8, D9 |
+| `test_credential_from_another_store_is_rejected` | a user key from a base-2^11 store is rejected naming another store and both bases | error path | fast | B2 |
+| `test_signature_is_checked_before_any_lattice_decryption` | with `Engine` replaced by a recorder, a bad signature raises before any engine is built or used | error path, mutation-sensitive | fast | D8, TM 4 |
+| `test_the_same_user_gets_the_same_layout_again` | decrypting again gives identical bytes (with a two-entry /ID); users differ in the Signal itself | exact | fast | (fix in c031353) |
+| `test_the_pdf_id_does_not_depend_on_the_time` | two decryptions 1.1 s apart are byte-identical | exact | slow | (fix in c031353) |
+| `test_a_signed_payload_with_a_corrupt_syntax_fails_authentication` | a correctly signed payload with a corrupt C_syn is refused by AES-GCM | error path | fast | D2 |
+
+### `test_broadcast.py` (fast, 6 functions)
+
+The broadcaster (`encrypt_document`): the grid dither (C9) and input checks.
+
+| Test | What it checks | Kind | Tier | Protects |
+|---|---|---|---|---|
+| `test_dither_survives_rounding_to_the_original_grid` | on a 3,672-value document with dither 1: offsets within ±0.5 pt with std 1/√12; after rounding bob's copy to whole units only bob is accused at ε = 10⁻⁷ (measured margin over 6 std) | statistical, end-to-end | fast | C9, A15, X5 |
+| `test_dither_is_validated` | −0.1 and 11 are rejected | error path | fast | C9 |
+| `test_a_document_without_coordinates_is_rejected` | a PDF with nothing to watermark is refused with its message | error path | fast | A25 |
+| `test_dither_is_off_by_default` | without a dither the stored original is the Signal itself | exact | fast | C9 |
+| `test_dither_offsets_are_fresh_and_not_stored` | two encryptions draw different offsets, and no stored file contains them (binary or text) | exact | fast | C9 |
+| `test_dither_limits` | NaN and infinity are rejected, 10 pt is accepted | error path | fast | C9 |
+
+### `test_trace.py` (fast, 25 functions, 29 collected)
+
+Tracing a leaked PDF (`trace_document`; §6, A15, D5, E3): conftest's store and copies, and a `twice` fixture (the same PDF encrypted twice in a two-user store).
+
+| Test | What it checks | Kind | Tier | Protects |
+|---|---|---|---|---|
+| `test_trace_single_leaker` | each of the four copies accuses exactly its user at ε = 10⁻⁷, with score 1 (10⁻³) | statistical, end-to-end | fast | A15, TM 2–3 |
+| `test_trace_averaging_coalition` | the average of alice's and bob's copies accuses both, with no coalition size given | statistical, end-to-end | fast | A15, TM 2 |
+| `test_every_copy_has_the_documents_fingerprint` | the stored fingerprint is the original's and every copy's | exact | fast | D5 |
+| `test_trace_after_stripping_metadata_and_resaving` | a re-saved copy without metadata is matched and traced | end-to-end | fast | D5 |
+| `test_trace_after_an_inserted_noop` | an inserted `q Q` keeps the match and the accusation | end-to-end | fast | D5 |
+| `test_a_file_with_no_matching_structure_is_rejected` | "no stored document matches" | error path | fast | D5 |
+| `test_the_same_pdf_twice_is_traced_through_candidates` | with two encryptions of one PDF, each copy is traced to its document and user, both candidates listed | end-to-end | fast | D5 |
+| `test_candidate_traces_share_epsilon` | two candidates at ε each get ε/2: the shared trace's threshold equals a single trace's at ε/2 | exact | fast | D5, A15 |
+| `test_no_accusation_lists_the_candidates_tried` | a layout with unrelated noise gives `NoAccusation` listing the candidates and their results; naming the document traces it alone | statistical | fast | D5, TM 3 |
+| `test_stored_documents_need_a_current_fingerprint` | a document without a fingerprint, or of another format, must be re-encrypted | error path | fast | D5 |
+| `test_rounding_to_the_original_grid_erases_the_watermark` | rounding to whole units leaves exactly round(D w) per operand; the non-zero operands stay under a binomial bound; with three edited operands at most alice is accused | exact, statistical | fast | C9, A15 |
+| `test_operand_residual_is_the_chain_difference` | ⟨DᵀD r, w⟩ = ⟨D r, D w⟩ for the chain-difference operator (seeded) | exact | fast | E3 |
+| `test_operand_threshold_is_the_per_trace_bound_of_the_rescaled_scores` | the absolute threshold is the engine's at ε/2; the operand threshold is the engine's for DᵀD r times ‖DᵀD r‖²/‖D r‖² | exact | fast | E3, A15 |
+| `test_trace_is_independent_of_the_batch_size` | batch sizes 1, 2 and 4 give bit-identical scores, thresholds and accusations | exact | fast | D6 (streaming keys) |
+| `test_trace_holds_one_batch_of_keys_at_a_time` | every `UserKey` of a batch is freed (weak references) before the next batch loads | exact | fast | D6 (streaming keys) |
+| `test_an_unwatermarked_layout_fails_against_every_candidate` | the original PDF "carries no watermark" | error path | fast | |
+| `test_accusations_against_several_documents_need_a_document_id` | a leak accusing in both candidates asks for `--doc-id`; with it each document accuses its own user | error path, end-to-end | fast | D5 |
+| `test_a_store_without_users_cannot_trace` | "no users" | error path | fast | |
+| `test_trace_result_fields` | doc id, candidates, coordinates (1,224), ε, both score maps, thresholds in (0, 1), not untraceable, bob accused | exact | fast | A15, E3 |
+| `test_operand_scores_are_the_rescaled_engine_scores` | operand scores are the engine's scores of DᵀD r times the same rescaling | exact | fast | E3 |
+| `test_a_document_without_chains_uses_all_of_epsilon` | without text-line chains there is one domain, at the full ε | exact | fast | E3 |
+| `test_accused_users_are_listed_best_first` | in a 0.5/0.3/0.2 mix the accused are ordered by margin, alice then bob | statistical | fast | E3 |
+| `test_accusation_order_takes_the_larger_domain_margin` | with a stubbed engine whose four candidate orderings all differ, the order is by the larger of the two domain ratios | exact, mutation-sensitive | fast | E3 |
+| `test_rounding_operands_to_one_decimal_is_traced` | rounding every operand to 0.1 still accuses the leaker (measured margin over 60 std) | statistical, end-to-end | fast | E3, X4 |
+| `test_epsilon_outside_the_unit_interval_is_rejected` (0, 1, 1.5, −10⁻³, NaN) | ε outside (0, 1) is refused before any tracing | error path | fast | A15 (fix in c031353) |
+
+### `test_cli.py` (7 functions, 8 collected; 1 slow)
+
+The `ldw` command line, end to end (D7), each test with its own store at N = 2048.
+
+| Test | What it checks | Kind | Tier | Protects |
+|---|---|---|---|---|
+| `test_cli` | `init`, `add-user -o`, `encrypt`, `decrypt`, `trace`: the leaker is the first ACCUSED line; decrypting a non-payload exits 1 | end-to-end | fast | D7 |
+| `test_cli_trace_reports` | the report's forms: several candidates, no accusation ("No user accused."), one domain without chains, and "This leak cannot accuse anyone" for a two-value document | end-to-end | fast | A15, D5, E3 |
+| `test_add_user_writes_a_private_credential_once` (umask 022, 277) | `-o` writes the credential 0600, equal to the store's, says it is confidential; an existing file or symlink is never overwritten and no user is added; a failed write names where the credential is | end-to-end, error path | fast | D6, D9 |
+| `test_python_m_ldw` | `python -m ldw --help` works | exact | fast | D7 |
+| `test_cli_init_recalibrates_a_non_default_ring` | `init --n 2048` calibrates its own scale, within the spread of a second calibration | statistical | fast | A10 |
+| `test_cli_init_at_production` | `init` keeps the production scale; `--calibrate` recalibrates within 1% plus one calibration's spread | statistical | slow | A10 |
+| `test_cli_encrypt_decrypt_and_trace_options` | `encrypt` prints the doc id and stores `--dither`; a tampered payload gives `ldw: error:` without a traceback or output; `trace --doc-id --epsilon` reports the bound; no-match, missing-file, ε outside (0, 1), `--c-max` (usage error) and an invalid user id fail cleanly | end-to-end, error path | fast | D7, D8, A15 |
+
+### `test_corpus.py` (7 functions, 29 collected; 3 slow)
+
+The corpus (F7): nine real PDFs in `corpus/`, pinned by `corpus/manifest.json`. Multi-block documents (only `reportlab-integer`) are in the slow tier; `scan` (2 values) is excluded from the round-trip and tracing tests.
+
+| Document | Producer | Pages | Signal values | Blocks | Units k | Notable |
+|---|---|---|---|---|---|---|
+| `latex-article` | pdfTeX | 12 | 1,908 | 1 | 1 | two columns, tables, rotated box, reused Form XObject |
+| `xelatex-cjk` | XeTeX | 1 | 82 | 1 | 1 | CJK and mixed scripts |
+| `lualatex-a0` | LuaHBTeX | 1 | 56 | 1 | 1 | A0 page, coarse offsets, rotation |
+| `writer-report` | LibreOffice | 2 | 324 | 1 | 1 | tables, header and footer |
+| `chromium-page` | Chromium | 1 | 310 | 1 | 0.24–1 | CSS columns, rotation, CJK |
+| `reportlab-integer` | ReportLab | 160 | 17,920 | 2 | 1 | whole-number coordinates |
+| `gs-redistilled` | Ghostscript | 12 | 846 | 1 | 0.1–1 | a re-distilled copy |
+| `cairo-slides` | pdftocairo | 11 | 328 | 1 | 1–39.8 | font size in `Tm`: `Td` units 8–40 pt |
+| `scan` | Ghostscript | 1 | 2 | 1 | 1 | image only |
+
+| Test | What it checks | Kind | Tier | Protects |
+|---|---|---|---|---|
+| `test_the_corpus_covers_what_it_should` | the manifest's fingerprint format is current; the corpus has two columns, tables, a reused form, CJK, offsets, several blocks, whole numbers, k ≥ 30, and distinct fingerprints | exact | fast | F7 |
+| `test_each_pdf_matches_the_manifest` (9 documents) | the SHA-256 and everything `corpus/manifest.py` describes (count, units, offsets, chains, fingerprint, …) equal the manifest | exact | fast (`reportlab-integer`: slow) | F7, C2, C3, C8, D5 |
+| `test_split_and_inject_restore_the_syntax` (8 documents) | split and inject give the same decoded streams, the values within 20 write steps, and the same text | exact | fast (`reportlab-integer`: slow) | C6, C7 |
+| `test_a_leaked_copy_is_traced_to_its_user` (8 documents) | bob's copy keeps the text; at most bob is accused at ε = 10⁻⁷; bob scores 1 (10⁻⁴) in each domain and is accused exactly when a threshold is below 1 (outside a 10⁻⁴ guard band); documents of 200+ values must accuse him | statistical, end-to-end | fast (`reportlab-integer`: slow) | A15, TM 2–3 |
+| `test_large_operand_units_shift_by_points_not_units` | in `cairo-slides`, values at k > 5 and at k = 1 both move by about σ_w in points (σ in 0.02–0.1 pt), each written with its unit's decimals | statistical | fast | C2, C7 |
+| `test_the_same_form_xobject_is_drawn_more_than_once` | `latex-article` really draws one Form XObject several times (the C5 case is exercised) | exact | fast | C5 |
+| `test_an_image_only_scan_has_nothing_to_trace` | the scan's two values give a threshold above 1: `untraceable`, nobody accused | statistical | fast | A15, TM 2 |
+
+Regenerate the corpus only after changing a source (`docker compose -f docker/compose.yaml --profile corpus run --rm corpus`, then `uv run python corpus/manifest.py` and review the diff); after an intended traversal change, rerun `corpus/manifest.py` only.
+
+### `test_stat_bounds.py` (5 functions; 2 slow)
+
+The Python statistics helpers (`stat_bounds.py`, F9), against seeded simulations and an independent integral.
+
+| Test | What it checks | Kind | Tier | Protects |
+|---|---|---|---|---|
+| `test_z_for_the_check_failure_probability` | Z ≈ 5.33, and `two_sided_z` inverts erfc | exact | fast | F9 |
+| `test_binomial_bound_is_the_exact_tail` | Binomial(10, 1/2) tail cases | exact | fast | F9 |
+| `test_rel_std_of_std_matches_a_simulation` | Gaussian and uniform samples, within 10% | exact (seeded) | slow | F9 |
+| `test_slot_tail_matches_a_simulation` | 400,000 scale-mixture draws at t = 2, 3, within 10% | exact (seeded) | slow | F9 |
+| `test_slot_tail_in_the_deep_tail` | `slot_tail` matches a 100,000-step reference at 8 and 10 σ (10⁻⁶), and `max_abs_bound(1, 1000)` has exactly probability 10⁻⁷ by the reference | exact | fast | F9 |
+
+---
+
+## What is not tested
+
+From `docs/TODO.md` ("Review and improve the tests", "Middleware coverage gaps") and the spec-coverage pass (`docs/dev-logs/coverage-2026-10-22/COMPARISON.md`, sections (c) and (e)):
+
+- **The C++ statistics helpers** (`TwoSidedZ`, `RelStdOfSampleStd`, `SlotKurtosis`, `SlotTail`, `UpperGammaQ`, `IncompleteBeta`, `ChiSquareStdWindow`, `FStdWindow`) have no test of their own; their quantiles were checked once against scipy (`docs/dev-logs/critic-review-2026-10-23/ENGINE-fixes.md`). The Python helpers have `test_stat_bounds.py`. Option: a sixth fast CTest area comparing them with the Python values.
+- **Key recovery at tiny N** (raw `decrypt_signal` doubles recover s_i, C7-rounded values do not): research-grade; it belongs in the evaluation next to `security_estimate.py`, not in pytest.
+- **Evaluation-level claims** (quantization against Eq 9, coalitions against Eq 10, scale): covered by `evaluation/run.py` (`--quick` nightly), too slow and model-dependent for unit tests. Production payload size and `PIC.pdf` end to end are measurements in CLAUDE.md and EVALUATION.md, not tests.
+- **The threshold at production with M = 16:** only expected above 1, with P(τ < 1) ≈ 1%, which F9 cannot test; M = 2 is tested instead (`test_tracing`).
+- **Unreachable defence in depth** (F10): since A23's structure check, `LoadTagged`'s cereal and allocation handlers, `AdoptPoly`/`AdoptMatrix`'s ring, format, tower, modulus and shape checks, and the loaders' `CheckBlockCount` cannot be reached through the public loaders; the tests assert that the structure check rejects those blobs first. `Setup`'s width check is not reachable through the API either (the observable width is tested).
+- **Real-world producers still missing from the corpus:** Word, PDFs with OCR layers, annotation-heavy files.
+- **Known limitations, documented rather than tested as failures:** a Form XObject drawn at several scales is exact only at its first use (tested as such); `TJ` kerning, annotation appearances and path coordinates carry no watermark (tested as Syntax); lines drawn with `T*`, `'` and `"` after a `TD` carry only the noise of the operands before them.
+- **Not exercised by tests:** `engine/examples/end_to_end.cpp` (built, not run), thread safety (the engine is single-threaded by design, A19), the runtime Docker image and the wheels.
+- **Coverage:** engine branch coverage (about 73%) is the weakest number; read the report of `scripts/coverage.py`, not the percentage (F10).
+
+## Keeping this file current
+
+Update this file in the same change that adds, removes or renames a test, changes what a test checks, moves a test between tiers, or changes a fixture or helper listed above. Keep the counts in the overview and in each section heading in step (for Python, `uv run pytest --collect-only -q -m ""` lists every collected test; for C++, count the `Check(` calls, two of which run in loops and print two lines each).

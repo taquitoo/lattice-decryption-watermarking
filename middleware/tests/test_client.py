@@ -12,8 +12,10 @@ from conftest import SMALL_CONFIG, USERS, uncompressed, word_origins
 from stat_bounds import Z, max_abs_bound, rel_std_of_std, slot_kurtosis
 from ldw import (
     Credential,
+    Payload,
     Store,
     decrypt_document,
+    signal,
 )
 
 
@@ -50,20 +52,34 @@ def test_layout_carries_a_small_watermark(document, copies):
         dx, dy = [], []
         for (w0, x0, y0), (w1, x1, y1) in zip(original, word_origins(pdf)):
             assert w0 == w1
-            dx.append(x1 - x0)
-            dy.append(y1 - y0)
-        # Absolute positions move by sigma_w ~ 0.08 pt (N = 2048, Delta = 2^40)
-        # in both axes: relative Td chains do not accumulate noise (C8)
+            # The words of a line share its Td's watermark: keep one per line
+            # (its first word), the 12 * 51 = 612 values per axis. (The 1,224
+            # values are two blocks at N = 2048: those sharing a slot index
+            # across the blocks are correlated, about 0.25, which adds ~2% to
+            # the variance of the sample variance: negligible here.)
+            if w0 in ("Page", "last", "scaled"):
+                dx.append(x1 - x0)
+                dy.append(y1 - y0)
+        assert len(dx) == 612
+        # Absolute positions move by sigma_w in both axes: relative Td chains
+        # do not accumulate noise (C8)
         for shifts in (dx, dy):
-            # sigma_w = 0.0835 at these parameters (CalibrateScale); a sample
-            # std over n shifts varies by rel_std_of_std (~2.5%), so the
-            # window is more than 10 of those wide (F9)
+            # sigma_w = 0.0501 pt at SMALL_CONFIG (measured 2026-10-23 over
+            # 204,800 slots: 10 setups x 20 records; the calibrated target is
+            # 0.05). The sample variance of n slots with kurtosis 3(1 + 1/l)
+            # is about chi-square with nu = 2n/(kurtosis - 1) = 515 degrees of
+            # freedom over nu, so sigma < 0.03 or > 0.0725 (ratios 0.6 and
+            # 1.45) have probability 8e-45 and 1.4e-42; the 1e-7 quantiles
+            # are 0.84 and 1.17 (F9)
             sigma = statistics.pstdev(shifts)
             spread = Z * rel_std_of_std(len(shifts), slot_kurtosis())
-            assert 0.05 < sigma < 0.12
+            assert 0.03 < sigma < 0.0725
             # The per-slot variance is a scale mixture (a chi-square with 2l
             # degrees of freedom given e1), so the largest shift has heavy
-            # tails (0.50 pt seen 1 run in ~70): bound it for 8 such checks
+            # tails (0.5 pt is 10 sigma: about 1e-8 over the 8 * 612 slots,
+            # but far more likely than for a Gaussian): bound it over the
+            # 8 * 612 slots of the 8 checks, with sigma inflated by Z sample-std
+            # deviations so that an underestimate costs at most another 1e-7
             limit = max_abs_bound(sigma * (1 + spread), 8 * len(shifts))
             assert max(abs(s) for s in shifts) < limit
 
@@ -97,3 +113,68 @@ def test_credential_from_another_store_is_rejected(tmp_path, store, payload):
         ValueError, match="another store.*base 2048, this engine uses 1024"
     ):
         decrypt_document(payload, signed)
+
+
+def test_signature_is_checked_before_any_lattice_decryption(
+    store, payload, monkeypatch
+):
+    """With a bad signature the client raises before it builds an engine or
+    loads, let alone decrypts, anything (D8)."""
+    import ldw.client
+
+    calls = []
+
+    class Recording:
+        def __init__(self, *args, **kwargs):
+            calls.append("Engine")
+
+        def __getattr__(self, name):
+            calls.append(name)
+            raise AssertionError(f"engine used: {name}")
+
+    monkeypatch.setattr(ldw.client, "Engine", Recording)
+    forged = Payload.from_bytes(payload.to_bytes())
+    forged.signature = bytes(64)
+    with pytest.raises(ValueError, match="signature"):
+        decrypt_document(forged, store.credentials()["alice"])
+    assert calls == []
+
+
+def test_the_same_user_gets_the_same_layout_again(store, payload, copies):
+    """Decryption is deterministic: decrypting again gives the same bytes,
+    trailer /ID included (content-derived since c031353; qpdf's default /ID
+    mixed in the time and so revealed when a copy was decrypted)."""
+    again = decrypt_document(payload, store.credentials()["alice"])
+    assert again == copies["alice"]
+    with pikepdf.open(io.BytesIO(again)) as pdf:
+        assert len(pdf.trailer.ID) == 2
+    # Distinct users differ in the Signal itself, not only in the file
+    layouts = {
+        tuple(v.written for v in signal.signal_values(c)) for c in copies.values()
+    }
+    assert len(layouts) == len(USERS)
+
+
+@pytest.mark.slow
+def test_the_pdf_id_does_not_depend_on_the_time(store, payload):
+    """Two decryptions more than a second apart (qpdf's clock resolution)
+    give byte-identical PDFs, so a copy carries no decryption time."""
+    import time
+
+    credential = store.credentials()["alice"]
+    first = decrypt_document(payload, credential)
+    time.sleep(1.1)
+    assert decrypt_document(payload, credential) == first
+
+
+def test_a_signed_payload_with_a_corrupt_syntax_fails_authentication(store, payload):
+    """A payload the broadcaster signed whose C_syn is corrupt passes the
+    signature and K checks and is then refused by AES-GCM (client
+    docstring)."""
+    corrupt = Payload.from_bytes(payload.to_bytes())
+    syn = bytearray(corrupt.c_syn)
+    syn[10] ^= 0x01
+    corrupt.c_syn = bytes(syn)
+    corrupt.sign(store.signing_key)
+    with pytest.raises(ValueError, match="Syntax authentication failed"):
+        decrypt_document(corrupt, store.credentials()["alice"])

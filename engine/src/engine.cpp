@@ -158,6 +158,11 @@ DCRTPoly CryptoEngine::Encode(const std::vector<double> &values) const {
   }
   double maxAbs = MaxAbsValue();
   for (size_t i = 0; i < values.size(); ++i) {
+    if (!std::isfinite(values[i])) { // NaN and +-inf (DECISIONS.md A25)
+      std::ostringstream msg;
+      msg << "Encode: value[" << i << "] = " << values[i] << " is not finite";
+      throw std::invalid_argument(msg.str());
+    }
     if (!(std::fabs(values[i]) <= maxAbs)) {
       std::ostringstream msg;
       msg << "Encode: value[" << i << "] = " << values[i]

@@ -113,7 +113,11 @@ def trace_document(
         # Each domain and candidate gets a share of epsilon, so a value >= 1
         # could reach the engine as a valid-looking bound (1.5 -> 0.75 per
         # domain) and accuse innocent users
-        raise ValueError(f"epsilon must be in (0, 1), got {epsilon}")
+        raise ValueError(
+            f"epsilon must be in (0, 1), got {epsilon}: it is the largest "
+            "probability of accusing any innocent user, so 0 would accuse "
+            "nobody ever and 1 or more would bound nothing"
+        )
     layout = signal.read(leaked_pdf)
     n = store.user_count()
     if not n:
