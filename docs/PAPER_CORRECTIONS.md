@@ -275,8 +275,10 @@ Peikert, Lemma~2.8). Hence
            {\|\mathbf{w}_{\mathrm{leak}}\|^2},
 \end{equation}
 where $s$ is the sampler's per-coefficient standard deviation and
-$\|L^{\top}\mathbf{w}\|^2 = \tfrac{N}{2\Delta^2} \sum_k w_k^2
-\sum_c |\sigma(\mathbf{e}_{1,c})_k|^2$ is computed exactly from the record. We
+$\|L^{\top}\mathbf{w}\|^2 = \tfrac{N}{2\Delta^2} \sum_c \sum_k
+\bigl|\sum_b \sigma(\mathbf{e}_{1,c}^{(b)})_k\, w^{(b)}_k\bigr|^2$ (summed over
+the ciphertext blocks $b$, which share the offset) is computed exactly from
+the record. We
 accuse user $j$ when
 \begin{equation}
   S_j > \tau = D\,\sqrt{2\ln(n/\epsilon)},

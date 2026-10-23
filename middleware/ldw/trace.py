@@ -109,6 +109,11 @@ def trace_document(
     candidate traces uses epsilon / k, so the bound still holds over all of
     them (union bound).
     """
+    if not 0 < epsilon < 1:
+        # Each domain and candidate gets a share of epsilon, so a value >= 1
+        # could reach the engine as a valid-looking bound (1.5 -> 0.75 per
+        # domain) and accuse innocent users
+        raise ValueError(f"epsilon must be in (0, 1), got {epsilon}")
     layout = signal.read(leaked_pdf)
     n = store.user_count()
     if not n:

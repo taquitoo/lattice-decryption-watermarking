@@ -119,6 +119,18 @@ class Payload:
             pos += length
         if pos != len(data):
             raise ValueError("trailing bytes after payload")
+        # Fixed-size sections: a wrong size would fail later anyway (in
+        # AES-GCM or the signature check), but with a less precise error
+        if len(sections[2]) != NONCE_BYTES:
+            raise ValueError(
+                f"malformed payload: nonce of {len(sections[2])} bytes, "
+                f"expected {NONCE_BYTES}"
+            )
+        if len(sections[4]) != SIGNATURE_BYTES:
+            raise ValueError(
+                f"malformed payload: signature of {len(sections[4])} bytes, "
+                f"expected {SIGNATURE_BYTES}"
+            )
         config = {
             "N": n,
             "bit_size": bit_size,

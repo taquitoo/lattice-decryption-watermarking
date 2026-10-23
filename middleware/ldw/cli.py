@@ -79,9 +79,7 @@ def _trace(args) -> None:
         doc_id=args.doc_id,
         epsilon=args.epsilon,
     )
-    bound = (
-        f"P[any innocent user accused] <= {args.epsilon}, whatever the " "leakers did"
-    )
+    bound = f"P[any innocent user accused] <= {args.epsilon}, whatever the leakers did"
     if isinstance(result, NoAccusation):
         print(
             f"The file's structure matches {len(result.candidates)} stored "

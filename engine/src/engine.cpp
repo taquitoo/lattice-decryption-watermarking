@@ -41,9 +41,25 @@ const PKEConfig &CryptoEngine::ValidatedConfig(const PKEConfig &config) {
 
 CryptoEngine::CryptoEngine(const PKEConfig &config)
     : m_config(ValidatedConfig(config)), m_dgg(config.sigma) {
-  // Instantiate ring parameters Z_q[X]/(X^N + 1)
-  m_ringParams = std::make_shared<DCRTPoly::Params>(
-      m_config.M, m_config.numTowers, m_config.bitSize);
+  // Instantiate ring parameters Z_q[X]/(X^N + 1). OpenFHE picks q as a
+  // prime with bitSize bits and q = 1 (mod M) (NTT-friendly), searching
+  // (2^(bitSize-1), 2^bitSize). For bitSize close to log2(M) that interval
+  // holds only a few candidates k*M + 1 and possibly no prime: at
+  // bitSize = log2(M) + 1 the only one is M + 1, prime only for M = 2, 4,
+  // 16, 256, 65536 (Fermat primes), and OpenFHE then fails with its own
+  // "LastPrime(): overflow" error. Whether a size works depends on M, so the
+  // check is done by trying, and OpenFHE's error becomes invalid_argument
+  // (DECISIONS.md A24).
+  try {
+    m_ringParams = std::make_shared<DCRTPoly::Params>(
+        m_config.M, m_config.numTowers, m_config.bitSize);
+  } catch (const std::exception &e) {
+    throw std::invalid_argument(
+        "PKEConfig: no prime q = 1 (mod M) with bitSize bits for M = " +
+        std::to_string(m_config.M) +
+        ", bitSize = " + std::to_string(m_config.bitSize) +
+        " (raise bitSize; OpenFHE: " + e.what() + ")");
+  }
 
   // l = ceil(log2(q) / log2(base)) gadget digits + 2 (the [1, a_hat] columns
   // of OpenFHE's MP12 ring trapdoor)
@@ -410,26 +426,34 @@ double CryptoEngine::TraceDeviation(const std::vector<double> &leakedResidual,
     throw std::invalid_argument("TraceDeviation: leaked residual is zero");
   }
 
-  // h = L^T w for L: g -> -Re sigma(<e1, g>) / Delta on the slots. Component
-  // c of L g is -Re(sigma(e1_c) . V g_c) / Delta, with V the N/2 x N slot
-  // Vandermonde matrix; with the conjugate roots it is the full canonical
-  // embedding W, W^H W = N I, so ||Re(V^T a)||^2 = N/2 ||a||^2 and
-  //   ||h||^2 = N/2 / Delta^2 * sum_k w_k^2 sum_c |sigma(e1_c)_k|^2.
+  // h = L^T w for L: g -> -Re sigma(<e1, g>) / Delta on the slots. Every
+  // block is decrypted with the same offset g, so L stacks one map per block
+  // and h = sum_b L_b^T w_b. Component c of L_b g is
+  // -Re(sigma(e1_{b,c}) . V g_c) / Delta, with V the N/2 x N slot Vandermonde
+  // matrix (the same for every block); with the conjugate rows it is the full
+  // canonical embedding W, W^H W = N I, so ||Re(V^T a)||^2 = N/2 ||a||^2 and
+  //   ||h||^2 = N/2 / Delta^2 * sum_c sum_k |sum_b sigma(e1_{b,c})_k
+  //   w_{b,k}|^2.
+  // The blocks must be summed before the norm: their cross terms do not
+  // cancel (summing per-block norms was off by ~1% on two blocks).
   size_t slots = SlotCount();
-  double weighted = 0;
+  size_t width = record.blocks.empty() ? 0 : record.blocks[0].e1.GetCols();
+  std::vector<std::vector<std::complex<double>>> acc(
+      width, std::vector<std::complex<double>>(slots));
   for (size_t b = 0; b < record.blocks.size(); ++b) {
     const Matrix<DCRTPoly> &e1 = record.blocks[b].e1;
-    std::vector<double> energy(slots, 0.0);
-    for (size_t c = 0; c < e1.GetCols(); ++c) {
+    size_t stop = std::min(slots, record.length - b * slots);
+    for (size_t c = 0; c < width; ++c) {
       std::vector<std::complex<double>> emb = Embed(e1(0, c), 1.0);
-      for (size_t k = 0; k < slots; ++k) {
-        energy[k] += std::norm(emb[k]);
+      for (size_t k = 0; k < stop; ++k) {
+        acc[c][k] += emb[k] * leakedResidual[b * slots + k];
       }
     }
-    size_t stop = std::min(slots, record.length - b * slots);
-    for (size_t k = 0; k < stop; ++k) {
-      double w = leakedResidual[b * slots + k];
-      weighted += w * w * energy[k];
+  }
+  double weighted = 0;
+  for (const auto &component : acc) {
+    for (const std::complex<double> &a : component) {
+      weighted += std::norm(a);
     }
   }
   double normH =

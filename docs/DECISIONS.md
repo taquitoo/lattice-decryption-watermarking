@@ -83,7 +83,7 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Decision:** Accuse user j if S_j > `TraceThreshold(w, record, n, ε)` = D · √(2 ln(n/ε)), computed for each trace from the leak and its record:
   - **D = `TraceDeviation(w, record)`** = s · ‖Lᵀw‖ / ⟨w, w⟩, where L is the known linear map g ↦ −Re σ(⟨e1, g⟩)/Δ on the leaked slots (the map `ExpectedWatermark` applies to g_j = s_j − s).
   - **s = `OffsetSigma()`** = `SPECTRAL_BOUND(N, ℓ − 2, base)`, the standard deviation GaussSamp targets for every coefficient of an offset (≈ 6.9e6 at N = 2048, 2.7e7 at production). `UserKeyGen` takes its s from the same function, so the sampler and the bound cannot drift apart.
-  - **Closed form:** ‖Lᵀw‖² = (N/2)/Δ² · Σ_k w_k² Σ_c |σ(e1_c)_k|². Component c of Lg is −Re(σ(e1_c) ⊙ V g_c)/Δ, where V holds the N/2 slot rows of the canonical embedding. With the conjugate rows it is the full embedding W, WᴴW = N·I, so ‖Re(Vᵀa)‖² = (N/2)‖a‖². Cost: one embedding per component of `e1` (ℓ per block), negligible next to scoring.
+  - **Closed form:** ‖Lᵀw‖² = (N/2)/Δ² · Σ_c Σ_k |Σ_b σ(e1_{b,c})_k w_{b,k}|², summed over the ciphertext blocks b before the norm (for one block: Σ_k w_k² Σ_c |σ(e1_c)_k|²). Every block is decrypted with the same offset g, so Lᵀw = Σ_b L_bᵀ w_b; component c of L_b g is −Re(σ(e1_{b,c}) ⊙ V g_c)/Δ, where V holds the N/2 slot rows of the canonical embedding, the same for every block. With the conjugate rows it is the full embedding W, WᴴW = N·I, so ‖Re(Vᵀa)‖² = (N/2)‖a‖². *Corrected 2026-10-23:* the first implementation summed the blocks' norms, dropping the cross terms between blocks (found by the coverage pass: +1.4% on a 2-block record at N = 256, of either sign, so the threshold could be slightly too low on documents over N/2 values); single-block traces were exact. Cost: one embedding per component of `e1` (ℓ per block), negligible next to scoring.
   - **One-sided** (ln(n/ε), not ln(2n/ε)): only S_j > τ accuses (user's choice, 2026-10-22).
   - **Any vector:** D is the sub-Gaussian parameter of `TraceScores(v)` for *any* v, so a caller that scores a transformed residual and rescales the scores rescales D by the same factor. The operand domain (E3) uses this: its threshold is `TraceThreshold(DᵀDr)` × ‖DᵀDr‖²/‖Dr‖², the factor its scores already get, and M_op is no longer needed. Weighted or shaped residuals (TODO.md, "Resist rounding…") need no engine change either.
   - **`AccusationThreshold(M, n, ε, cMax)`** stays as the *a-priori estimate* for planning, before any leak exists: √(2 ln(n/ε)) · √((1 + 1/ℓ) · cMax/M), the expected per-trace threshold of a clean average of cMax copies. Used for choosing M, predicting c\* and c\*/4 (A14), the evaluation's predictions, and a possible encrypt-time warning (TODO.md). It is an instance method (it needs ℓ; Python: `engine.accusation_threshold`, no longer static). It never accuses.
@@ -161,6 +161,15 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Alternatives:** A bounded cereal archive checking each size tag against the remaining bytes (OpenFHE's vectors read their length as a plain integer, not a size tag, so it would miss them). Checking only the blob's total size (a forged inner size can keep the total right). A memory limit around loading (process-wide, and hides the cause).
 ---
 
+### A24. A ring size without an NTT-friendly prime is rejected as a configuration error *(2026-10-23)*
+- **Decision:** The constructor turns OpenFHE's failure to find the modulus into `std::invalid_argument` ("no prime q = 1 (mod M) with bitSize bits for M = …, bitSize = …", with OpenFHE's message). `ValidatedConfig` keeps its range check, bitSize in (log₂M, 60].
+- **Why (the bitSize problem, found by the coverage pass):** OpenFHE takes q to be a prime with exactly bitSize bits and q ≡ 1 (mod M), so that the NTT exists, and searches (2^(bitSize−1), 2^bitSize) for one. Near the lower end of the allowed range that interval holds only a few candidates k·M + 1, and possibly no prime:
+  - At bitSize = log₂M + 1 the only candidate is M + 1. That is prime only when M + 1 is a Fermat prime (M = 2, 4, 16, 256, 65,536). So for every ring size the project uses (M = 2^12 … 2^16, except 2^16), the check passed and OpenFHE then threw "LastPrime(): overflow shrinking candidate": a raw OpenFHE error instead of the documented `invalid_argument`.
+  - At log₂M + 2 the candidates are 2M + 1 and 3M + 1, and whether either is prime depends on M (M = 4,096 gives 12,289, which is prime).
+
+  Whether a given size works can only be known by searching. So the engine tries, and reports a failure as a configuration error. Production uses bitSize = 58 at M = 2^16, where primes are plentiful.
+- **Alternatives:** A fixed lower bound such as log₂M + 2: still M-dependent, so it can be wrong in both directions. Running the prime search inside `ValidatedConfig`: duplicates OpenFHE's logic.
+
 ## B. Python bindings
 
 ### B1. Two Python packages built with scikit-build-core in a uv workspace *(revised 2026-10-02)*
@@ -208,6 +217,7 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Decision:** pikepdf parses and rewrites content streams and saves the Syntax PDF; PyMuPDF is used in tests (text positions, rendering).
 - **Why:** pikepdf has a content-stream operator parser/writer (`parse_content_stream` / `unparse_content_stream`); PyMuPDF does not. This deviates from §8.2, which names PyMuPDF.
 - **Alternatives:** PyMuPDF only, with a hand-written content-stream tokenizer (matches §8.2 literally; more code, more fragile).
+- **Deterministic `/ID` (2026-10-23):** every PDF the middleware writes (the Syntax PDF, copies, rewritten files) is saved with pikepdf's `deterministic_id=True`. The trailer `/ID` is then a hash of the content instead of qpdf's default, which mixes in the current time. A time-based `/ID` told anyone holding a copy when it was decrypted, and made identical inputs give byte-different files (found by the coverage pass). The content hash leaks nothing new: the content is in the file anyway.
 
 ### C5. Coverage: page content streams and Form XObjects
 - **Decision:** Watermark every page's content (multiple `/Contents` streams concatenated into one) and every Form XObject drawn via `Do`, recursively, tracking the inherited CTM and `/Matrix`. A Form XObject used several times is processed once, with k taken from its first use. Annotation appearance streams are left untouched.
@@ -251,6 +261,7 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 ### D1. Single binary payload file, header bound as associated data
 - **Decision:** Magic `LDWP`, format version, engine config, document id, then length-prefixed `c_key`, `c_sig` and the AES-GCM nonce, then `C_syn`, then the broadcaster's signature (D8, since version 2). Everything before `C_syn` is AES-GCM associated data.
 - **Why:** Compact (no base64 on ~2.4 MB blocks); tampering with any header field or lattice ciphertext makes AES-GCM fail.
+- **Fixed-size sections (2026-10-23):** the parser also rejects a nonce other than 12 bytes and a signature other than 64 bytes, naming the section. Before, these failed later, in AES-GCM or the signature check, with a less precise error (coverage pass).
 - **Alternatives:** ZIP archive with named members (inspectable, a bit more overhead). JSON + base64 (~33% larger).
 
 ### D2. AES-256-GCM for the Syntax

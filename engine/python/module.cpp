@@ -410,26 +410,77 @@ PYBIND11_MODULE(_native, m) {
           "Raises:\n"
           "    ValueError: M, n or c_max is 0, or epsilon is outside (0, 1).")
       .def("load_public_key", &PyEngine::LoadPublicKey, py::arg("data"),
-           "Load a PublicKey from to_bytes() output; ValueError if it is "
-           "malformed, of another type, or made with engine parameters this "
-           "engine does not accept (N, q, base, sigma; also scale for "
-           "ciphertexts and records).")
+           "Load a PublicKey from the bytes of its to_bytes() (DECISIONS.md "
+           "A17, "
+           "A23).\n\n"
+           "Args:\n"
+           "    data: the bytes, e.g. read from a file.\n\n"
+           "Returns:\n"
+           "    the PublicKey.\n\n"
+           "Raises:\n"
+           "    ValueError: the bytes are malformed or truncated, hold another "
+           "type, or were made with engine parameters this engine does not "
+           "accept (N, q, base or sigma differ).")
       .def("load_master_key", &PyEngine::LoadMasterKey, py::arg("data"),
-           "Load a MasterKey from to_bytes() output (checked like "
-           "load_public_key).")
+           "Load a MasterKey from the bytes of its to_bytes() (DECISIONS.md "
+           "A17, "
+           "A23).\n\n"
+           "Args:\n"
+           "    data: the bytes, e.g. read from a file.\n\n"
+           "Returns:\n"
+           "    the MasterKey.\n\n"
+           "Raises:\n"
+           "    ValueError: the bytes are malformed or truncated, hold another "
+           "type, or were made with engine parameters this engine does not "
+           "accept (N, q, base or sigma differ).")
       .def("load_user_key", &PyEngine::LoadUserKey, py::arg("data"),
-           "Load a UserKey from to_bytes() output (checked like "
-           "load_public_key).")
+           "Load a UserKey from the bytes of its to_bytes() (DECISIONS.md A17, "
+           "A23).\n\n"
+           "Args:\n"
+           "    data: the bytes, e.g. read from a file.\n\n"
+           "Returns:\n"
+           "    the UserKey.\n\n"
+           "Raises:\n"
+           "    ValueError: the bytes are malformed or truncated, hold another "
+           "type, or were made with engine parameters this engine does not "
+           "accept (N, q, base or sigma differ).")
       .def("load_ciphertext", &PyEngine::LoadCiphertext, py::arg("data"),
-           "Load a Ciphertext from to_bytes() output (checked like "
-           "load_public_key).")
+           "Load a Ciphertext from the bytes of its to_bytes() (DECISIONS.md "
+           "A17, "
+           "A23).\n\n"
+           "Args:\n"
+           "    data: the bytes, e.g. read from a file.\n\n"
+           "Returns:\n"
+           "    the Ciphertext.\n\n"
+           "Raises:\n"
+           "    ValueError: the bytes are malformed or truncated, hold another "
+           "type, or were made with engine parameters this engine does not "
+           "accept (N, q, base, sigma or scale differ).")
       .def("load_signal_ciphertext", &PyEngine::LoadSignalCiphertext,
            py::arg("data"),
-           "Load a SignalCiphertext from to_bytes() output (checked like "
-           "load_public_key).")
+           "Load a SignalCiphertext from the bytes of its to_bytes() "
+           "(DECISIONS.md A17, "
+           "A23).\n\n"
+           "Args:\n"
+           "    data: the bytes, e.g. read from a file.\n\n"
+           "Returns:\n"
+           "    the SignalCiphertext.\n\n"
+           "Raises:\n"
+           "    ValueError: the bytes are malformed or truncated, hold another "
+           "type, or were made with engine parameters this engine does not "
+           "accept (N, q, base, sigma or scale differ).")
       .def("load_signal_record", &PyEngine::LoadSignalRecord, py::arg("data"),
-           "Load a SignalRecord from to_bytes() output (checked like "
-           "load_public_key).")
+           "Load a SignalRecord from the bytes of its to_bytes() (DECISIONS.md "
+           "A17, "
+           "A23).\n\n"
+           "Args:\n"
+           "    data: the bytes, e.g. read from a file.\n\n"
+           "Returns:\n"
+           "    the SignalRecord.\n\n"
+           "Raises:\n"
+           "    ValueError: the bytes are malformed or truncated, hold another "
+           "type, or were made with engine parameters this engine does not "
+           "accept (N, q, base, sigma or scale differ).")
       .def_static(
           "calibrate_scale",
           [](uint32_t N, uint32_t bitSize, int64_t base, double sigma,

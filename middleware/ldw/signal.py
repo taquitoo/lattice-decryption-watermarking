@@ -242,8 +242,12 @@ def _write_back(pdf: pikepdf.Pdf, streams: list[_Stream]) -> None:
 
 
 def _save(pdf: pikepdf.Pdf) -> bytes:
+    # deterministic_id: the trailer /ID is a hash of the content instead of
+    # qpdf's default, which mixes in the current time; a time-based /ID would
+    # tell anyone holding a copy when it was decrypted (coverage review,
+    # 2026-10-23) and makes identical inputs give different files
     out = io.BytesIO()
-    pdf.save(out, compress_streams=True)
+    pdf.save(out, compress_streams=True, deterministic_id=True)
     return out.getvalue()
 
 
@@ -276,9 +280,20 @@ def _offsets(manifest: dict, count: int) -> list[float]:
             f"document structure does not match: {count} layout values found, "
             f"{manifest.get('count')} expected"
         )
+    entries = manifest.get("offsets", {})
+    if not isinstance(entries, dict):
+        raise ValueError("malformed Signal manifest: offsets must be a mapping")
     offsets = [0.0] * count
-    for index, o in manifest.get("offsets", {}).items():
-        offsets[int(index)] = float(o)
+    for index, o in entries.items():
+        try:
+            i, value = int(index), float(o)
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"malformed Signal manifest offset {index!r}") from e
+        if not 0 <= i < count:
+            raise ValueError(
+                f"malformed Signal manifest: offset index {i} outside 0..{count - 1}"
+            )
+        offsets[i] = value
     return offsets
 
 
