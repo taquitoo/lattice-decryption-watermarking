@@ -10,7 +10,7 @@ Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ 
 
 ## Summary
 
-- **No false accusation in any trace**: 0 in X1–X6 (including the concentrated-residual attack that used to accuse 6–12 of 50 innocent users per trace, X2) and 0 in X7's 119,760 innocent scores at ε = 10⁻², 10⁻³ and 10⁻⁶.
+- **No false accusation in any trace**: 0 in X1–X6 and X9 (including the concentrated-residual attack that used to accuse 6–12 of 50 innocent users per trace, X2) and 0 in X7's 119,760 innocent scores at ε = 10⁻², 10⁻³ and 10⁻⁶.
 - **The bound's assumption holds as far as 10⁵ scores can see (X7):** innocent scores divided by D have standard deviation 1.001 (0.996–1.005 per case), and their tail follows N(0, 1) down to 10⁻⁴, well inside the sub-Gaussian bound 2·exp(−t²/2).
 - **A single leaker is caught in any document with M ≥ 64 watermarked values** (X1). Real documents have thousands (the corpus's 12-page LaTeX article: 1,908; PIC.pdf: 4,532). Smaller leaks are reported as untraceable instead of risking innocent users.
 - **The closed-form predictions match the measurements** (scores, thresholds, crossover points) to within a few percent.
@@ -18,6 +18,7 @@ Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ 
 - **Coalitions near the bounds (X8):** every member is caught at c\*/4 (2,400 member scores, none missed) and half at c\*, as the Gaussian member model predicts to within about 1 point at every c; the members' score tail is Gaussian down to 3.5σ.
 - **Collusion (Eq 10).** Half of an averaging coalition is caught at **c\* = M/(z²(1 + 1/ℓ))**: ≈ 97–103 at M = 4,096 (49% caught at c = 96) and ≈ 370–410 at M = 16,384 (90% at c = 256), without the tracer knowing c. Every member was caught up to c = 32 and 128, about c\*/3. In the paper's notation, C_B = √(2(1 + 1/ℓ)) ≈ 1.5 for the estimate.
 - **Attacks on the real PDF behave as the model predicts** (X4). Rounding the operands to one decimal is traced in both domains; rounding to whole points escapes, at 0.65 pt RMS of visible damage.
+- **Leaks not derived from a copy are reported (X9).** A fully re-set or re-typeset layout (also keeping the leading) is called "not derived" and accuses nobody; rounded copies stay "derived". Whenever some values moved far, the leak is also traced on the values still within 1 pt, which accused the leaker in every trace from 1% to 90% re-set values, where the absolute and operand domains saw nothing. Whole blocks moved with the copy's own operands still escape (TODO.md).
 - **Rounding back to the grid of round originals removes the watermark completely** when a document's coordinates are integers (X5). **The opt-in dither (C9) now gets the leaker accused**: from A = 0.75 pt against operand rounding and from A = 1 pt against position rounding, with margins of 1.8–2.8× (it reached only 0.5× the fixed threshold). It is still visible, so it stays off by default. An invisible alternative (a rigid shift per text block) loses its trace to an attacker who snaps blocks back to the grid (X6).
 
 ## X1. Separation as the document grows
@@ -261,6 +262,49 @@ X3 samples c on a doubling grid; X8 samples it densely around both bounds.
 - **At least one member was accused in every one of the 3,200 traces.** Below c\* this is guaranteed: an exact average's member scores sum to c, measured to within 8·10⁻⁶. Above c\*, where the threshold exceeds 1 (908 traces), it still happened every time, because the members' spread puts some above the threshold. That is not a guarantee.
 - **No false accusation** among the 505,400 innocent scores.
 
+## X9. Leaks not derived from a copy, in part or in whole
+
+Tracing assumes the leak was derived from a recipient's copy. Since DECISIONS.md E4 the tracer classifies every value by its residual r = leaked − original:
+- **moved far:** its operand residual (the chain difference (D r)_i of E3, or r_i at a chain start) exceeds T = 1 pt, or an earlier line of its text-line chain moved far;
+- **restored** among the others: |r| ≤ 10⁻⁵ pt; **shifted:** the rest.
+
+The verdict, a report only, is "derived" up to 5% moved far, "not derived" above 90%, "partly derived" in between. Whenever any value moved far, the leak is also scored on the residual masked to |r| ≤ T (the derived-only domain), with ε split in thirds. X9 (`experiments.derivation`, `run.py --only X9`, 213 s for the full run including about 15 s of key generation; in the default run) measures it through `trace_document`:
+- **Document and users:** the corpus's `latex-article` (M = 1,908, 416 chain starts and values without a chain), 20 users, production parameters, ε = 10⁻⁶, one encryption.
+- **Attacks on a leaker's decrypted PDF** (the leaker rotating among 3 users, 10 seeded repetitions each):
+  - **re-set:** a random fraction p of the values set to new random positions, uniform over the range of the document's positions;
+  - **re-typeset keeping the leading:** every chain start (and value without a chain) moved to a random position, every later line keeping the original's step from the line before (no watermark left);
+  - **blocks moved, the copy's operands kept:** the same, but every later line keeps the *copy's* step, so the watermark stays in every operand but the chain starts;
+  - **rounding** the operands to one decimal and to whole units (as in X4, one trace each); **none.**
+- **Recorded per trace:** the verdict and the three fractions, the leaker's score / threshold in each domain that ran, which domains accused the leaker, the false accusations.
+
+| attack | verdict | restored / shifted / moved far | leaker accused | by | leaker's margin: absolute / operands / derived-only (range) |
+|---|---|---|---:|---|---|
+| none | derived | 0% / 100% / 0% | 1 of 1 | absolute, operands | 6.89 / 5.70 / – |
+| re-set p = 0.01 | partly derived | 0% / 87.4% / 12.6% | 10 of 10 | derived-only | −0.01 / −0.06 / 6.77 (6.59–6.87) |
+| re-set p = 0.05 | partly derived | 0% / 59.1% / 40.9% | 10 of 10 | derived-only | −0.06 / −0.04 / 6.64 (6.58–6.71) |
+| re-set p = 0.1 | partly derived | 0% / 44.8% / 55.2% | 10 of 10 | derived-only | 0.09 / 0.12 / 6.41 (5.90–6.60) |
+| re-set p = 0.3 | partly derived | 0% / 22.8% / 77.2% | 10 of 10 | derived-only | 0.08 / 0.06 / 5.55 (5.24–5.85) |
+| re-set p = 0.5 | partly derived | 0% / 14.0% / 86.0% | 10 of 10 | derived-only | −0.11 / −0.07 / 4.57 (3.69–4.92) |
+| re-set p = 0.7 | not derived | 0% / 7.2% / 92.8% | 10 of 10 | derived-only | −0.01 / 0.10 / 3.07 (2.02–3.83) |
+| re-set p = 0.9 | not derived | 0% / 2.4% / 97.6% | 10 of 10 | derived-only | −0.01 / −0.01 / 1.42 (1.15–1.83) |
+| re-set p = 1.0 | not derived | 0% / 0.0% / 100% | 0 of 10 | – | −0.03 / 0.03 / 0.03 (ran in 9) |
+| re-typeset keeping the leading | not derived | 0% / 0.3% / 99.7% | 0 of 10 | – | −0.05 / −0.09 / −0.20 (ran in 3) |
+| blocks moved, the copy's operands kept | not derived | 0% / 0.1% / 99.9% | 0 of 10 | – | −0.01 / −0.02 / −0.03 (ran in 5) |
+| operands rounded to 1 decimal | derived | 0.9% / 99.1% / 0% | 1 of 1 | absolute, operands | 3.24 / 5.41 / – |
+| operands rounded to whole units | derived | 1.2% / 98.8% / 0% | 0 of 1 | – | 0.16 / 0.62 / – |
+
+Margins are means over the repetitions; a margin above 1 accuses. Figure: `docs/evaluation/x9-derivation.png`. The design went through two earlier variants, whose X9 tables are in `docs/dev-logs/non-derived-report-2026-10-24.md` (DECISIONS.md E4, "How it was decided").
+
+![X9](evaluation/x9-derivation.png)
+
+- **A few re-set values hide the leaker from the absolute and operand domains.** A re-set value lands hundreds of points from its original, so ‖r‖² is made of the re-set values and the leaker's score there falls to ≈ 0 from p = 1% on (margins between −0.32 and 0.43 in all 80 re-set traces, like an innocent user's).
+- **The derived-only domain restores the trace:** the leaker was accused in all 80 traces from 1% to 90% re-set values, by that domain alone, with margins from 6.8 down to 1.4. The margin falls faster than the √(kept values) of a clean leak because re-set values that land within 1 pt of their original by chance stay in the mask with residuals up to 1 pt, much larger than the watermark: at p = 0.9 a couple of them weigh about as much as the 190 kept values (190 × 0.05² ≈ 0.5). In the first run of the experiment 2 of 10 traces missed at p = 0.9 (margins down to 0.88); here the lowest was 1.15 (TODO.md, "Derived-only domain: chance values and moved blocks").
+- **The verdict measures how much of the layout moved, not how many values were edited.** A re-set line moves every later line of its chain, which is placed relative to it: 1% of the values re-set at random moved 12.6% of the layout, and from p = 0.7 on the verdict is "not derived" while the leaker is still accused (the CLI then says the accusation rests on the values that were derived). Tracing does not depend on the verdict.
+- **Re-typesetting is reported as not derived**, also when it keeps the leading (every chain start moves, so every chain does), and nobody is accused. The derived-only domain ran in a few of these traces on values that happened to land within 1 pt, and accused nobody.
+- **Whole blocks moved with the copy's own operands escape.** The watermark is still in every operand but the chain starts, yet the chain starts' operand residuals of hundreds of points drown the operand domain as well. Masking the operand domain the same way would trace it; not done (TODO.md).
+- **Rounding is not mistaken for re-typesetting.** Rounding an operand moves it by at most 0.5 pt, so nothing is moved far and both rounded copies are "derived", although at whole units the errors accumulate along the chains to more than 1 pt in absolute position on about 10% of the values (which the first variant called moved). At one decimal the leak is traced as in X4; at whole units it escapes as in X4 (operand margin 0.62).
+- **No false accusation** in the 103 traces (largest innocent margin 0.56 in any domain), as the per-trace bound requires: whether the domain runs and its mask depend only on the leak (E4).
+
 ## Exposure: how predictable real layouts are
 
 `evaluation/exposure.py` (2026-10-12; no keys, no engine) measures, for each corpus document, how many Signal values an attacker could predict without any key, and so restore by snapping a copy (TODO.md, "Resist rounding to round originals without visible cost"). It also measures how many decimals the producer wrote against what the client writes after decryption (TODO.md, "The protection is still detectable from the content streams").
@@ -305,7 +349,7 @@ In the operand domain the scores are ⟨D r, D w_j⟩ / ⟨D r, D r⟩ = ⟨Dᵀ
 ## False accusations against ε
 
 - **The bound is a bound, not a calibration**: P(any innocent accused) ≤ ε per trace, given that the sampler meets its specification (A15). X7 shows the normalized innocent scores to be N(0, 1) as far as 10⁵ scores can see, an order of magnitude inside the sub-Gaussian tail the threshold uses. So the true rate is somewhat below ε (for Gaussian scores, about ε/(z√(2π)) ≈ ε/15 at ε = 10⁻⁶).
-- **No false accusation was observed** in X1–X6 or in X7 at any ε, which is what both the bound and the Gaussian model predict.
+- **No false accusation was observed** in X1–X6, X9 or in X7 at any ε, which is what both the bound and the Gaussian model predict.
 - **What the first threshold got wrong** (runs of 2026-10-12): it assumed a spread of √(c/M), 6% too small; it broke for concentrated residuals (29 false accusations in 3 traces, X2) and small documents (the corpus scan); and it broke for a c_max below the true coalition size (X3). None of these applies to the per-trace bound.
 
 ## Security estimate
@@ -328,9 +372,10 @@ The scheme's hardness assumptions at production parameters, with the lattice est
 ## Reproducing
 
 ```bash
-uv run python evaluation/run.py       # X1–X6, ~20 min at production parameters
+uv run python evaluation/run.py       # X1–X6 and X9, ~20 min at production parameters
 uv run python evaluation/run.py --only X7   # the calibration, ~35–50 min (keys kept in build/evaluation/X7-store)
 uv run python evaluation/run.py --only X8   # coalitions near c*/4 and c*, ~15 min
+uv run python evaluation/run.py --only X9   # derivation verdicts, re-sets and re-typesetting, ~3.5 min
 uv run python evaluation/scale.py     # manual: 5,000 users, ~10 GB of keys, deleted afterwards
 uv run python evaluation/figures.py   # regenerates docs/evaluation/*.png
 # security estimate (SageMath in Docker; see evaluation/security_estimate.py)

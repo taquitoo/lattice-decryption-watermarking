@@ -10,6 +10,8 @@ X7  calibration: false accusations over ~10^5 innocent scores (not in the
     default run: about 45 minutes)
 X8  coalition bounds: members caught near c*/4 and c* (A14; not in the
     default full run: about 30 minutes)
+X9  derivation: leaks re-set in part or in whole, and rounded leaks, through
+    the derivation verdict and the derived-only domain (E4)
 
 Every trace accuses with the per-trace threshold (A15, revised 2026-10-22) and
 records how many innocent users it accused; the a-priori AccusationThreshold
@@ -782,5 +784,161 @@ def calibration(
         "epsilons": epsilons,
         "cases": [{"M": M, "c": c} for M, c in cases],
         "records": records,
+        "rows": rows,
+    }
+
+
+def _reset(pdf_bytes: bytes, manifest: dict, original: list[float], p: float, rng):
+    """A leaker re-sets a random fraction p of the copy's Signal values to new
+    positions drawn uniformly over the range of the document's positions (as
+    re-typesetting or retyping part of it would); the others keep the copy's."""
+    from ldw import signal
+
+    values = signal.extract(pdf_bytes, manifest)
+    low, high = min(original), max(original)
+    for i in rng.sample(range(len(values)), round(p * len(values))):
+        values[i] = rng.uniform(low, high)
+    return signal.inject(pdf_bytes, manifest, values)
+
+
+def _retypeset(pdf_bytes, manifest, original, rng, copy_operands: bool):
+    """A leaker re-typesets keeping the leading: every chain start (and every
+    value without a chain link) moves to a new random position over the range
+    of the document's positions, and each later line keeps its step from the
+    line before: the original's step (a re-typeset layout: no watermark left),
+    or the copy's (`copy_operands`: whole text blocks shifted, the operands
+    still carrying the watermark)."""
+    from ldw import signal
+
+    values = signal.extract(pdf_bytes, manifest)
+    prev = signal.chains(pdf_bytes)
+    low, high = min(original), max(original)
+    new: list[float] = []
+    for i, q in enumerate(prev):
+        if q is None:
+            new.append(rng.uniform(low, high))
+        else:
+            step = values[i] - values[q] if copy_operands else original[i] - original[q]
+            new.append(new[q] + step)
+    return signal.inject(pdf_bytes, manifest, new)
+
+
+def derivation(
+    store_path, users: int, fractions: list[float], repeats: int, leakers: int = 3
+) -> dict:
+    """X9: leaks that are not (entirely) derived from a watermarked copy
+    (DECISIONS.md E4), through trace_document on the corpus's LaTeX article.
+
+    Attacks on a leaker's decrypted PDF: none; a random fraction p of the
+    values re-set to new random positions on the page (`_reset`), for each p
+    in `fractions`, `repeats` times (seeded, the leaker rotating among the
+    first `leakers` users); a re-typeset keeping the leading (`_retypeset`:
+    chain starts moved, the original's steps), and the same with the copy's
+    steps (whole blocks moved), `repeats` times each; the operands rounded
+    to one decimal and to whole units. Every trace records the verdict and the three fractions, the
+    leaker's score and threshold in each domain that ran, which domains
+    accused the leaker, and the false accusations.
+    """
+    from ldw import Payload, Store, decrypt_document, encrypt_document, signal
+    from ldw import trace_document
+    from ldw.trace import derived_residual
+
+    store = Store.create(store_path, {})
+    ids = [f"user{j:02d}" for j in range(users)]
+    log(f"X9: {users} users")
+    for u in ids:
+        store.add_user(u)
+    payload = Payload.from_bytes(
+        encrypt_document(store, corpus_pdf(DOCUMENT)).to_bytes()
+    )
+    doc_id = payload.doc_id.hex
+    credentials = store.credentials()
+    copies = {u: decrypt_document(payload, credentials[u]) for u in ids[:leakers]}
+    _, original, manifest = store.document(doc_id)
+    rng = random.Random(9)
+
+    def run(attack: str, p: float | None, repeat: int, leaker: str, pdf: bytes):
+        start = time.time()
+        t = trace_document(store, pdf, doc_id=doc_id, epsilon=EPSILON)
+        values = signal.extract(pdf, manifest)
+        shifts = [a - b for a, b in zip(values, original)]
+        domains = {"absolute": (t.scores, t.threshold)}
+        if t.operand_scores is not None:
+            domains["operands"] = (t.operand_scores, t.operand_threshold)
+        if t.derived_scores is not None:
+            domains["derived"] = (t.derived_scores, t.derived_threshold)
+        # What the derived-only domain would give if it ran for every leak
+        # (analysis only: it runs only when a value moved far, E4), at the
+        # epsilon / 3 it would get with chains
+        masked = derived_residual(shifts)
+        if any(masked):
+            record = store.document(doc_id)[0]
+            key = store.user_key(leaker)
+            engine = store.engine
+            score = engine.trace_scores(masked, record, [key], store.master_key)[0]
+            tau = engine.trace_threshold(masked, record, users, EPSILON / 3)
+            if_run = score / tau
+        else:
+            if_run = None
+        row = {
+            "attack": attack,
+            "p": p,
+            "repeat": repeat,
+            "leaker": leaker,
+            "derivation": t.derivation,
+            "restored": t.restored_fraction,
+            "shifted": t.shifted_fraction,
+            "moved": t.moved_fraction,
+            "scores": {d: s[leaker] for d, (s, _) in domains.items()},
+            "thresholds": {d: tau for d, (_, tau) in domains.items()},
+            "accused_by": [d for d, (s, tau) in domains.items() if s[leaker] > tau],
+            "caught": leaker in t.accused,
+            "accused": t.accused,
+            "false_accusations": sum(u != leaker for u in t.accused),
+            "innocent_max_margin": max(
+                s[u] / tau for s, tau in domains.values() for u in s if u != leaker
+            ),
+            "untraceable": t.untraceable,
+            "derived_margin_if_run": if_run,
+            "shift_rms": math.sqrt(sum(x * x for x in shifts) / len(shifts)),
+            "seconds": time.time() - start,
+        }
+        log(
+            f"X9 {attack} r={repeat}: {t.derivation} (moved {t.moved_fraction:.3f}),"
+            f" leaker {'caught' if row['caught'] else 'missed'} by "
+            f"{row['accused_by']}, false {row['false_accusations']}; derived-only "
+            f"margin if run {if_run if if_run is None else round(if_run, 2)}"
+        )
+        return row
+
+    rows = [run("none", None, 0, ids[0], copies[ids[0]])]
+    for p in fractions:
+        for r in range(repeats):
+            leaker = ids[r % leakers]
+            pdf = _reset(copies[leaker], manifest, original, p, rng)
+            rows.append(run("re-set", p, r, leaker, pdf))
+    for r in range(repeats):
+        leaker = ids[r % leakers]
+        for name, keep in (
+            ("re-typeset keeping the leading", False),
+            ("blocks moved, the copy's operands kept", True),
+        ):
+            pdf = _retypeset(copies[leaker], manifest, original, rng, keep)
+            rows.append(run(name, None, r, leaker, pdf))
+    for decimals in (1, 0):
+        rows.append(
+            run(
+                f"operands rounded to {decimals} decimal{'s' if decimals != 1 else ''}",
+                None,
+                0,
+                ids[0],
+                _round_operands(copies[ids[0]], decimals),
+            )
+        )
+    return {
+        "document": DOCUMENT,
+        "M": len(original),
+        "users": users,
+        "epsilon": EPSILON,
         "rows": rows,
     }

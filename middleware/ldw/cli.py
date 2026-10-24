@@ -12,7 +12,13 @@ from .broadcast import encrypt_document
 from .client import decrypt_document
 from .payload import Payload
 from .store import Store, _write_private
-from .trace import NoAccusation, trace_document
+from .trace import (
+    MOVED_THRESHOLD,
+    NOT_DERIVED,
+    NoAccusation,
+    TraceResult,
+    trace_document,
+)
 
 
 def _init(args) -> None:
@@ -70,6 +76,33 @@ _UNTRACEABLE = (
     "This leak cannot accuse anyone: every threshold is at least 1, the score "
     "of a single leaker (too few values, or too much noise added to the copy)."
 )
+_NOT_DERIVED = (
+    "The layout was not derived from a watermarked copy: its positions were "
+    "set anew (re-typeset, retyped or recognized from an image), so no user "
+    'can be identified from it. "No user accused" therefore does not mean '
+    "that the leaker is not a recipient."
+)
+_NOT_DERIVED_ACCUSED = (
+    "Most of the layout was not derived from a watermarked copy (re-typeset, "
+    "retyped or recognized from an image); the accusation rests on the values "
+    "that were."
+)
+_DERIVED_DOMAIN = (
+    "Some values were moved far from the original; the leak was also traced "
+    "on the values that still look derived from a copy (column 'derived')."
+)
+
+
+def _derivation_line(result: TraceResult) -> str:
+    """The verdict on the leak's derivation and the three fractions (E4)."""
+    return (
+        f"Layout {result.derivation} from a watermarked copy: "
+        f"{100 * result.restored_fraction:.1f}% restored, "
+        f"{100 * result.shifted_fraction:.1f}% shifted, "
+        f"{100 * result.moved_fraction:.1f}% moved far (more than "
+        f"{MOVED_THRESHOLD:g} pt as an operand, or in a chain whose earlier "
+        f"line moved)"
+    )
 
 
 def _trace(args) -> None:
@@ -86,8 +119,18 @@ def _trace(args) -> None:
             f"documents ({', '.join(result.candidates)}); traced against each."
         )
         print(bound)
+        for doc_id, r in result.results.items():
+            print(f"  {doc_id}: {_derivation_line(r)}")
         print("No user accused.")
-        if all(r.untraceable for r in result.results.values()):
+        results = result.results.values()
+        if all(r.derivation == NOT_DERIVED for r in results):
+            print(_NOT_DERIVED)
+        if any(r.derived_scores is not None for r in results):
+            print(
+                "Some values were moved far from the original; the leak was "
+                "also traced on the values that still look derived from a copy."
+            )
+        if all(r.untraceable for r in results):
             print(_UNTRACEABLE)
         return
     print(f"Document {result.doc_id}, {result.coordinates} layout values")
@@ -97,25 +140,36 @@ def _trace(args) -> None:
             "this is the one whose records produce an accusation)"
         )
     print(bound)
-    if result.operand_scores is None:
+    print(_derivation_line(result))
+    columns = [("absolute", result.scores, result.threshold)]
+    if result.operand_scores is not None:
+        columns.append(("operands", result.operand_scores, result.operand_threshold))
+    if result.derived_scores is not None:
+        columns.append(("derived", result.derived_scores, result.derived_threshold))
+    if len(columns) == 1:
         print(f"  {'user':<20} {'score':>8}  (threshold {result.threshold:.4f})")
         for user, score in sorted(result.scores.items(), key=lambda x: -x[1]):
             mark = "  ACCUSED" if user in result.accused else ""
             print(f"  {user:<20} {score:+.4f}{mark}")
     else:
-        print(
-            f"  {'user':<20} {'absolute':>9} {'operands':>9}"
-            f"   (thresholds {result.threshold:.4f}, "
-            f"{result.operand_threshold:.4f})"
-        )
-        for user in sorted(result.scores, key=lambda u: -result.scores[u]):
+        names = " ".join(f"{name:>9}" for name, _, _ in columns)
+        thresholds = ", ".join(f"{t:.4f}" for _, _, t in columns)
+        print(f"  {'user':<20} {names}   (thresholds {thresholds})")
+
+        # Listed by the largest margin over a threshold, as the accused are
+        def margin(u: str) -> float:
+            return max(scores[u] / t for _, scores, t in columns)
+
+        for user in sorted(result.scores, key=lambda u: -margin(u)):
             mark = "  ACCUSED" if user in result.accused else ""
-            print(
-                f"  {user:<20} {result.scores[user]:+9.4f} "
-                f"{result.operand_scores[user]:+9.4f}{mark}"
-            )
+            row = " ".join(f"{scores[user]:+9.4f}" for _, scores, _ in columns)
+            print(f"  {user:<20} {row}{mark}")
     if not result.accused:
         print("No user accused.")
+    if result.derivation == NOT_DERIVED:
+        print(_NOT_DERIVED_ACCUSED if result.accused else _NOT_DERIVED)
+    if result.derived_scores is not None:
+        print(_DERIVED_DOMAIN)
     if result.untraceable:
         print(_UNTRACEABLE)
 

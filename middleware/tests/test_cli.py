@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from conftest import make_pdf, text_document
+from conftest import make_pdf, reset_values, text_document
 from ldw import Store, signal
 from ldw.cli import main
 
@@ -78,6 +78,22 @@ def test_cli_trace_reports(tmp_path, capsys):
     assert main(["trace", store, str(unrelated), "--epsilon", "1e-7"]) == 0
     report = capsys.readouterr().out
     assert "traced against each" in report and "No user accused." in report
+    # One derivation line per candidate (E4). N(0, 1) noise moves about half
+    # the operands beyond 1 pt, and with them the rest of their chains, but
+    # about 68% of the positions stay within 1 pt, so the derived-only domain
+    # runs (its mask is the absolute residual)
+    lines = [line for line in report.splitlines() if line.startswith("  ")]
+    assert len(lines) == 2 and all("% moved far (more than 1 pt" in x for x in lines)
+    assert "also traced on the values that still look derived" in report
+
+    # Every value re-set: not derived, in each candidate; nobody is accused
+    # with probability at most epsilon (A15, F9)
+    gone = tmp_path / "gone.pdf"
+    gone.write_bytes(reset_values(source.read_bytes(), manifest, original, 1.0, 2))
+    assert main(["trace", store, str(gone), "--epsilon", "1e-7"]) == 0
+    report = capsys.readouterr().out
+    assert report.count("Layout not derived from a watermarked copy") == 2
+    assert "no user can be identified from it" in report
 
     assert main(["trace", store, str(tmp_path / "flat-ben.pdf")]) == 0
     report = capsys.readouterr().out
@@ -98,6 +114,71 @@ def test_cli_trace_reports(tmp_path, capsys):
     assert main(["trace", store, copy, "--epsilon", "1e-7"]) == 0
     report = capsys.readouterr().out
     assert "This leak cannot accuse anyone" in report and "ACCUSED" not in report
+
+
+def test_cli_trace_reports_the_derivation(tmp_path, capsys):
+    """`ldw trace` reports the verdict and the three fractions (E4): a copy
+    is derived; a fully re-set leak is not, and the report says that no user
+    can be identified from it and that "no user accused" does not clear the
+    recipients; a partly re-set leak is also traced on the derived values,
+    with a third column and threshold."""
+    source = tmp_path / "doc.pdf"
+    source.write_bytes(text_document(pages=8))
+    store = str(tmp_path / "store")
+    assert main(["init", store, "--n", "2048"]) == 0
+    assert main(["add-user", store, "ann"]) == 0
+    key = str(tmp_path / "ben.key")
+    assert main(["add-user", store, "ben", "-o", key]) == 0
+    payload, copy = str(tmp_path / "doc.ldw"), tmp_path / "ben.pdf"
+    assert main(["encrypt", store, str(source), "-o", payload]) == 0
+    assert main(["decrypt", payload, "--key", key, "-o", str(copy)]) == 0
+    s = Store(store)
+    (doc_id,) = s.documents()
+    _, original, manifest = s.document(doc_id)
+    capsys.readouterr()
+
+    # Each trace below fails if an innocent user is accused (probability at
+    # most epsilon = 1e-7, A15, F9) or, for the partly re-set leak, if ben's
+    # derived-only score misses its threshold: his score is 1 up to the write
+    # step, and with 408 values kept (half of 816) the threshold is about 0.3
+    # (test_trace measured 0.261 +- 0.007 at 612 values; it scales as
+    # 1/sqrt(M), and the per-trace D varies by a few percent)
+    assert main(["trace", store, str(copy), "--epsilon", "1e-7"]) == 0
+    report = capsys.readouterr().out
+    assert "Layout derived from a watermarked copy: 0." in report
+    assert "% moved far (more than 1 pt as an operand, or in a chain" in report
+    assert "not derived" not in report
+    assert "derived " not in report.splitlines()[3]  # two columns only
+
+    gone = tmp_path / "gone.pdf"
+    gone.write_bytes(reset_values(copy.read_bytes(), manifest, original, 1.0, 1))
+    assert main(["trace", store, str(gone), "--epsilon", "1e-7"]) == 0
+    report = capsys.readouterr().out
+    assert (
+        "Layout not derived from a watermarked copy: 0.0% restored, 0.0% "
+        "shifted, 100.0% moved far (more than 1 pt as an operand, or in a "
+        "chain whose earlier line moved)"
+    ) in report
+    assert "No user accused." in report and "ACCUSED" not in report
+    assert "re-typeset, retyped or recognized from an image" in report
+    assert "no user can be identified from it" in report
+    assert '"No user accused" therefore does not mean' in report
+
+    half = tmp_path / "half.pdf"
+    # The first four of eight pages re-set: exactly half the values
+    half.write_bytes(
+        reset_values(copy.read_bytes(), manifest, original, 0.5, 1, contiguous=True)
+    )
+    assert main(["trace", store, str(half), "--epsilon", "1e-7"]) == 0
+    report = capsys.readouterr().out
+    assert "Layout partly derived from a watermarked copy" in report
+    assert "50.0% moved far" in report
+    header = next(line for line in report.splitlines() if "(thresholds" in line)
+    assert header.split()[1:4] == ["absolute", "operands", "derived"]
+    assert header.count(",") == 2  # three thresholds
+    accused = [line.split() for line in report.splitlines() if "ACCUSED" in line]
+    assert [row[0] for row in accused] == ["ben"] and len(accused[0]) == 5
+    assert "also traced on the values that still look derived" in report
 
 
 # 0277 removes the owner's write bit: only the explicit fchmod in

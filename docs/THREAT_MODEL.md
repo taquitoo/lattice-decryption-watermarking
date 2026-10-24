@@ -12,7 +12,7 @@ Who the system protects against, what it trusts, and what it does not try to do.
 ## What the system guarantees
 
 1. **Confidentiality.** Only recipients can read a document (the key part `c_key` and the Syntax under AES-GCM, §5).
-2. **Traceability.** A leak derived from one recipient's copy identifies that recipient; a leak averaged from c copies identifies its members while c is small enough for the document: all of them up to about c*/4 = M/(8(1 + 1/ℓ) ln(n/ε)), about half at c*, at least one below c* (A14). A leak too small or too noisy to accuse even a single leaker is reported as such (A15, `untraceable`).
+2. **Traceability.** A leak derived from one recipient's copy identifies that recipient; a leak averaged from c copies identifies its members while c is small enough for the document: all of them up to about c*/4 = M/(8(1 + 1/ℓ) ln(n/ε)), about half at c*, at least one below c* (A14). A leak too small or too noisy to accuse even a single leaker is reported as such (A15, `untraceable`); a leak whose layout was not derived from a copy is reported as such too, and a partly re-set one is traced on its derived values (E4).
 3. **No false accusation.** Any innocent recipient is accused with probability at most ε per trace, whatever the leakers did (any coalition size, noise, rounding, any number of values): the threshold is a bound computed for each leak (A15, revised 2026-10-22). It assumes the key sampler meets its specification (see the trust assumptions).
 4. **Key secrecy.** A recipient's key stays secret even when their decrypted copies are published, because copies are written at a bounded precision (C7) and the client decrypts only payloads signed by the broadcaster (D8).
 
@@ -42,7 +42,7 @@ Who the system protects against, what it trusts, and what it does not try to do.
 
 ## Out of scope
 
-- **Leaks not derived from a copy:** re-typesetting, retyping, OCR, print-and-scan. The leak carries no watermark; tracing accuses nobody (TODO.md "Report leaks that are not derived from a watermarked copy", "Print-and-scan leaks").
+- **Leaks not derived from a copy:** re-typesetting, retyping, OCR, print-and-scan. The leak carries no watermark, so it stays untraceable and tracing accuses nobody (except with probability ε), but it is now reported as such: the tracer counts the values moved far (an operand changed by more than 1 pt, or a line after one in its text-line chain) and, when over 90% did, says the layout was not derived from a watermarked copy, so "no user accused" is not read as "the leaker is not a recipient" (E4). A leak with any value moved far is also traced on the values still within 1 pt of their original, with the same ε bound: partial re-sets from 1% to 90% of the values were traced in every X9 trace. Not traced: whole text blocks moved with the copy's own operands (TODO.md "Derived-only domain: chance values and moved blocks", "Print-and-scan leaks").
 - **An informed adversary with code** who snaps the layout back to its regular structure: the scheme resists careless leakers, not this attack, until the experiments say otherwise (PAPER_CORRECTIONS.md item 27; TODO.md "Experiments: blind regularity snapping and detectability").
 - **Non-frameability:** the broadcaster can frame any user.
 - **Revocation and forward secrecy:** no user can be revoked and no key rotated; a compromised key stays compromised for every past and future document (TODO.md "Store security").

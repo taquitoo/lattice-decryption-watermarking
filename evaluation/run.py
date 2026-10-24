@@ -1,10 +1,11 @@
 """Run the evaluation experiments and save their results (DECISIONS.md G1).
 
-    uv run python evaluation/run.py                 # X1-X6, full sizes
+    uv run python evaluation/run.py                 # X1-X6 and X9, full sizes
     uv run python evaluation/run.py --quick         # small sizes, a smoke test
     uv run python evaluation/run.py --only X2 X3    # selected experiments
     uv run python evaluation/run.py --only X7       # the calibration (~45 min)
-    uv run python evaluation/run.py --only X8       # coalition bounds (~30 min)
+    uv run python evaluation/run.py --only X8       # coalition bounds (~15 min)
+    uv run python evaluation/run.py --only X9       # derivation (~3.5 min)
     uv run python evaluation/figures.py             # figures from the results
 
 Results go to build/evaluation/<experiment>.json. The default run takes about
@@ -61,6 +62,12 @@ FULL = {
         "users": 200,
         "records": 100,
     },
+    # Re-set fractions p (E4); 0.01 shows the "derived" band below 5%
+    "X9": {
+        "users": 20,
+        "fractions": [0.01, 0.05, 0.1, 0.3, 0.5, 0.7, 0.9, 1.0],
+        "repeats": 10,
+    },
 }
 QUICK = {
     "X1": {"Ms": [64, 1024], "innocents": 5, "records": 1},
@@ -77,6 +84,7 @@ QUICK = {
         "records": 2,
         "min_innocents": 4,
     },
+    "X9": {"users": 4, "fractions": [0.5, 1.0], "repeats": 1},
 }
 DEFAULT = [x for x in FULL if x not in ("X7", "X8")]
 QUICK_DEFAULT = [x for x in FULL if x != "X7"]
@@ -121,6 +129,11 @@ def main() -> None:
         save("X7" + suffix, experiments.calibration(store, **sizes["X7"]))
     if "X8" in args.only:
         save("X8" + suffix, experiments.coalition_bounds(pop, **sizes["X8"]))
+    if "X9" in args.only:
+        store = RESULTS / ("X9-store" + suffix)
+        shutil.rmtree(store, ignore_errors=True)
+        save("X9" + suffix, experiments.derivation(store, **sizes["X9"]))
+        shutil.rmtree(store, ignore_errors=True)
     log(f"total {time.time() - start:.0f} s")
 
 

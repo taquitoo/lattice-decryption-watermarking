@@ -41,7 +41,7 @@ Notation used below: k = ⌈log_b q⌉ is the number of gadget digits (the paper
 | 24 | §8.1 | Error | 50-bit → 58-bit; "uniform vector a" |
 | 25 | §8.2–§8.4 | Update | pikepdf, units, offsets, chains, precision, signatures, credential, two-domain tracing |
 | 26 | §2.4 | Clarify | the CKKS background uses the opposite sign convention to §4 |
-| 27 | §6 (new) | Gap | the threat model: tracing assumes the leaked layout is derived from the leaker's copy; re-typesetting defeats it |
+| 27 | §6 (new) | Gap | the threat model: tracing assumes the leaked layout is derived from the leaker's copy; re-typesetting defeats it, and the tracer reports it (partly re-set leaks are traced on the coordinates still within 1 pt) |
 | 28 | §2.5 | Error | describes MP12's statistical (uniform Ā, LHL) instantiation; OpenFHE uses the Ring-LWE one, Ā = [1, â], R = [e; r] |
 
 ---
@@ -528,7 +528,19 @@ and no tracer can identify its source. The per-trace threshold of
 Section~6.3 still bounds false accusations by $\epsilon$ for such a leak (it
 holds for any residual, also one that changes only a few coordinates), and
 the tracer reports when a leak is too small or too noisy for any user to be
-accused. Perturbations that keep
+accused. The tracer also reports how much of the leak is derived: the
+fraction of coordinates moved far: an operand changed by more than a fixed
+$T$ (1~pt, twenty times $\sigma_w$), or a text line placed after such a line.
+Rounding moves no operand that far, while re-typesetting moves every line.
+A layout in which most coordinates moved far is reported as not derived from
+a watermarked copy, so that ``nobody accused'' is not read as ``the leaker is
+not a user''. Whenever a coordinate moved far, the leak is also scored on the
+residual masked to the coordinates with $|r_k| \le T$, with $\epsilon$ shared
+among the domains: the mask depends only on the leak, never on an innocent
+user's key, so the bound of Section~6.3 holds for the masked residual as for
+any other, and the re-set coordinates no longer drown the watermark of the
+kept ones.
+Perturbations that keep
 the document's appearance but move every coordinate by more than
 $\delta^{*}$ (Eq.~9) visibly damage the layout, except where the original
 coordinates are predictable (Section~6.2), which is the scheme's main
@@ -537,9 +549,9 @@ the content itself (e.g.\ user-specific textual variants), which reintroduces
 discrete fingerprinting codes and their collusion bounds.
 ```
 
-**Why:** States what the guarantee covers (no false accusation for leaks derived from copies, as in the model of Section 6.3, and for independently re-set layouts) and what it cannot cover (leaks not derived from a copy), so readers do not take "nobody accused" for "nobody leaked". Partial re-typesetting degrades gracefully: the kept coordinates still carry the watermark.
+**Why:** States what the guarantee covers (no false accusation for leaks derived from copies, as in the model of Section 6.3, and for independently re-set layouts) and what it cannot cover (leaks not derived from a copy), so readers do not take "nobody accused" for "nobody leaked". Partial re-typesetting degrades gracefully: the kept coordinates still carry the watermark, and the tracer scores them on their own (DECISIONS.md E4, 2026-10-24). Without that third domain, a few re-set coordinates moved by hundreds of points dominate the residual and the leaker escapes (1% of re-set values suffice); with it, the leaker of the LaTeX article was accused in every trace from 1% to 90% of re-set values (X9). Whole text blocks moved with the copy's own operands still escape (TODO.md).
 
-**Evidence:** DECISIONS.md A15; EVALUATION.md X2 (independent noise beyond δ\*; the innocent spread narrows as noise grows), X5–X6 (predictable originals); TODO.md, "Report leaks that are not derived from a watermarked copy".
+**Evidence:** DECISIONS.md A15, E4; EVALUATION.md X9 (re-set fractions, the verdict and the derived-only domain), X2 (independent noise beyond δ\*; the innocent spread narrows as noise grows), X5–X6 (predictable originals); TODO.md, "Report leaks that are not derived from a watermarked copy" (Completed) and "Derived-only domain: chance values and moved blocks".
 
 ## 28. §2.5, Trapdoors: the instantiation used [Error]
 

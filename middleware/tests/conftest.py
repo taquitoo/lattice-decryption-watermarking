@@ -4,6 +4,7 @@ like production, as in the C++ tests) and builders for synthetic PDFs."""
 from __future__ import annotations
 
 import io
+import random
 
 import pikepdf
 import pymupdf
@@ -127,6 +128,44 @@ def round_operands(pdf_bytes: bytes, decimals: int = 0) -> bytes:
     return signal.rewrite_signal(
         pdf_bytes, lambda v: signal.format_operand(v.value, decimals)
     )
+
+
+def reset_values(
+    pdf_bytes: bytes,
+    manifest: dict,
+    original: list[float],
+    fraction: float,
+    seed: int,
+    contiguous: bool = False,
+) -> bytes:
+    """A leaker re-sets round(fraction * M) of the copy's Signal values to new
+    positions 2 to 30 pt away from the original (in either direction), as
+    re-typesetting would; the other values keep the copy's. The values are
+    chosen at random, or (contiguous) the first ones, i.e. whole leading
+    pages of `text_document` when fraction * M is a multiple of a page's 102
+    values. Seeded: the same values move by the same amounts for a seed."""
+    rng = random.Random(seed)
+    values = signal.extract(pdf_bytes, manifest)
+    count = round(fraction * len(values))
+    chosen = range(count) if contiguous else rng.sample(range(len(values)), count)
+    for i in chosen:
+        values[i] = original[i] + rng.choice((-1, 1)) * rng.uniform(2, 30)
+    return signal.inject(pdf_bytes, manifest, values)
+
+
+def retypeset(pdf_bytes: bytes, manifest: dict, original: list[float], seed: int):
+    """A re-typeset layout that keeps the leading: every chain start (and
+    every value without a chain link) moves 2 to 30 pt from the original, and
+    every later line keeps the original's step from the line before, so its
+    operand is unchanged and the layout carries no watermark (E4)."""
+    rng = random.Random(seed)
+    new: list[float] = []
+    for i, q in enumerate(signal.chains(pdf_bytes)):
+        if q is None:
+            new.append(original[i] + rng.choice((-1, 1)) * rng.uniform(2, 30))
+        else:
+            new.append(new[q] + original[i] - original[q])
+    return signal.inject(pdf_bytes, manifest, new)
 
 
 def resave_stripped(pdf_bytes: bytes) -> bytes:

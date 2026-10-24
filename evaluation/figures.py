@@ -389,6 +389,51 @@ def member_tail_figure(data: dict, out: Path | None = None) -> None:
     plt.close(fig)
 
 
+def derivation_figure() -> None:
+    """X9: the leaker's margin (score / threshold) in each domain against the
+    fraction p of re-set values (E4)."""
+    data = load("X9")
+    rows = [r for r in data["rows"] if r["attack"] == "re-set"]
+    ps = sorted({r["p"] for r in rows})
+    fig, ax = plt.subplots(figsize=(6.4, 3.6))
+    domains = [("absolute", "absolute"), ("operands", "operands")]
+    domains.append(("derived", "derived-only"))
+    for i, (domain, label) in enumerate(domains):
+        xs, means, lows, highs = [], [], [], []
+        for p in ps:
+            vals = [
+                r["scores"][domain] / r["thresholds"][domain]
+                for r in rows
+                if r["p"] == p and domain in r["scores"]
+            ]
+            if vals:
+                mean = statistics.mean(vals)
+                xs.append(p)
+                means.append(mean)
+                lows.append(mean - min(vals))
+                highs.append(max(vals) - mean)
+        ax.errorbar(
+            xs,
+            means,
+            yerr=[lows, highs],
+            marker="o",
+            color=SERIES[i],
+            label=label,
+            capsize=2,
+        )
+    ax.axhline(1, color=INK_2, linestyle="--", linewidth=1.5)
+    ax.text(1.0, 1.1, "threshold", ha="right", color=INK_2, fontsize=8)
+    ax.set_xlim(0, 1.02)
+    ax.set_ylim(-0.5, 8)
+    ax.set_xlabel("fraction p of values re-set to random positions")
+    ax.set_ylabel("leaker's score / threshold")
+    ax.set_title(f"X9. Partly re-set leaks ({data['document']}, M = {data['M']:,})")
+    ax.legend(loc="upper right", fontsize=8)
+    fig.tight_layout()
+    fig.savefig(FIGURES / "x9-derivation.png", dpi=160)
+    plt.close(fig)
+
+
 def main() -> None:
     FIGURES.mkdir(parents=True, exist_ok=True)
     separation()
@@ -399,6 +444,8 @@ def main() -> None:
         calibration()
     if (RESULTS / "X8.json").is_file():  # nor is X8
         coalition_bounds()
+    if (RESULTS / "X9.json").is_file():  # nor in --only runs without X9
+        derivation_figure()
     print(f"figures in {FIGURES}")
 
 

@@ -10,5 +10,6 @@ They are not shipped: the wheels contain only the `ldw_engine` and `ldw` package
 | `coverage-2026-10-22/` | A spec-coverage pass: `ALICE.md` lists what the tests assert (read from the tests only), `BOB.md` what the specification requires (read from the paper and the docs only), `COMPARISON.md` maps one onto the other, lists the tests added, and the code findings fixed in c031353. |
 | `test-merge-2026-10-23.md` | Merging both onto main after c031353: conflict resolution, the σ_w = 0.05 calibration of the test rings, the tests for the c031353 fixes. |
 | `critic-review-2026-10-23/` | A critical review of the merged tests: `MIDDLEWARE.md` (middleware tests and the pytest configuration, findings C-M1 to C-M14). The fixes are logged in `test-merge-2026-10-23.md`. |
+| `non-derived-report-2026-10-24.md` | The non-derived leak report (DECISIONS.md E4): the decisions in order, the three variants with their X9 tables, the flaws found and the open questions. |
 
 Paths inside the logs are relative to the repository root unless they name a worktree (`build/wt-test-review`, `build/wt-coverage`), which no longer exist.

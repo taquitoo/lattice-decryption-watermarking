@@ -3,6 +3,7 @@
 import json
 import random
 import statistics
+from decimal import Decimal
 
 import pytest
 
@@ -11,6 +12,8 @@ from conftest import (
     USERS,
     insert_noop,
     resave_stripped,
+    reset_values,
+    retypeset,
     round_operands,
     text_document,
 )
@@ -359,6 +362,14 @@ def test_trace_result_fields(store, payload, copies):
     assert sorted(result.operand_scores) == sorted(USERS)
     assert 0 < result.threshold < 1 and 0 < result.operand_threshold < 1
     assert result.untraceable is False and result.accused == ["bob"]
+    # An unattacked copy is derived (E4): no value moves by 1 pt (20 sigma_w);
+    # a value lands within the 1e-5 pt "restored" band with probability
+    # ~1.6e-4 (|w| <= 1e-5 at sigma_w = 0.05), so more than 12 of the 1,224
+    # do with probability below 1e-18 (binomial, F9)
+    assert result.derivation == "derived" and result.moved_fraction == 0
+    assert result.shifted_fraction > 0.99
+    assert result.restored_fraction + result.shifted_fraction == pytest.approx(1)
+    assert result.derived_scores is None and result.derived_threshold is None
 
 
 def test_operand_scores_are_the_rescaled_engine_scores(store, payload, copies):
@@ -482,3 +493,392 @@ def test_epsilon_outside_the_unit_interval_is_rejected(store, copies, epsilon):
     engine as 0.75 per domain and accuse innocent users (fixed in c031353)."""
     with pytest.raises(ValueError, match=r"epsilon must be in \(0, 1\).*innocent user"):
         trace_document(store, copies["bob"], epsilon=epsilon)
+
+
+# Leaks not derived from a watermarked copy (DECISIONS.md E4)
+
+
+def test_classify_counts_each_value_by_its_residual():
+    """Without chains: restored |r| <= 1e-5 pt, moved far |r| > T = 1 pt,
+    shifted in between; the boundaries belong to the lower class. The mask of
+    the derived-only domain is the absolute rule |r| <= T (exact)."""
+    from ldw.trace import (
+        MOVED_THRESHOLD,
+        RESTORED_TOLERANCE,
+        classify,
+        derived_residual,
+        moved_far,
+    )
+
+    assert RESTORED_TOLERANCE == 1e-5 == pytest.approx(10 * signal.WRITE_STEP)
+    assert MOVED_THRESHOLD == 1.0
+    residual = [0.0, 1e-5, -1e-5, 1.1e-5, 0.05, -0.3, 1.0, -1.0]
+    residual += [1.0000001, -2.0, 25.0, 1e6]
+    assert classify(residual) == (3 / 12, 5 / 12, 4 / 12)
+    assert classify(residual, [None] * 12) == classify(residual)
+    assert classify([0.0] * 4) == (1.0, 0.0, 0.0)
+    assert classify([3.0, -0.2]) == (0.0, 0.5, 0.5)
+    assert derived_residual(residual) == residual[:8] + [0.0] * 4
+    assert moved_far([]) == []
+    with pytest.raises(ValueError, match="no layout values"):
+        classify([])
+
+
+def test_moved_far_follows_operands_and_propagates_down_chains():
+    """A value moves far when its operand residual (D r)_i (r_i at a chain
+    start) exceeds T, or an earlier value of its chain did; restored and
+    shifted are judged on the absolute residual among the rest (exact)."""
+    from ldw.trace import classify, derived_residual, moved_far
+
+    chain = [None, 0, 1, 2, 3]
+    # Rounding-like: each operand off by 0.4, the positions drift to 2 pt
+    drift = [0.4, 0.8, 1.2, 1.6, 2.0]
+    assert moved_far(drift, chain) == [False] * 5
+    assert classify(drift, chain) == (0.0, 1.0, 0.0)
+    assert derived_residual(drift) == [0.4, 0.8, 0.0, 0.0, 0.0]  # absolute mask
+    # A jump in the middle moves the rest of the chain, even a value back at
+    # its original position (its own operand moved too)
+    jump = [0.01, 0.02, 5.0, 5.01, 0.0]
+    assert moved_far(jump, chain) == [False, False, True, True, True]
+    assert classify(jump, chain) == (0.0, 0.4, 0.6)
+    # A moved chain start moves its whole chain (re-typesetting that keeps the
+    # leading: every operand unchanged), and nothing beyond it
+    starts = [3.0, 3.0, 3.0, 0.0, 1e-6]
+    two = [None, 0, 1, None, 3]
+    assert moved_far(starts, two) == [True, True, True, False, False]
+    assert classify(starts, two) == (0.4, 0.0, 0.6)
+
+
+def test_the_verdict_follows_the_fraction_moved_far():
+    """Up to 5% moved far: derived; above 90%: not derived; partly derived in
+    between (exact, at and next to each cut-off)."""
+    from ldw.trace import (
+        DERIVED_MAX_MOVED,
+        NOT_DERIVED_MIN_MOVED,
+        classify,
+        derivation,
+    )
+
+    assert (DERIVED_MAX_MOVED, NOT_DERIVED_MIN_MOVED) == (0.05, 0.90)
+    cases = {
+        0.0: "derived",
+        0.05: "derived",
+        0.0500001: "partly derived",
+        0.5: "partly derived",
+        0.9: "partly derived",
+        0.9000001: "not derived",
+        1.0: "not derived",
+    }
+    for moved, verdict in cases.items():
+        assert derivation(moved) == verdict
+    # Through classify, with 100 values: 5 and 90 moved are the last counts
+    # of their class
+    for moved, verdict in {
+        5: "derived",
+        6: "partly derived",
+        90: "partly derived",
+        91: "not derived",
+    }.items():
+        fraction = classify([5.0] * moved + [0.05] * (100 - moved))[2]
+        assert derivation(fraction) == verdict
+
+
+def _residual(store, doc_id, leak):
+    _, original, manifest = store.document(doc_id)
+    return [a - b for a, b in zip(signal.extract(leak, manifest), original)]
+
+
+def test_a_fully_reset_leak_is_reported_as_not_derived(store, payload, copies):
+    """Every value re-set 2-30 pt away: every chain start moved, so every
+    value is moved far; the leak carries no watermark, the verdict says so,
+    the masked residual is zero (no derived-only domain), and nobody is
+    accused. alice's key never shaped the residual, so she is as innocent as
+    the others here: anyone is accused with probability at most epsilon =
+    CHECK_FAILURE (A15, F9)."""
+    record, original, manifest = store.document(payload.doc_id.hex)
+    leak = reset_values(copies["alice"], manifest, original, 1.0, seed=11)
+    result = trace_document(store, leak, epsilon=CHECK_FAILURE)
+    assert result.derivation == "not derived"
+    assert (result.restored_fraction, result.shifted_fraction) == (0, 0)
+    assert result.moved_fraction == 1
+    assert result.derived_scores is None and result.derived_threshold is None
+    assert result.accused == []
+    # The extra domain does not run: absolute and operands at epsilon / 2
+    residual = _residual(store, payload.doc_id.hex, leak)
+    assert result.threshold == store.engine.trace_threshold(
+        residual, record, store.user_count(), CHECK_FAILURE / 2
+    )
+
+
+def test_a_retypeset_layout_keeping_the_leading_is_not_derived(store, payload, copies):
+    """Re-typesetting that keeps the leading moves every chain start and
+    leaves every other operand as in the original: the whole layout is moved
+    far (an operand-only rule would call the chains' lines shifted), nothing
+    of any watermark is left, and nobody is accused (probability at most
+    epsilon = CHECK_FAILURE, A15, F9)."""
+    from ldw.trace import _operand_residual
+
+    _, original, manifest = store.document(payload.doc_id.hex)
+    leak = retypeset(copies["alice"], manifest, original, seed=4)
+    residual = _residual(store, payload.doc_id.hex, leak)
+    d, _ = _operand_residual(residual, signal.chains(leak))
+    prev = signal.chains(leak)
+    # Every operand after a chain start is the original's, up to the write
+    # step (1e-6 pt per value, accumulated over at most 50 lines)
+    assert all(abs(x) < 1e-4 for x, q in zip(d, prev) if q is not None)
+    assert all(abs(x) >= 2 for x in residual)
+    result = trace_document(store, leak, epsilon=CHECK_FAILURE)
+    assert result.derivation == "not derived" and result.moved_fraction == 1
+    assert result.derived_scores is None and result.accused == []
+
+
+def test_a_partly_reset_leak_is_traced_on_the_derived_values(store, payload, copies):
+    """The first six of twelve pages re-set 2-30 pt away, the rest alice's
+    copy: exactly half the values moved far, and their residual drowns the
+    watermark in the absolute and operand domains, but the derived-only
+    domain (the residual masked to |r| <= 1 pt) accuses alice, and nobody
+    else.
+
+    Measured over 160 fresh records at the test parameters (2026-10-24, with
+    epsilon = 1e-7): alice's derived score / threshold 3.82 +- 0.11 (min
+    3.53). Her derived score is 1 up to the write step (the masked residual
+    is her watermark), and the threshold z D, 0.262 +- 0.008, would have to
+    grow by over 90 of its standard deviations to reach 1. Her absolute and
+    operand ratios, 0.026 +- 0.165 and 0.020 +- 0.162 (max 0.45), are those
+    of an innocent user (std 1/z): her watermark on the re-set values is
+    unrelated to their positions, so her score there is sub-Gaussian like an
+    innocent one, plus a deterministic part ||w_kept||^2 / ||r||^2 ~ 1e-5 of
+    the threshold; it crosses with probability about epsilon / n per domain.
+    Innocent users are accused with probability at most epsilon (F9)."""
+    _, original, manifest = store.document(payload.doc_id.hex)
+    leak = reset_values(copies["alice"], manifest, original, 0.5, 7, contiguous=True)
+    result = trace_document(store, leak, epsilon=CHECK_FAILURE)
+    assert result.derivation == "partly derived"
+    assert result.moved_fraction == 0.5 and result.restored_fraction == 0
+    assert result.shifted_fraction == 0.5
+    assert result.accused == ["alice"]
+    assert result.derived_scores["alice"] == pytest.approx(1, abs=1e-3)
+    assert result.derived_scores["alice"] > result.derived_threshold
+    assert result.scores["alice"] < result.threshold
+    assert result.operand_scores["alice"] < result.operand_threshold
+    assert not result.untraceable
+
+
+@pytest.mark.parametrize("fraction", [0.01, 0.05])
+def test_a_few_reset_values_are_traced_on_the_derived_values(
+    store, payload, copies, fraction
+):
+    """1% or 5% of the values re-set at random 2-30 pt away: the derived-only
+    domain runs as soon as one value moved far, whatever the verdict, and
+    accuses alice (E4: the gap of the first design). With the chains, every
+    later line of a re-set one moves with it, so 23% and 65% of the values
+    are moved far here (partly derived).
+
+    Measured over 160 fresh records each (2026-10-24, epsilon = 1e-7):
+    derived score / threshold 5.37 +- 0.11 (min 5.11) at 1%, 5.22 +- 0.10
+    (min 4.98) at 5%; the score is 1 up to the write step, and the threshold
+    (0.186 +- 0.004, 0.192 +- 0.004) would need over 150 standard deviations
+    to reach 1. Innocent users are accused with probability at most epsilon
+    (F9); alice may also cross in the absolute or operand domain (her
+    watermark is there too), which changes nothing here."""
+    _, original, manifest = store.document(payload.doc_id.hex)
+    leak = reset_values(copies["alice"], manifest, original, fraction, seed=1)
+    result = trace_document(store, leak, epsilon=CHECK_FAILURE)
+    assert 0 < result.moved_fraction
+    assert result.derived_scores is not None
+    assert result.derived_scores["alice"] > result.derived_threshold
+    assert result.accused == ["alice"]
+
+
+def test_the_derived_domain_uses_the_per_trace_bound_and_a_third_of_epsilon(
+    store, payload, copies
+):
+    """With three domains each gets epsilon / 3; the derived-only threshold
+    and scores are the engine's for the masked residual (deterministic)."""
+    from ldw.trace import _operand_residual, derived_residual
+
+    record, original, manifest = store.document(payload.doc_id.hex)
+    leak = reset_values(copies["bob"], manifest, original, 0.3, seed=3)
+    residual = _residual(store, payload.doc_id.hex, leak)
+    masked = derived_residual(residual)
+    d, dtd = _operand_residual(residual, signal.chains(leak))
+    scale = sum(x * x for x in dtd) / sum(x * x for x in d)
+    result = trace_document(store, leak, epsilon=1e-6)
+    engine, n, eps = store.engine, store.user_count(), 1e-6 / 3
+    assert result.derived_scores is not None
+    assert result.threshold == engine.trace_threshold(residual, record, n, eps)
+    assert result.operand_threshold == pytest.approx(
+        engine.trace_threshold(dtd, record, n, eps) * scale, rel=1e-12
+    )
+    assert result.derived_threshold == engine.trace_threshold(masked, record, n, eps)
+    keys = [store.user_key(u) for u in sorted(USERS)]
+    raw = engine.trace_scores(masked, record, keys, store.master_key)
+    assert [result.derived_scores[u] for u in sorted(USERS)] == raw
+
+
+def test_a_partly_derived_document_without_chains_splits_epsilon_in_halves(tmp_path):
+    """No text-line chains: the absolute and derived-only domains get epsilon
+    / 2 each (deterministic)."""
+    from conftest import make_pdf
+    from ldw.trace import derived_residual
+
+    s = Store.create(tmp_path / "s", SMALL_CONFIG)
+    credential = s.add_user("ann")
+    s.add_user("ben")
+    flat = make_pdf(
+        [b" ".join(b"q 1 0 0 1 %d %d cm Q" % (i, 2 * i) for i in range(300))]
+    )
+    payload = encrypt_document(s, flat, "flat.pdf")
+    copy = decrypt_document(payload, credential)
+    record, original, manifest = s.document(payload.doc_id.hex)
+    leak = reset_values(copy, manifest, original, 0.4, seed=5)
+    residual = _residual(s, payload.doc_id.hex, leak)
+    result = trace_document(s, leak, epsilon=1e-6)
+    assert result.derivation == "partly derived" and result.operand_scores is None
+    assert result.moved_fraction == 0.4
+    assert result.threshold == s.engine.trace_threshold(residual, record, 2, 5e-7)
+    assert result.derived_threshold == s.engine.trace_threshold(
+        derived_residual(residual), record, 2, 5e-7
+    )
+
+
+def test_a_copy_rounded_back_to_its_grid_reports_restored_values(
+    store, payload, copies
+):
+    """The test document's coordinates are integers: rounding a copy's
+    operands to whole units restores every value exactly (the sums of
+    integers are exact), and three operands moved by half a unit afterwards
+    shift the rest of their chains. The leak is still "derived": no operand
+    moved by more than 1 pt, and most values are reported restored."""
+    _, original, manifest = store.document(payload.doc_id.hex)
+    rounded = round_operands(copies["alice"])
+    edited = signal.rewrite_signal(
+        rounded,
+        lambda v: v.written + Decimal("0.5") if v.index in (10, 500, 900) else None,
+    )
+    residual = _residual(store, payload.doc_id.hex, edited)
+    result = trace_document(store, edited, payload.doc_id.hex, epsilon=CHECK_FAILURE)
+    restored = sum(1 for x in residual if abs(x) <= 1e-5) / len(residual)
+    assert result.restored_fraction == restored > 0.85
+    assert result.moved_fraction == 0 and result.derivation == "derived"
+    assert result.derived_scores is None
+    # The rounding itself can leave an operand off by one unit (never seen at
+    # sigma_w = 0.05; bounded in test_rounding_to_the_original_grid_...), so
+    # the restored count is not asserted exactly; an innocent user is accused
+    # with probability at most epsilon (F9)
+    assert set(result.accused) <= {"alice"}
+
+
+def test_operands_rounded_to_whole_units_are_still_derived(tmp_path):
+    """Non-integer originals (lines 12.4 pt apart): rounding a copy's
+    operands to whole units shifts every line step by about 0.4 pt, which
+    accumulates to many points down each chain, but no operand moves by more
+    than 1 pt, so nothing is moved far, the copy is "derived" and the
+    derived-only domain does not run (E4).
+
+    An operand -12.4 + d (d its watermark difference) is written as -12
+    unless d < -0.1 (then -13, residual -0.6) or d > 0.6 (-11, residual 1.6,
+    moved): that needs |w| > 0.3 = 6 sigma_w in one of its two lines, and a
+    tx operand 0 + d moves only if |d| > 1.5. With slot_tail(0.3, 0.05) ~
+    1.1e-6 per slot, some operand of the 400 moves with probability ~9e-4,
+    too much for F9, so the check allows the bound below instead of zero.
+    Most y residuals exceed 1 pt, which an absolute rule would have called
+    moved."""
+    from conftest import make_pdf
+    from stat_bounds import binomial_bound
+
+    s = Store.create(tmp_path / "s", SMALL_CONFIG)
+    credential = s.add_user("ann")
+    s.add_user("ben")
+    pages = []
+    for p in range(4):
+        ops = [b"BT /F1 10 Tf 72.3 740.6 Td"]
+        ops += [b"(line %d) Tj 0 -12.4 Td" % i for i in range(48)]
+        ops.append(b"(last) Tj ET")
+        pages.append(b"\n".join(ops))
+    doc = make_pdf(pages)
+    payload = encrypt_document(s, doc, "real.pdf")
+    copy = decrypt_document(payload, credential)
+    leak = round_operands(copy)
+    residual = _residual(s, payload.doc_id.hex, leak)
+    result = trace_document(s, leak, epsilon=CHECK_FAILURE)
+    m = len(residual)
+    # Each slot enters at most two operands; a moved operand moves at most the
+    # 49 later values of its chain (binomial bound, F9)
+    limit = 49 * 2 * binomial_bound(m, slot_tail(0.3, 0.05), CHECK_FAILURE)
+    assert result.moved_fraction * m <= limit
+    # The y residuals (half the values) pass 1 pt from about the fourth line
+    # of a page on (+0.4 per line with probability ~0.92, -0.6 otherwise:
+    # 185 of 196 measured); the x residuals stay at the start's -0.3
+    assert sum(1 for x in residual if abs(x) > 1) > m / 3
+    if result.moved_fraction == 0:
+        assert result.derivation == "derived" and result.derived_scores is None
+
+
+def test_candidate_traces_report_the_derivation(twice):
+    """Candidate traces (D5) at epsilon / k: a partly re-set leak is traced
+    to its document and user through the derived-only domain, with the
+    thresholds at epsilon / 2 / 3; a fully re-set one gives NoAccusation whose
+    per-candidate results carry the verdict."""
+    from ldw.trace import derived_residual
+
+    s, docs = twice
+    doc_id, copies = docs[0]
+    record, original, manifest = s.document(doc_id)
+    leak = reset_values(copies["alice"], manifest, original, 0.5, 7, contiguous=True)
+    # The other candidate's trace accuses nobody, and nobody innocent is
+    # accused in this one, with probability at most epsilon (A15, F9); alice's
+    # derived-only margin is about 3.8 (test above, n = 4 there, 2 here)
+    result = trace_document(s, leak, epsilon=CHECK_FAILURE)
+    assert result.doc_id == doc_id and result.accused == ["alice"]
+    assert result.derivation == "partly derived"
+    residual = _residual(s, doc_id, leak)
+    assert result.derived_threshold == s.engine.trace_threshold(
+        derived_residual(residual), record, 2, CHECK_FAILURE / 2 / 3
+    )
+
+    gone = reset_values(copies["alice"], manifest, original, 1.0, seed=11)
+    none = trace_document(s, gone, epsilon=CHECK_FAILURE)  # P[accusation] <= eps
+    assert isinstance(none, NoAccusation)
+    for r in none.results.values():
+        assert r.derivation == "not derived" and r.moved_fraction == 1
+        assert r.derived_scores is None and r.derived_threshold is None
+
+
+def test_accusation_order_includes_the_derived_domain(
+    store, payload, copies, monkeypatch
+):
+    """With three domains, the order is by the largest of the three ratios
+    score / threshold; untraceable needs every threshold that ran >= 1
+    (deterministic, stubbed engine)."""
+    _, original, manifest = store.document(payload.doc_id.hex)
+    leak = reset_values(copies["alice"], manifest, original, 0.5, 7, contiguous=True)
+    margins = {  # user: (absolute, operand, derived) ratios
+        "alice": (2.0, 0.0, 0.0),
+        "bob": (0.0, 0.0, 3.0),
+        "carol": (0.0, 2.5, 0.5),
+        "dave": (0.5, 0.5, 0.5),
+    }
+    real = store.engine
+    ids = store.user_ids()
+    calls = []
+
+    class Stub:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def trace_threshold(self, residual, record, n, epsilon):
+            return 1.0  # every threshold 1 (operands: the scale)
+
+        def trace_scores(self, residual, record, keys, msk):
+            user, domain = ids[len(calls) // 3], len(calls) % 3
+            calls.append(user)
+            return [margins[user][domain]] * len(keys)
+
+    monkeypatch.setattr(store, "_engine", Stub())
+    result = trace_document(store, leak, payload.doc_id.hex, batch_size=1)
+    assert len(calls) == 3 * len(ids)
+    assert result.derivation == "partly derived"
+    assert result.accused == ["bob", "carol", "alice"]
+    assert result.derived_threshold == 1.0
+    assert result.untraceable  # every threshold that ran is 1

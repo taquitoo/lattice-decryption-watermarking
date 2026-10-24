@@ -12,10 +12,10 @@ References in the tables are to `docs/DECISIONS.md` (A1, C7, …), `docs/THREAT_
 |---|---|---|---|---|
 | C++ engine tests | `engine/tests/test_*.cpp` | CTest | the scheme, tracing, serialization and configuration, white-box where useful | 6 executables, 141 checks |
 | Python engine tests | `engine/python/tests/` | pytest | the `ldw_engine` bindings: objects, bytes, parameter checks, errors; a large threshold calibration | 2 files, 24 functions, 55 collected tests |
-| Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, and the statistics helpers | 10 files, 142 functions, 206 collected tests |
+| Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, and the statistics helpers | 10 files, 156 functions, 221 collected tests |
 | Corpus checks | `middleware/tests/test_corpus.py` with `corpus/` | pytest | nine real PDFs pinned by `corpus/manifest.json` and run through the whole pipeline | part of the middleware tests (29 collected tests) |
 
-In total: 141 C++ checks and 166 Python test functions (261 collected tests once parametrized: 251 in the fast tier, 10 in the slow one).
+In total: 141 C++ checks and 180 Python test functions (276 collected tests once parametrized: 266 in the fast tier, 10 in the slow one).
 
 The rules behind the layout are DECISIONS.md F6 (module tests: one executable or file per module, shared helpers in one place, no monolith), F7 (the corpus), F8 (tiers), F9 (statistical bounds), F10 (coverage), F11 (CI) and F12 (development logs: the reasoning behind many of the bounds below is in `docs/dev-logs/`).
 
@@ -68,7 +68,7 @@ The tables classify each check:
 ### Shared helpers and fixtures
 
 - **`engine/tests/test_util.hpp`**: `Check` and `Finish` (one line per check, exit code), `ThrowsInvalid`, vector helpers (`Dot`, `MaxAbs`, `Sub`), `Centered(poly)` (coefficients centred mod q, for white-box checks), `PeakRssKb`/`CurrentRssKb` (memory checks), `Sci`, and the statistics: `kCheckFailure` = 10⁻⁷, `TwoSidedZ`, `RelStdOfSampleStd`, `UpperGammaQ`, `IncompleteBeta`, `InvertCdf`, `ChiSquareStdWindow`, `FStdWindow`, `SlotKurtosis`, `SlotTail`; `SmallConfig()` (N = 2048, Δ = `kSmallScale`).
-- **`middleware/tests/conftest.py`**: `SMALL_CONFIG`, `USERS` (alice, bob, carol, dave); PDF builders `make_pdf` (pages, Form XObjects, `/UserUnit`) and `text_document` (default 12 pages × 50 lines: 1,224 Signal values in two blocks at N = 2048, integer coordinates, one scaled text space per page); `word_origins` (PyMuPDF word positions); module-scoped fixtures `store` (four users), `document`, `payload` and `copies` (each user's copy decrypted from the serialized payload), so each test file gets its own store; attack and edit helpers `round_operands`, `resave_stripped`, `insert_noop`, `uncompressed`.
+- **`middleware/tests/conftest.py`**: `SMALL_CONFIG`, `USERS` (alice, bob, carol, dave); PDF builders `make_pdf` (pages, Form XObjects, `/UserUnit`) and `text_document` (default 12 pages × 50 lines: 1,224 Signal values in two blocks at N = 2048, integer coordinates, one scaled text space per page); `word_origins` (PyMuPDF word positions); module-scoped fixtures `store` (four users), `document`, `payload` and `copies` (each user's copy decrypted from the serialized payload), so each test file gets its own store; attack and edit helpers `round_operands`, `reset_values` (a seeded re-set of a fraction of a copy's values, 2–30 pt from the original, chosen at random or as whole leading pages, E4), `retypeset` (every chain start moved 2–30 pt, the original's line steps kept), `resave_stripped`, `insert_noop`, `uncompressed`.
 - **`middleware/tests/stat_bounds.py`**: `CHECK_FAILURE`, `two_sided_z`, `Z`, `rel_std_of_std`, `slot_kurtosis`, `slot_tail`, `max_abs_bound`, `binomial_bound`; tested in `test_stat_bounds.py`.
 - **`engine/python/tests/test_bindings.py`** has its own module fixtures: `keys` (an engine, its keys and three users), `signal` (2,500 values in three blocks), `own_objects` and `foreign` (one object of each kind from this engine and from a base-2^11 engine).
 
@@ -467,7 +467,7 @@ The broadcaster (`encrypt_document`): the grid dither (C9) and input checks.
 | `test_dither_offsets_are_fresh_and_not_stored` | two encryptions draw different offsets, and no stored file contains them (binary or text) | exact | fast | C9 |
 | `test_dither_limits` | NaN and infinity are rejected, 10 pt is accepted | error path | fast | C9 |
 
-### `test_trace.py` (fast, 25 functions, 29 collected)
+### `test_trace.py` (fast, 38 functions, 43 collected)
 
 Tracing a leaked PDF (`trace_document`; §6, A15, D5, E3): conftest's store and copies, and a `twice` fixture (the same PDF encrypted twice in a two-user store).
 
@@ -491,22 +491,36 @@ Tracing a leaked PDF (`trace_document`; §6, A15, D5, E3): conftest's store and 
 | `test_an_unwatermarked_layout_fails_against_every_candidate` | the original PDF "carries no watermark" | error path | fast | |
 | `test_accusations_against_several_documents_need_a_document_id` | a leak accusing in both candidates asks for `--doc-id`; with it each document accuses its own user | error path, end-to-end | fast | D5 |
 | `test_a_store_without_users_cannot_trace` | "no users" | error path | fast | |
-| `test_trace_result_fields` | doc id, candidates, coordinates (1,224), ε, both score maps, thresholds in (0, 1), not untraceable, bob accused | exact | fast | A15, E3 |
+| `test_trace_result_fields` | doc id, candidates, coordinates (1,224), ε, both score maps, thresholds in (0, 1), not untraceable, bob accused; an unattacked copy is "derived" with nothing moved far, over 99% shifted (binomial bound) and no derived-only domain | exact, statistical | fast | A15, E3, E4 |
 | `test_operand_scores_are_the_rescaled_engine_scores` | operand scores are the engine's scores of DᵀD r times the same rescaling | exact | fast | E3 |
 | `test_a_document_without_chains_uses_all_of_epsilon` | without text-line chains there is one domain, at the full ε | exact | fast | E3 |
 | `test_accused_users_are_listed_best_first` | in a 0.5/0.3/0.2 mix the accused are ordered by margin, alice then bob | statistical | fast | E3 |
 | `test_accusation_order_takes_the_larger_domain_margin` | with a stubbed engine whose four candidate orderings all differ, the order is by the larger of the two domain ratios | exact, mutation-sensitive | fast | E3 |
 | `test_rounding_operands_to_one_decimal_is_traced` | rounding every operand to 0.1 still accuses the leaker (measured margin over 60 std) | statistical, end-to-end | fast | E3, X4 |
 | `test_epsilon_outside_the_unit_interval_is_rejected` (0, 1, 1.5, −10⁻³, NaN) | ε outside (0, 1) is refused before any tracing | error path | fast | A15 (fix in c031353) |
+| `test_classify_counts_each_value_by_its_residual` | without chains: restored ≤ 10⁻⁵ pt, shifted ≤ 1 pt, moved far beyond, boundaries in the lower class; the absolute mask; an empty residual raises | exact | fast | E4 |
+| `test_moved_far_follows_operands_and_propagates_down_chains` | a drift of 0.4 pt per operand moves nothing (the mask still drops positions beyond 1 pt); a jump moves the rest of its chain, even a value back at its original; a moved chain start moves its whole chain and no other | exact | fast | E4 |
+| `test_the_verdict_follows_the_fraction_moved_far` | derived ≤ 5%, partly derived up to 90%, not derived above, at and next to each cut-off, directly and through `classify` | exact | fast | E4 |
+| `test_a_fully_reset_leak_is_reported_as_not_derived` | every value re-set 2–30 pt away: not derived, 100% moved far, no derived-only domain (empty mask), nobody accused at ε = 10⁻⁷, the absolute threshold at ε/2 | statistical, end-to-end | fast | E4, A15, TM 3 |
+| `test_a_retypeset_layout_keeping_the_leading_is_not_derived` | chain starts moved, every other operand the original's (checked): 100% moved far, not derived, nobody accused | statistical, end-to-end | fast | E4, TM 3 |
+| `test_a_partly_reset_leak_is_traced_on_the_derived_values` | the first six of twelve pages re-set: exactly 50% moved far, partly derived, alice accused alone through the derived-only domain (score 1, margin 3.82 ± 0.11 over 160 runs), below the absolute and operand thresholds | statistical, end-to-end | fast | E4, A15 |
+| `test_a_few_reset_values_are_traced_on_the_derived_values` (1%, 5%) | the derived-only domain runs as soon as one value moved far and accuses alice alone (margins 5.37 ± 0.11 and 5.22 ± 0.10 over 160 runs) | statistical, end-to-end | fast | E4 |
+| `test_the_derived_domain_uses_the_per_trace_bound_and_a_third_of_epsilon` | with three domains each threshold is the engine's at ε/3 (operands rescaled); the derived-only scores are the engine's scores of the absolute-masked residual | exact | fast | E4, E3, A15 |
+| `test_a_partly_derived_document_without_chains_splits_epsilon_in_halves` | no chains: absolute and derived-only at ε/2 each | exact | fast | E4 |
+| `test_a_copy_rounded_back_to_its_grid_reports_restored_values` | a copy rounded to its integer grid with three operands moved 0.5: over 85% restored (the count matches the residual), nothing moved far, derived; at most alice accused | exact, statistical | fast | E4, C9 |
+| `test_operands_rounded_to_whole_units_are_still_derived` | non-integer line steps (12.4 pt) rounded to whole units: over a third of the positions drift beyond 1 pt, yet the moved count stays under a binomial bound of chance operands (0 in practice) and the copy is derived | statistical | fast | E4 |
+| `test_candidate_traces_report_the_derivation` | two candidates: half the pages re-set is traced to its document and user, derived-only threshold at ε/2/3; a fully re-set one gives `NoAccusation` whose results say not derived | statistical, end-to-end | fast | E4, D5 |
+| `test_accusation_order_includes_the_derived_domain` | with a stubbed engine, the accused are ordered by the largest of three margins, and `untraceable` holds when every threshold that ran is 1 | exact, mutation-sensitive | fast | E4 |
 
-### `test_cli.py` (7 functions, 8 collected; 1 slow)
+### `test_cli.py` (8 functions, 9 collected; 1 slow)
 
 The `ldw` command line, end to end (D7), each test with its own store at N = 2048.
 
 | Test | What it checks | Kind | Tier | Protects |
 |---|---|---|---|---|
 | `test_cli` | `init`, `add-user -o`, `encrypt`, `decrypt`, `trace`: the leaker is the first ACCUSED line; decrypting a non-payload exits 1 | end-to-end | fast | D7 |
-| `test_cli_trace_reports` | the report's forms: several candidates, no accusation ("No user accused."), one domain without chains, and "This leak cannot accuse anyone" for a two-value document | end-to-end | fast | A15, D5, E3 |
+| `test_cli_trace_reports` | the report's forms: several candidates, no accusation ("No user accused.") with one derivation line per candidate and the derived-only note for N(0, 1) noise, not derived for a fully re-set layout, one domain without chains, and "This leak cannot accuse anyone" for a two-value document | end-to-end | fast | A15, D5, E3, E4 |
+| `test_cli_trace_reports_the_derivation` | the verdict line with its three percentages: a copy is derived (two columns); a fully re-set leak is not derived, nobody accused, and the report says no user can be identified and "no user accused" does not clear the recipients; half the pages re-set is partly derived, shows absolute, operands and derived columns with three thresholds and accuses the leaker | end-to-end, statistical | fast | E4 |
 | `test_add_user_writes_a_private_credential_once` (umask 022, 277) | `-o` writes the credential 0600, equal to the store's, says it is confidential; an existing file or symlink is never overwritten and no user is added; a failed write names where the credential is | end-to-end, error path | fast | D6, D9 |
 | `test_python_m_ldw` | `python -m ldw --help` works | exact | fast | D7 |
 | `test_cli_init_recalibrates_a_non_default_ring` | `init --n 2048` calibrates its own scale, within the spread of a second calibration | statistical | fast | A10 |
