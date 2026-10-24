@@ -12,3 +12,4 @@ They are not shipped: the wheels contain only the `ldw_engine` and `ldw` package
 | `critic-review-2026-10-23/` | A critical review of the merged tests: `MIDDLEWARE.md` (middleware tests and the pytest configuration, findings C-M1 to C-M14). The fixes are logged in `test-merge-2026-10-23.md`. |
 
 Paths inside the logs are relative to the repository root unless they name a worktree (`build/wt-test-review`, `build/wt-coverage`), which no longer exist.
+| `non-derived-report-2026-10-24.md` | The non-derived leak report (implemented on branch `feature/non-derived-report`, not merged; DECISIONS.md E4 there): the decisions in order, the three variants with their X9 tables, the flaws found and the open questions. |
