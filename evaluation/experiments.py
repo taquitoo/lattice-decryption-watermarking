@@ -27,9 +27,11 @@ import operator
 import random
 import statistics
 import time
+from collections import Counter
 
 from common import (
     EPSILON,
+    SIGMA_W,
     Population,
     c_every,
     c_star,
@@ -782,5 +784,350 @@ def calibration(
         "epsilons": epsilons,
         "cases": [{"M": M, "c": c} for M, c in cases],
         "records": records,
+        "rows": rows,
+    }
+
+
+# X10: written precision (TODO.md, "Written precision: fewer decimals")
+PRECISION_DOCUMENTS = [
+    "latex-article",
+    "xelatex-cjk",
+    "lualatex-a0",
+    "writer-report",
+    "chromium-page",
+    "reportlab-integer",
+    "gs-redistilled",
+    "cairo-slides",
+    "scan",
+    "PIC",  # docs/PIC.pdf
+]
+FIXED_DECIMALS = 3  # R1, R2
+DEFAULT_CAP = 0.01  # R3, R4: the coarsest step allowed, in page points
+CAPS = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05]  # the cap sweep (R3)
+DEPTHS = [(0, 0), (1, 1), (2, 4), (5, 9), (10, 19), (20, 49), (50, None)]
+
+
+def _precision_pdf(name: str) -> bytes:
+    if name == "PIC":
+        from common import ROOT
+
+        return (ROOT / "docs" / "PIC.pdf").read_bytes()
+    return corpus_pdf(name)
+
+
+def _written_decimals(written) -> int:
+    """Decimals of a number as written in the file (as exposure.py counts)."""
+    return max(0, -written.as_tuple().exponent)
+
+
+def _operator_class(operator: str) -> str:
+    return "Td" if operator in ("Td", "TD") else operator  # cm, Tm
+
+
+def _match_decimals(k: float, D: int, cap: float, floor: float):
+    """Decimals of a value with unit k under the matching rule (R3, R4): the
+    document's D, but at least enough that the step k 10^-d is <= cap (pt),
+    and at most as many as keep it >= floor (pt). Returns (d, cap raised it,
+    floor lowered it)."""
+    d_cap = math.ceil(math.log10(k / cap) - 1e-9)
+    d_floor = math.floor(math.log10(k / floor) + 1e-9)
+    d = max(D, d_cap)
+    return min(d, d_floor), d_cap > D, d > d_floor
+
+
+def _precision_rules(originals: list) -> dict[str, dict]:
+    """The rules of X10, each as (decimals per value, error feedback, cap and
+    floor statistics). The decimals of R3/R4 come from the ORIGINAL
+    document's Signal operands: the maximum over all of them (R3) or over
+    each operator class (R4: Td/TD, Tm, cm). The limits of matching are
+    swept as variants: "R3 cap c" (the coarsest step c pt instead of 0.01),
+    "D3 cap c" (R2's fixed 3 decimals under the same cap: the candidate
+    design of TODO.md, and how the cap meets large units k) and "R3 floor
+    1e-9" (matching down to the security floor instead of C7's step)."""
+    from ldw import signal
+
+    m = len(originals)
+    D_doc = max((_written_decimals(v.written) for v in originals), default=0)
+    D_op: dict[str, int] = {}
+    for v in originals:
+        c = _operator_class(v.operator)
+        D_op[c] = max(D_op.get(c, 0), _written_decimals(v.written))
+
+    def match(D_of, cap, floor):
+        out = [_match_decimals(v.k, D_of(v), cap, floor) for v in originals]
+        return {
+            "decimals": [d for d, _, _ in out],
+            "feedback": True,
+            "cap": cap,
+            "floor": floor,
+            "cap_override": sum(c for _, c, _ in out) / m,
+            "floor_override": sum(f for _, _, f in out) / m,
+        }
+
+    rules = {
+        "R0": {"decimals": None, "feedback": False},  # the client's own copy
+        "R1": {"decimals": [FIXED_DECIMALS] * m, "feedback": False},
+        "R2": {"decimals": [FIXED_DECIMALS] * m, "feedback": True},
+    }
+    c7 = signal.WRITE_STEP
+    rules["R3"] = match(lambda v: D_doc, DEFAULT_CAP, c7)
+    rules["R4"] = match(lambda v: D_op[_operator_class(v.operator)], DEFAULT_CAP, c7)
+    for cap in CAPS:  # the cap sweep: R3 with another coarsest step
+        if cap != DEFAULT_CAP:
+            rules[f"R3 cap {cap:g}"] = match(lambda v: D_doc, cap, c7)
+    # The candidate design of TODO.md: fixed 3 decimals with feedback (R2)
+    # and the same cap, so large units (cairo, k = 8-40) get extra decimals
+    for cap in CAPS:
+        rules[f"D3 cap {cap:g}"] = match(lambda v: FIXED_DECIMALS, cap, c7)
+    # The finest limit: the security floor itself (1e-9 pt) instead of C7's
+    # step, so a document with many decimals is matched in full
+    rules["R3 floor 1e-9"] = match(lambda v: D_doc, DEFAULT_CAP, signal.MIN_SAFE_STEP)
+    for r in rules.values():
+        r["D_doc"] = D_doc
+        r["D_op"] = D_op
+    return rules
+
+
+def _write_rule(
+    copy: bytes, entries: list, targets: list[float], decimals, feedback: bool
+):
+    """Rewrite the copy's Signal operands so that they encode `targets`
+    (absolute positions, page points; chains as in C8) with decimals[i]
+    decimals of the operand unit. Without feedback each operand is the
+    rounded difference of the targets (independent rounding, so errors
+    accumulate down a chain); with feedback it is the rounded difference
+    from the previous position as it will be read back, so each position
+    carries one rounding error. Returns the PDF and the positions a reader
+    will compute (the reader's own arithmetic)."""
+    from ldw import signal
+
+    operands, read_back = [], []
+    for v, p, d in zip(entries, targets, decimals):
+        base = 0.0
+        if v.prev is not None:
+            base = read_back[v.prev] if feedback else targets[v.prev]
+        x = signal.format_operand((p - base) / v.k, d)
+        operands.append(x)
+        read_back.append(
+            float(x) * v.k + (read_back[v.prev] if v.prev is not None else 0.0)
+        )
+    return signal.rewrite_signal(copy, lambda v: operands[v.index]), read_back
+
+
+def _depths(prev: list) -> list[int]:
+    out: list[int] = []
+    for q in prev:
+        out.append(0 if q is None else out[q] + 1)
+    return out
+
+
+def _depth_bucket(depth: int) -> str:
+    for lo, hi in DEPTHS:
+        if depth >= lo and (hi is None or depth <= hi):
+            return f"{lo}+" if hi is None else (f"{lo}" if lo == hi else f"{lo}-{hi}")
+    raise AssertionError(depth)
+
+
+def _detectability(entries: list, D_doc: int, D_op: dict) -> dict:
+    """What the written operands give away: their decimals against the
+    original's maximum (overall and per operator class), and how many are
+    whole numbers or zero."""
+    decimals = [_written_decimals(v.written) for v in entries]
+    by_class: dict[str, list[bool]] = {}
+    for v, d in zip(entries, decimals):
+        by_class.setdefault(_operator_class(v.operator), []).append(
+            d > D_op.get(_operator_class(v.operator), 0)
+        )
+    m = len(entries)
+    return {
+        "decimals": dict(sorted(Counter(decimals).items())),
+        "above_max": sum(d > D_doc for d in decimals) / m,
+        "above_class_max": {c: sum(f) / len(f) for c, f in by_class.items()},
+        "integers": sum(d == 0 for d in decimals) / m,
+        "zeros": sum(v.written == 0 for v in entries) / m,
+    }
+
+
+def written_precision(
+    store_path, users: int, records: int, small_records: int, documents=None
+) -> dict:
+    """X10: how writing fewer decimals affects fidelity, tracing and
+    detectability (TODO.md, "Written precision: fewer decimals"; G5).
+
+    For each document and record: encrypt, decrypt the leaker's copy with the
+    client (R0, today's C7 step), decrypt the same Signal with the engine
+    (the raw doubles the client injects), and rewrite that copy's operands
+    under each rule from the same decrypted positions (rules.R*). Every
+    variant is traced through trace_document; variants whose bytes equal an
+    earlier one of the same record reuse its trace. Documents with M < 500
+    get small_records records."""
+    from ldw import Credential, Payload, Store, decrypt_document, signal
+    from ldw import encrypt_document, trace_document
+    from ldw_engine import Engine
+
+    from pathlib import Path
+
+    documents = documents or PRECISION_DOCUMENTS
+    # Like X7, the users are kept between runs (20 keys take about a minute)
+    path = Path(store_path)
+    store = Store(path) if (path / "config.json").is_file() else Store.create(path, {})
+    ids = [f"user{j:02d}" for j in range(users)]
+    have = set(store.user_ids())
+    log(f"X10: {users} users ({len(have & set(ids))} reused)")
+    for u in ids:
+        if u not in have:
+            store.add_user(u)
+    if set(store.user_ids()) != set(ids):
+        raise ValueError(f"X10: the store at {path} has other users")
+    credentials = store.credentials()
+    sigma = SIGMA_W
+
+    docs = {}
+    rows = []
+    start = time.time()
+    for name in documents:
+        pdf = _precision_pdf(name)
+        originals = signal.signal_values(pdf)
+        M = len(originals)
+        rules = _precision_rules(originals)
+        depths = _depths([v.prev for v in originals])
+        n_records = records if M >= 500 else small_records
+        doc = {
+            "M": M,
+            "records": n_records,
+            "k": sorted({round(v.k, 4) for v in originals}),
+            "max_depth": max(depths),
+            "original": _detectability(
+                originals, rules["R0"]["D_doc"], rules["R0"]["D_op"]
+            ),
+            "rules": {
+                r: {
+                    x: spec[x]
+                    for x in ("feedback", "cap", "floor", "cap_override")
+                    + ("floor_override", "D_doc", "D_op")
+                    if x in spec
+                }
+                for r, spec in rules.items()
+            },
+            "depth_sq": {r: {} for r in rules},  # rule -> bucket -> [sum, count]
+            "decimals": {r: Counter() for r in rules},
+        }
+        doc_start = time.time()
+        for rec in range(n_records):
+            leaker = ids[rec % users]
+            payload = Payload.from_bytes(encrypt_document(store, pdf).to_bytes())
+            doc_id = payload.doc_id.hex
+            _, original, manifest = store.document(doc_id)
+            copy = decrypt_document(payload, credentials[leaker])
+            # The raw decrypted values, as the client computes them
+            engine = Engine(**payload.config)
+            user_key = engine.load_user_key(
+                Credential.from_bytes(credentials[leaker]).user_key
+            )
+            values = engine.decrypt_signal(
+                user_key, engine.load_signal_ciphertext(payload.c_sig)
+            )
+            # Sanity check: the client's copy is inject() of these values
+            assert signal.inject(copy, manifest, values) == copy, name
+            # Absolute positions: the Signal plus the manifest's coarse offsets (C3)
+            offsets = [float(manifest["offsets"].get(str(i), 0.0)) for i in range(M)]
+            targets = [v + o for v, o in zip(values, offsets)]
+            entries = signal.signal_values(copy)
+            watermark = residual(values, original)
+            traced: dict[bytes, dict] = {}
+            for rule, spec in rules.items():
+                if spec["decimals"] is None:
+                    pdf_rule = copy
+                else:
+                    pdf_rule, intended = _write_rule(
+                        copy, entries, targets, spec["decimals"], spec["feedback"]
+                    )
+                written = signal.signal_values(pdf_rule)
+                positions = [v.point for v in written]
+                if spec["decimals"] is not None:
+                    # Extraction gives back the intended positions, and with
+                    # feedback each is within half a step of its target
+                    assert all(
+                        abs(a - b) < 1e-9 for a, b in zip(positions, intended)
+                    ), (name, rule)
+                    if spec["feedback"]:
+                        assert all(
+                            abs(a - t) <= 0.5 * v.k * 10.0**-d + 1e-9
+                            for a, t, v, d in zip(
+                                positions, targets, entries, spec["decimals"]
+                            )
+                        ), (name, rule)
+                error = [a - t for a, t in zip(positions, targets)]
+                shown = residual(signal.extract(pdf_rule, manifest), original)
+                for e, depth in zip(error, depths):
+                    acc = doc["depth_sq"][rule].setdefault(_depth_bucket(depth), [0, 0])
+                    acc[0] += e * e
+                    acc[1] += 1
+                det = _detectability(written, spec["D_doc"], spec["D_op"])
+                doc["decimals"][rule].update(det.pop("decimals"))
+                key = pdf_rule
+                if key not in traced:
+                    try:
+                        t = trace_document(store, pdf_rule, doc_id=doc_id)
+                    except ValueError as e:  # e.g. no watermark left
+                        traced[key] = {"error": str(e)}
+                    else:
+                        op = t.operand_threshold
+                        traced[key] = {
+                            "score": t.scores[leaker],
+                            "threshold": t.threshold,
+                            "margin": t.scores[leaker] / t.threshold,
+                            "operand_score": (
+                                t.operand_scores[leaker] if op is not None else None
+                            ),
+                            "operand_threshold": op,
+                            "operand_margin": (
+                                t.operand_scores[leaker] / op if op else None
+                            ),
+                            "caught": leaker in t.accused,
+                            "false_accusations": sum(u != leaker for u in t.accused),
+                            "untraceable": t.untraceable,
+                        }
+                rms = math.sqrt(sum(e * e for e in error) / M)
+                rows.append(
+                    {
+                        "document": name,
+                        "record": rec,
+                        "rule": rule,
+                        "M": M,
+                        "error_rms": rms,
+                        "error_max": max(abs(e) for e in error),
+                        "error_over_sigma": rms / sigma,
+                        "watermark_std": statistics.pstdev(watermark),
+                        "shown_std": statistics.pstdev(shown),
+                        **det,
+                        **traced[key],
+                    }
+                )
+        doc["seconds_per_record"] = (time.time() - doc_start) / n_records
+        doc["decimals"] = {
+            r: dict(sorted(c.items())) for r, c in doc["decimals"].items()
+        }
+        doc["depth_rms"] = {
+            r: {b: math.sqrt(s / n) for b, (s, n) in buckets.items()}
+            for r, buckets in doc["depth_sq"].items()
+        }
+        del doc["depth_sq"]
+        docs[name] = doc
+        r3 = [x for x in rows if x["document"] == name and x["rule"] == "R3"]
+        log(
+            f"X10 {name}: M={M}, {n_records} records, "
+            f"{doc['seconds_per_record']:.1f} s/record; R3 error rms "
+            f"{statistics.mean(x['error_rms'] for x in r3):.2e}, cap override "
+            f"{rules['R3']['cap_override']:.2f}"
+        )
+    return {
+        "users": users,
+        "sigma_w": sigma,
+        "fixed_decimals": FIXED_DECIMALS,
+        "default_cap": DEFAULT_CAP,
+        "caps": CAPS,
+        "seconds": time.time() - start,
+        "documents": docs,
         "rows": rows,
     }

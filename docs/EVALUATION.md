@@ -19,6 +19,7 @@ Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ 
 - **Collusion (Eq 10).** Half of an averaging coalition is caught at **c\* = M/(z²(1 + 1/ℓ))**: ≈ 97–103 at M = 4,096 (49% caught at c = 96) and ≈ 370–410 at M = 16,384 (90% at c = 256), without the tracer knowing c. Every member was caught up to c = 32 and 128, about c\*/3. In the paper's notation, C_B = √(2(1 + 1/ℓ)) ≈ 1.5 for the estimate.
 - **Attacks on the real PDF behave as the model predicts** (X4). Rounding the operands to one decimal is traced in both domains; rounding to whole points escapes, at 0.65 pt RMS of visible damage.
 - **Rounding back to the grid of round originals removes the watermark completely** when a document's coordinates are integers (X5). **The opt-in dither (C9) now gets the leaker accused**: from A = 0.75 pt against operand rounding and from A = 1 pt against position rounding, with margins of 1.8–2.8× (it reached only 0.5× the fixed threshold). It is still visible, so it stays off by default. An invisible alternative (a rigid shift per text block) loses its trace to an attacker who snaps blocks back to the grid (X6).
+- **Written precision (X10, 2026-10-27).** Writing the document's own decimals with error feedback costs at most 0.6% of σ_w on every document whose producer writes decimals, leaves tracing unchanged, and removes the "more decimals than the producer" giveaway on all of them. Whole-number documents cannot be matched (the watermark needs 2–3 decimals), and no rule restores the originals' exact zeros.
 
 ## X1. Separation as the document grows
 
@@ -261,6 +262,48 @@ X3 samples c on a doubling grid; X8 samples it densely around both bounds.
 - **At least one member was accused in every one of the 3,200 traces.** Below c\* this is guaranteed: an exact average's member scores sum to c, measured to within 8·10⁻⁶. Above c\*, where the threshold exceeds 1 (908 traces), it still happened every time, because the members' spread puts some above the threshold. That is not a guarantee.
 - **No false accusation** among the 505,400 innocent scores.
 
+## X10. Written precision: fewer decimals
+
+![X10](evaluation/x10-precision.png)
+
+`run.py --only X10` (not in the default full run; in the default `--quick` run). 918 s on 2026-10-27, its 20 users kept in `build/evaluation/X10-store`. It measures the candidate rules of TODO.md, "Written precision: fewer decimals", on the nine corpus PDFs and PIC.pdf through the real pipeline (`encrypt_document`, `decrypt_document`, `trace_document`; DECISIONS.md G5). The full tables per document × rule, the chain-depth breakdown and the cap statistics are in `docs/dev-logs/precision-measurement-2026-10-27.md`.
+
+**Method.**
+- **One decrypted copy per record, rewritten under every rule** from the same decrypted positions with the public API (`signal_values`, `rewrite_signal`, `format_operand`; C10), so the rules differ only in their rounding. R0 is the client's copy itself (checked byte for byte). 6 records per document, 15 when M < 500; 20 users.
+- **Rules.** R0 today (C7, step in [10⁻⁶, 10⁻⁵) pt); R1 3 decimals of the operand unit, no feedback; R2 3 decimals with error feedback (each chained `Td` difference from the previous position as it will be read back); R3 the original's own maximum decimals D, with feedback, never a step coarser than 0.01 pt (the cap) nor finer than C7's; R4 as R3 per operator class (`Td`/`TD`, `Tm`, `cm`).
+- **Checked on every record:** rewriting then extracting returns the intended positions, and with feedback each is within half a step of its target.
+
+Added error (RMS, pt) · share of operands written with more decimals than the original's maximum. D is that maximum; σ_w = 0.05 pt.
+
+| document (M, k) | D | R0 | R1 | R2 | R3 | R4 |
+|---|---:|---|---|---|---|---|
+| `latex-article` (1,908, 1) | 3 | 1.1·10⁻⁶ · 100% | 1.1·10⁻³ · 0% | 2.9·10⁻⁴ · 0% | 2.9·10⁻⁴ · 0% | 2.9·10⁻⁴ · 0% |
+| `xelatex-cjk` (82, 1) | 3 | 1.1·10⁻⁶ · 100% | 7.9·10⁻⁴ · 0% | 2.9·10⁻⁴ · 0% | 2.9·10⁻⁴ · 0% | 5.1·10⁻⁴ · 0% |
+| `lualatex-a0` (56, 1) | 3 | 2.8·10⁻⁷ · 100% | 3.0·10⁻⁴ · 0% | 3.0·10⁻⁴ · 0% | 3.0·10⁻⁴ · 0% | 3.0·10⁻⁴ · 0% |
+| `writer-report` (324, 1) | 3 | 2.9·10⁻⁷ · 100% | 2.9·10⁻⁴ · 0% | 2.9·10⁻⁴ · 0% | 2.9·10⁻⁴ · 0% | 2.9·10⁻⁴ · 0% |
+| `chromium-page` (310, 0.24–1) | 7 | 4.8·10⁻⁶ · 0% | 4.6·10⁻⁴ · 0% | 2.1·10⁻⁴ · 0% | 2.1·10⁻⁶ · 0% | 2.2·10⁻⁶ · 0% |
+| `reportlab-integer` (17,920, 1) | 0 | 2.9·10⁻⁷ · 100% | 2.9·10⁻⁴ · 99% | 2.9·10⁻⁴ · 99% | 2.9·10⁻³ · 92% | 2.9·10⁻³ · 92% |
+| `gs-redistilled` (846, 0.1–1) | 5 | 3.7·10⁻⁷ · 66% | 3.3·10⁻⁴ · 0% | 2.5·10⁻⁴ · 0% | 2.5·10⁻⁶ · 0% | 1.6·10⁻³ · 0% |
+| `cairo-slides` (328, 1–40) | 6 | 5.8·10⁻⁶ · 46% | 0.012 · 0% | 5.0·10⁻³ · 0% | 4.8·10⁻⁶ · 0% | 7.2·10⁻⁵ · 0% |
+| `scan` (2, 1) | 0 | 2.7·10⁻⁷ · 100% | 2.9·10⁻⁴ · 100% | 2.9·10⁻⁴ · 100% | 3.0·10⁻³ · 97% | 3.0·10⁻³ · 97% |
+| `PIC` (4,532, 1) | 3 | 1.3·10⁻⁶ · 100% | 1.3·10⁻³ · 0% | 2.9·10⁻⁴ · 0% | 2.9·10⁻⁴ · 0% | 2.9·10⁻⁴ · 0% |
+
+- **For the 3-decimal producers with k = 1 (TeX engines, LibreOffice, PIC.pdf), R2 = R3 = R4:** 2.9·10⁻⁴ pt RMS and 5.0·10⁻⁴ pt max (0.6% of σ_w), and the operands above the producer's maximum fall from 100% to 0%. This reproduces the single-PDF measurement of 2026-10-09 on PIC.pdf.
+- **Error feedback is what makes fewer decimals free.** Without it (R1) the error grows as √depth along text-line chains: 2.2·10⁻³ pt at depth ≥ 50 on PIC.pdf, and on `cairo-slides` (k = 8–40) 0.012 pt RMS (24% of σ_w), max 0.057 pt, leaker score 0.944. With it, every position carries one rounding at any depth.
+- **Large units:** fixed 3 decimals with feedback (R2) cost 10% of σ_w on `cairo-slides` (max 0.020 pt); matching (R3) writes cairo's own 6 decimals, 4.8·10⁻⁶ pt.
+- **Whole-number documents cannot be matched:** `reportlab-integer` and `scan` write no decimals, and the watermark needs 2–3. The cap overrides the match on 100% of their values, and 92–100% of the operands stay above the original's maximum under every rule.
+- **Per operator class:** document-wide matching (R3) still leaves classes above their own maximum (xelatex-cjk `cm` 100%, gs-redistilled `Tm` 90% and `cm` 100%, cairo-slides `cm` 99%, chromium-page `cm` 30%). R4 removes them, except on classes the original writes as whole numbers, where the cap forces 1–2 decimals (gs-redistilled: 29% of the values, 1.6·10⁻³ pt RMS).
+- **Tracing is insensitive to every rule:** leaker margins move by less than 0.5% in both domains, except R1 on cairo-slides (−2.4%). There was no false accusation in 1,938 trace results. Untraceable leaks (scan, M = 2, and 3 of 15 lualatex-a0 records, M = 56) are untraceable under every rule.
+- **No rule restores the zeros.** The originals write 17–39% of their Signal operands as exact zeros (TeX's `0 -11.955 Td`, cairo, Ghostscript). Every copy, today's and every rule's, has 0–4%, because a watermarked zero is no longer zero. Matching the decimals does not remove this giveaway.
+
+### Limits of matching
+
+![X10 limits](evaluation/x10-limits.png)
+
+- **The cap matters only where the original has fewer decimals than the watermark needs.** Every producer that writes decimals writes at least 3 (step ≤ 0.001 pt at k ≤ 1), so on eight of the ten documents the cap never overrides R3 at any value from 0.001 to 0.05 pt. On the whole-number documents it overrides 100%. There, caps of 0.001–0.005 pt write 3 decimals (2.9·10⁻⁴ pt, 99% detectable), and caps of 0.01–0.05 pt write 2 (2.9·10⁻³ pt, 6% of σ_w, 92% detectable). At 2 decimals, the 8% of values whose watermark is under half a step (|w| < 0.005 pt) round back to the original and lose it.
+- **At k = 1 the cap has only decades:** 0.001, 0.002 and 0.005 pt all give 3 decimals; 0.01, 0.02 and 0.05 pt all give 2. Intermediate caps act only on units that are not powers of ten. For 3 decimals with a cap on `cairo-slides`, the error is 1.9·10⁻⁴, 5.0·10⁻⁴, 1.6·10⁻³, 2.9·10⁻³ and 5.0·10⁻³ pt at caps 0.001, 0.005, 0.01, 0.02 and 0.05, raising the decimals of 87%, 87%, 51%, 20% and 0% of the values. That stays within cairo's own 6 decimals, so it is undetectable at every cap.
+- **The finest limit binds only on Chromium** (up to 7 decimals at k = 0.24–1, below C7's step on 100% of its values). Matching in full down to the 10⁻⁹ pt floor changes nothing measurable: error 2.1·10⁻⁸ vs 2.1·10⁻⁶ pt, leaker score 1.000000 both, 0% above the maximum both. Neither histogram resembles Chromium's (56% whole numbers): the copies have 5 decimals (C7) or 7 decimals (full match) on 90% of their operands. Matching in full would give up two of C7's three decades above the key-recovery floor for no gain.
+
 ## Exposure: how predictable real layouts are
 
 `evaluation/exposure.py` (2026-10-12; no keys, no engine) measures, for each corpus document, how many Signal values an attacker could predict without any key, and so restore by snapping a copy (TODO.md, "Resist rounding to round originals without visible cost"). It also measures how many decimals the producer wrote against what the client writes after decryption (TODO.md, "The protection is still detectable from the content streams").
@@ -331,6 +374,7 @@ The scheme's hardness assumptions at production parameters, with the lattice est
 uv run python evaluation/run.py       # X1–X6, ~20 min at production parameters
 uv run python evaluation/run.py --only X7   # the calibration, ~35–50 min (keys kept in build/evaluation/X7-store)
 uv run python evaluation/run.py --only X8   # coalitions near c*/4 and c*, ~15 min
+uv run python evaluation/run.py --only X10  # written precision on the corpus and PIC.pdf, ~15 min (users kept in build/evaluation/X10-store)
 uv run python evaluation/scale.py     # manual: 5,000 users, ~10 GB of keys, deleted afterwards
 uv run python evaluation/figures.py   # regenerates docs/evaluation/*.png
 # security estimate (SageMath in Docker; see evaluation/security_estimate.py)

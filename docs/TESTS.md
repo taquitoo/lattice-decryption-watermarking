@@ -43,7 +43,7 @@ Each C++ executable prints `[PASS]` or `[FAIL]` and the message for every check,
 - **Every push** (`lint.yml`): `pre-commit run --all-files` (clang-format, ruff, ruff-format, whitespace, YAML).
 - **Every push that touches more than `docs/**` and `*.md`** (`ci.yml`, in the dev container, `scripts/ci.sh fast`): `uv run pytest -q` (fast tier), the CMake build (tests and `end_to_end`), `ctest -L fast`.
 - **Nightly**, 03:00 UTC, only when `main` moved (`nightly.yml`, `scripts/ci.sh nightly`): `uv run pytest -q -m slow`, `ctest -L slow`, `evaluation/run.py --quick`, `scripts/coverage.py`.
-- **By hand only:** the full evaluation (X1–X8), `evaluation/scale.py`, the lattice estimator, corpus regeneration. `engine/examples/end_to_end.cpp` is built by CI but not run by any test.
+- **By hand only:** the full evaluation (X1–X8, X10), `evaluation/scale.py`, the lattice estimator, corpus regeneration. `engine/examples/end_to_end.cpp` is built by CI but not run by any test.
 
 ### The statistical rule (F9)
 

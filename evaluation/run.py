@@ -5,13 +5,15 @@
     uv run python evaluation/run.py --only X2 X3    # selected experiments
     uv run python evaluation/run.py --only X7       # the calibration (~45 min)
     uv run python evaluation/run.py --only X8       # coalition bounds (~30 min)
+    uv run python evaluation/run.py --only X10      # written precision (~15 min)
     uv run python evaluation/figures.py             # figures from the results
 
 Results go to build/evaluation/<experiment>.json. The default run takes about
 20 minutes, mostly the 306 user keys (~0.75 s each at N = 2^15) and X2's three
 datasets. X7 keeps its 1,000 users in build/evaluation/X7-store between runs.
-X7 and X8 run only when named (X8 is in the default --quick run, so the
-nightly smoke test covers it).
+X7, X8 and X10 run only when named (X8 and X10 are in the default --quick
+run, so the nightly smoke test covers them). X10 keeps its 20 users in
+build/evaluation/X10-store.
 """
 
 from __future__ import annotations
@@ -61,6 +63,9 @@ FULL = {
         "users": 200,
         "records": 100,
     },
+    # Not in the default run (about 15 minutes): run with --only X10.
+    # Documents with M < 500 get small_records records
+    "X10": {"users": 20, "records": 6, "small_records": 15},
 }
 QUICK = {
     "X1": {"Ms": [64, 1024], "innocents": 5, "records": 1},
@@ -77,8 +82,14 @@ QUICK = {
         "records": 2,
         "min_innocents": 4,
     },
+    "X10": {
+        "users": 4,
+        "records": 1,
+        "small_records": 1,
+        "documents": ["cairo-slides", "writer-report", "scan"],
+    },
 }
-DEFAULT = [x for x in FULL if x not in ("X7", "X8")]
+DEFAULT = [x for x in FULL if x not in ("X7", "X8", "X10")]
 QUICK_DEFAULT = [x for x in FULL if x != "X7"]
 
 
@@ -121,6 +132,14 @@ def main() -> None:
         save("X7" + suffix, experiments.calibration(store, **sizes["X7"]))
     if "X8" in args.only:
         save("X8" + suffix, experiments.coalition_bounds(pop, **sizes["X8"]))
+    if "X10" in args.only:
+        # The full run keeps its 20 users in build/evaluation/X10-store
+        store = RESULTS / ("X10-store" + suffix)
+        if args.quick:
+            shutil.rmtree(store, ignore_errors=True)
+        save("X10" + suffix, experiments.written_precision(store, **sizes["X10"]))
+        if args.quick:
+            shutil.rmtree(store, ignore_errors=True)
     log(f"total {time.time() - start:.0f} s")
 
 

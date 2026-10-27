@@ -389,6 +389,214 @@ def member_tail_figure(data: dict, out: Path | None = None) -> None:
     plt.close(fig)
 
 
+def _precision_mean(rows, doc, rule, field):
+    vals = [
+        r[field]
+        for r in rows
+        if r["document"] == doc and r["rule"] == rule and r.get(field) is not None
+    ]
+    return statistics.fmean(vals) if vals else None
+
+
+def _precision_ratio(rows, doc, rule, field):
+    """Mean over records of field(rule) / field(R0), the client's copy."""
+    base = {
+        r["record"]: r[field]
+        for r in rows
+        if r["document"] == doc and r["rule"] == "R0" and r.get(field)
+    }
+    vals = [
+        r[field] / base[r["record"]]
+        for r in rows
+        if r["document"] == doc
+        and r["rule"] == rule
+        and r.get(field) is not None
+        and r["record"] in base
+    ]
+    return statistics.fmean(vals) if vals else None
+
+
+# X10: documents drawn in color (the others are muted gray)
+PRECISION_HIGHLIGHT = {
+    "cairo-slides": SERIES[0],  # large units k = 8-40
+    "reportlab-integer": SERIES[1],  # whole numbers: the cap decides
+    "PIC": SERIES[2],
+}
+
+
+def _precision_line(ax, x, y, doc, **kw):
+    color = PRECISION_HIGHLIGHT.get(doc, MUTED)
+    main = doc in PRECISION_HIGHLIGHT
+    ax.plot(
+        x,
+        y,
+        marker="o",
+        color=color,
+        lw=2 if main else 1,
+        markersize=5 if main else 3,
+        label=doc if main else None,
+        zorder=3 if main else 2,
+        **kw,
+    )
+
+
+def precision() -> None:
+    """X10: added error, leaker score and detectability by written-precision
+    rule (R0-R4), one line per document."""
+    data = load("X10")
+    rows = data["rows"]
+    docs = [d for d in data["documents"] if d != "scan"]  # 2 values
+    rules = ["R0", "R1", "R2", "R3", "R4"]
+    sigma = data["sigma_w"]
+
+    fig, axes = plt.subplots(1, 3, figsize=(13, 4.2))
+    ax = axes[0]
+    for doc in docs:
+        y = [_precision_mean(rows, doc, r, "error_rms") for r in rules]
+        _precision_line(ax, rules, y, doc)
+    ax.axhline(0.1 * sigma, color=INK_2, ls="--", lw=1)
+    ax.text(4, 0.1 * sigma * 1.15, "10% of σ_w", color=INK_2, fontsize=8, ha="right")
+    ax.set_yscale("log")
+    ax.set_ylabel("added error, RMS (pt)")
+    ax.set_title("Added error by rule")
+    ax.legend(loc="lower right", fontsize=8)
+
+    ax = axes[1]
+    for doc in docs:
+        y = [_precision_mean(rows, doc, r, "score") for r in rules]
+        _precision_line(ax, rules, y, doc)
+    ax.set_ylabel("leaker's score (absolute domain)")
+    ax.set_title("Leaker's score by rule")
+
+    ax = axes[2]
+    for doc in docs:
+        y = [100 * _precision_mean(rows, doc, r, "above_max") for r in rules]
+        _precision_line(ax, rules, y, doc)
+    ax.set_ylabel("operands with more decimals than the original's max (%)")
+    ax.set_title("Detectability by rule")
+    fig.suptitle(
+        "X10. Written precision: R0 today (C7), R1/R2 3 decimals without/with "
+        "feedback, R3/R4 the document's decimals (per document/operator)",
+        fontsize=9,
+        color=INK_2,
+        x=0.01,
+        ha="left",
+    )
+    fig.tight_layout()
+    fig.savefig(FIGURES / "x10-precision.png", dpi=160)
+    plt.close(fig)
+
+
+def precision_limits() -> None:
+    """X10: the limits of matching. The coarsest step allowed (the cap) swept
+    for R3 (the document's decimals) and for 3 decimals with feedback (D3)."""
+    data = load("X10")
+    rows = data["rows"]
+    docs = [d for d in data["documents"] if d != "scan"]
+    caps = data["caps"]
+    sigma = data["sigma_w"]
+
+    def name(family, cap):
+        if family == "R3" and cap == data["default_cap"]:
+            return "R3"
+        return f"{family} cap {cap:g}"
+
+    fig, axes = plt.subplots(2, 2, figsize=(11, 7.4))
+    panels = [
+        (axes[0][0], "error_rms", "added error, RMS (pt)", "Added error", True),
+        (
+            axes[0][1],
+            "cap_override",
+            "values whose decimals the cap raised (%)",
+            "How often the cap overrides the match",
+            False,
+        ),
+        (
+            axes[1][0],
+            "margin",
+            "leaker's margin, relative to today's copy (R0)",
+            "Leaker's margin (absolute domain)",
+            False,
+        ),
+        (
+            axes[1][1],
+            "above_max",
+            "operands with more decimals than the original's max (%)",
+            "Detectability",
+            False,
+        ),
+    ]
+    for ax, field, ylabel, title, log in panels:
+        for doc in docs:
+            for family, ls in (("R3", "-"), ("D3", ":")):
+                if family == "D3" and doc not in PRECISION_HIGHLIGHT:
+                    continue
+                if field == "cap_override":
+                    y = [
+                        100
+                        * data["documents"][doc]["rules"][name(family, c)][
+                            "cap_override"
+                        ]
+                        for c in caps
+                    ]
+                elif field == "margin":
+                    y = [
+                        _precision_ratio(rows, doc, name(family, c), field)
+                        for c in caps
+                    ]
+                else:
+                    y = [
+                        _precision_mean(rows, doc, name(family, c), field) for c in caps
+                    ]
+                    if field == "above_max":
+                        y = [100 * v for v in y]
+                color = PRECISION_HIGHLIGHT.get(doc, MUTED)
+                main = doc in PRECISION_HIGHLIGHT
+                ax.plot(
+                    caps,
+                    y,
+                    marker="o",
+                    ls=ls,
+                    color=color,
+                    lw=2 if main else 1,
+                    markersize=5 if main else 3,
+                    label=(f"{doc}" if family == "R3" else f"{doc}, 3 decimals")
+                    if main
+                    else None,
+                    zorder=3 if main else 2,
+                )
+        if field == "error_rms":
+            ax.plot(
+                caps,
+                [c / 12**0.5 for c in caps],
+                color=INK_2,
+                ls="--",
+                lw=1,
+                label="cap / √12",
+            )
+            ax.axhline(0.1 * sigma, color=INK_2, ls="-.", lw=1, label="10% of σ_w")
+        ax.set_xscale("log")
+        if log:
+            ax.set_yscale("log")
+        ax.set_xlabel("coarsest step allowed, the cap (pt)")
+        ax.set_ylabel(ylabel)
+        ax.set_title(title)
+    # The detectability panel's middle is empty for every document
+    handles, labels = axes[0][0].get_legend_handles_labels()
+    axes[1][1].legend(handles, labels, loc="center right", fontsize=7)
+    fig.suptitle(
+        "X10. Limits of matching: solid = the document's decimals (R3), dotted = "
+        "3 decimals; gray = other documents",
+        fontsize=9,
+        color=INK_2,
+        x=0.01,
+        ha="left",
+    )
+    fig.tight_layout()
+    fig.savefig(FIGURES / "x10-limits.png", dpi=160)
+    plt.close(fig)
+
+
 def main() -> None:
     FIGURES.mkdir(parents=True, exist_ok=True)
     separation()
@@ -399,6 +607,9 @@ def main() -> None:
         calibration()
     if (RESULTS / "X8.json").is_file():  # nor is X8
         coalition_bounds()
+    if (RESULTS / "X10.json").is_file():  # nor is X10
+        precision()
+        precision_limits()
     print(f"figures in {FIGURES}")
 
 
