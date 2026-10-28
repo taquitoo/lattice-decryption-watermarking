@@ -6,14 +6,15 @@
     uv run python evaluation/run.py --only X7       # the calibration (~45 min)
     uv run python evaluation/run.py --only X8       # coalition bounds (~30 min)
     uv run python evaluation/run.py --only X10      # written precision (~15 min)
+    uv run python evaluation/run.py --only X11      # blind snapping (~35 min)
     uv run python evaluation/figures.py             # figures from the results
 
 Results go to build/evaluation/<experiment>.json. The default run takes about
 20 minutes, mostly the 306 user keys (~0.75 s each at N = 2^15) and X2's three
 datasets. X7 keeps its 1,000 users in build/evaluation/X7-store between runs.
-X7, X8 and X10 run only when named (X8 and X10 are in the default --quick
-run, so the nightly smoke test covers them). X10 keeps its 20 users in
-build/evaluation/X10-store.
+X7, X8, X10 and X11 run only when named (X8, X10 and X11 are in the default
+--quick run, so the nightly smoke test covers them). X10 and X11 keep their
+20 users in build/evaluation/X10-store and X11-store.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ldw_engine import Engine  # noqa: E402
 
 import experiments  # noqa: E402
+import snapping  # noqa: E402
 from common import RESULTS, Population, log, save  # noqa: E402
 
 FULL = {
@@ -66,6 +68,9 @@ FULL = {
     # Not in the default run (about 15 minutes): run with --only X10.
     # Documents with M < 500 get small_records records
     "X10": {"users": 20, "records": 6, "small_records": 15},
+    # Not in the default run: run with --only X11. Documents with M < 500
+    # get small_records records
+    "X11": {"users": 20, "records": 3, "small_records": 5},
 }
 QUICK = {
     "X1": {"Ms": [64, 1024], "innocents": 5, "records": 1},
@@ -88,8 +93,15 @@ QUICK = {
         "small_records": 1,
         "documents": ["cairo-slides", "writer-report", "scan"],
     },
+    "X11": {
+        "users": 4,
+        "records": 1,
+        "small_records": 1,
+        "documents": ["cairo-slides", "writer-report"],
+        "attacks": "quick",
+    },
 }
-DEFAULT = [x for x in FULL if x not in ("X7", "X8", "X10")]
+DEFAULT = [x for x in FULL if x not in ("X7", "X8", "X10", "X11")]
 QUICK_DEFAULT = [x for x in FULL if x != "X7"]
 
 
@@ -138,6 +150,14 @@ def main() -> None:
         if args.quick:
             shutil.rmtree(store, ignore_errors=True)
         save("X10" + suffix, experiments.written_precision(store, **sizes["X10"]))
+        if args.quick:
+            shutil.rmtree(store, ignore_errors=True)
+    if "X11" in args.only:
+        # The full run keeps its 20 users in build/evaluation/X11-store
+        store = RESULTS / ("X11-store" + suffix)
+        if args.quick:
+            shutil.rmtree(store, ignore_errors=True)
+        save("X11" + suffix, snapping.snapping(store, **sizes["X11"]))
         if args.quick:
             shutil.rmtree(store, ignore_errors=True)
     log(f"total {time.time() - start:.0f} s")

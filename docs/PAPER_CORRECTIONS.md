@@ -529,18 +529,24 @@ and no tracer can identify its source. The per-trace threshold of
 Section~6.3 still bounds false accusations by $\epsilon$ for such a leak (it
 holds for any residual, also one that changes only a few coordinates), and
 the tracer reports when a leak is too small or too noisy for any user to be
-accused. Perturbations that keep
-the document's appearance but move every coordinate by more than
-$\delta^{*}$ (Eq.~9) visibly damage the layout, except where the original
-coordinates are predictable (Section~6.2), which is the scheme's main
-limitation. Resisting re-typesetting would require identifying information in
+accused. Perturbations that keep the document's appearance but move every coordinate
+by more than $\delta^{*}$ (Eq.~9) visibly damage the layout. Predictable
+coordinates are the exception and the scheme's main limitation: a leaker who
+knows the scheme can, from their own copy alone, snap aligned line starts,
+constant line steps, round numbers and zeros back to the regular values they
+evidently had, and this both removes the watermark from them and adds
+coherent noise that the reader does not see. On documents of a few hundred
+coordinates, or whose coordinates are integers, this defeats tracing at a
+displacement of one to two watermark standard deviations; long
+documents with fine-grained positions resist it.
+Resisting re-typesetting would require identifying information in
 the content itself (e.g.\ user-specific textual variants), which reintroduces
 discrete fingerprinting codes and their collusion bounds.
 ```
 
 **Why:** States what the guarantee covers (no false accusation for leaks derived from copies, as in the model of Section 6.3, and for independently re-set layouts) and what it cannot cover (leaks not derived from a copy), so readers do not take "nobody accused" for "nobody leaked". Partial re-typesetting degrades gracefully: the kept coordinates still carry the watermark.
 
-**Evidence:** DECISIONS.md A15; EVALUATION.md X2 (independent noise beyond δ\*; the innocent spread narrows as noise grows), X5–X6 (predictable originals); TODO.md, "Report leaks that are not derived from a watermarked copy".
+**Evidence:** DECISIONS.md A15; EVALUATION.md X2 (independent noise beyond δ\*; the innocent spread narrows as noise grows), X5–X6 (predictable originals), X11 (blind snapping from the leaker's own copy); TODO.md, "Report leaks that are not derived from a watermarked copy".
 
 ## 28. §2.5, Trapdoors: the instantiation used [Error]
 

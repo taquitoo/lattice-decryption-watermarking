@@ -611,6 +611,10 @@ def main() -> None:
     if (RESULTS / "X10.json").is_file():  # nor is X10
         precision()
         precision_limits()
+    if (RESULTS / "X11.json").is_file():  # nor is X11
+        import snapping
+
+        snapping.figures(plt, SERIES, INK_2, MUTED, FIGURES, load("X11"))
     print(f"figures in {FIGURES}")
 
 
