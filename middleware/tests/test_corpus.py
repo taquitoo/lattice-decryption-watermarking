@@ -13,13 +13,23 @@ import pymupdf
 import pytest
 
 from ldw import decrypt_document, encrypt_document, signal, trace_document
-from stat_bounds import CHECK_FAILURE
+from stat_bounds import CHECK_FAILURE, leaker_score_band
 
 CORPUS = Path(__file__).resolve().parents[2] / "corpus"
 MANIFEST = json.loads((CORPUS / "manifest.json").read_text())
 DOCUMENTS = MANIFEST["documents"]
 # Documents with enough layout values to trace (the scan has only 2)
 WATERMARKED = [n for n, d in DOCUMENTS.items() if d["signal_count"] > 50]
+# Documents with a class whose decimals the clamps of C7 change: whole
+# numbers get at least a 0.001 pt step (ReportLab, the scan, XeTeX's and
+# Ghostscript's cm), Chromium's 7 decimals at most the C7 step
+CLAMPED = {
+    "reportlab-integer",
+    "scan",
+    "gs-redistilled",
+    "chromium-page",
+    "xelatex-cjk",
+}
 # Documents of several ciphertext blocks take seconds each: slow tier (F8)
 SLOW = {n for n, d in DOCUMENTS.items() if d["blocks"] > 1}
 
@@ -103,6 +113,47 @@ def test_split_and_inject_restore_the_syntax(name):
     assert _text(restored) == _text(data)
 
 
+@pytest.mark.parametrize("name", _tiered(list(DOCUMENTS)))
+def test_copies_follow_the_originals_decimals_per_class(name):
+    """C7 on real producers: per operator class, a copy writes no more
+    decimals than the original, except where the clamps act: a class the
+    original writes too coarsely for a 0.001 pt step (ReportLab's and the
+    scan's whole numbers, Ghostscript's whole-number cm at k < 1) gets just
+    enough decimals for that step, and one written finer than the C7 step
+    (Chromium's 7 decimals) gets the C7 step. Every position is within half
+    its step of the decrypted one (error feedback). A seeded stand-in
+    watermark of sigma_w = 0.05 pt replaces the engine (deterministic)."""
+    import random
+
+    data = _pdf(name)
+    syntax, manifest, values = signal.split(data)
+    original = signal.class_decimals(signal.signal_values(data))
+    assert manifest["decimals"] == original == DOCUMENTS[name]["decimals"]
+    rng = random.Random(3)
+    noisy = [v + rng.gauss(0, 0.05) for v in values]
+    copy = signal.inject(syntax, manifest, noisy)
+    written = signal.signal_values(copy)
+    points = [
+        x + float(manifest["offsets"].get(str(i), 0)) for i, x in enumerate(noisy)
+    ]
+    clamped = set()
+    for v in written:
+        c = signal.operator_class(v.operator)
+        d = signal.matched_decimals(v.k, original[c])
+        assert signal.written_decimals(v.written) <= d
+        assert abs(v.point - points[v.index]) <= v.k * 10.0**-d / 2 + 1e-9
+        if d != original[c]:
+            clamped.add(c)
+            # Only a clamp moves the decimals away from the original's
+            step = v.k * 10.0 ** -original[c]
+            assert step > signal.MAX_WRITE_STEP or d == signal.decimals_for(v.k)
+    copied = signal.class_decimals(written)
+    for c, d in copied.items():
+        if c not in clamped:
+            assert d <= original[c], c
+    assert bool(clamped) == (name in CLAMPED), clamped
+
+
 @pytest.mark.parametrize("name", _tiered(WATERMARKED))
 def test_a_leaked_copy_is_traced_to_its_user(store, name):
     data = _pdf(name)
@@ -110,12 +161,14 @@ def test_a_leaked_copy_is_traced_to_its_user(store, name):
     copy = decrypt_document(payload, store.credentials()["bob"])
     assert _text(copy) == _text(data)
     # An innocent user is accused with probability at most epsilon (A15, F9).
-    # The leaker scores 1 + delta, where delta comes from the C7 write step
-    # (1e-6 pt; e_sys alone gives ~1e-8): |delta| is ~6e-7 on lualatex-a0, so
-    # |delta| < 1e-4 holds with a margin of over 100 of its std. Bob is then
-    # accused exactly when a threshold is below 1, which is checked outside a
-    # guard band of 1e-4 around 1: a threshold landing in the band (tau's
-    # density near 1 is about 1 for lualatex-a0, M = 56, so ~2e-4 of runs) is
+    # The leaker scores 1 + delta, where delta comes from the written
+    # rounding (C7): every step is at most MAX_WRITE_STEP, and |delta| <
+    # band = leaker_score_band(M, MAX_WRITE_STEP) fails with probability below
+    # 1e-7 (stat_bounds; measured: |delta| up to 1.7e-3 on xelatex-cjk, M =
+    # 82, inside its band of 4.9e-3). Bob is then accused exactly when a
+    # threshold is below 1, which is checked outside the guard band around 1:
+    # a threshold landing in the band (tau's density near 1 is about 1 for
+    # lualatex-a0, M = 56, so ~1% of runs there, far less for larger M) is
     # simply not checked, and the identity can no longer fail by chance.
     # Every document with at least 200 values must be traceable (there tau is
     # about 6.1 sqrt(1.125 / M) < 0.46, and D's relative std, about
@@ -123,7 +176,7 @@ def test_a_leaked_copy_is_traced_to_its_user(store, name):
     result = trace_document(store, copy, epsilon=CHECK_FAILURE)
     assert result.doc_id == payload.doc_id.hex
     assert set(result.accused) <= {"bob"}
-    band = 1e-4
+    band = leaker_score_band(DOCUMENTS[name]["signal_count"], signal.MAX_WRITE_STEP)
     assert abs(result.scores["bob"] - 1) < band
     thresholds = [result.threshold]
     if result.operand_threshold is not None:
@@ -141,7 +194,7 @@ def test_large_operand_units_shift_by_points_not_units(store):
     """cairo-slides sets the font size in Tm, so its Td operands are in units
     of 8-40 pt. Normalized by k (C2), they move by sigma_w in points like the
     values in unscaled spaces, not k times more, and each is written with
-    the decimals of its unit (C7)."""
+    at most the C7 decimals of its unit."""
     data = _pdf("cairo-slides")
     payload = encrypt_document(store, data, "cairo-slides.pdf")
     copy = decrypt_document(payload, store.credentials()["carol"])

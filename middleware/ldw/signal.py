@@ -24,6 +24,16 @@ independent noise to every position, and the client writes back differences.
 Range (C3): values with |p| > OFFSET_STEP get a coarse offset o, a multiple of
 OFFSET_STEP, kept in the manifest; the Signal carries p - o.
 
+Written precision (C7): split records in the manifest how many decimals the
+original writes in each operator class (Td/TD, Tm, cm), and a copy writes each
+value with that many decimals of its own unit, clamped so that the step k 10^-d
+lies between the C7 step (WRITE_STEP, the finest, a security invariant) and
+MAX_WRITE_STEP (the coarsest). Text-line chains are written with error
+feedback: each difference is taken from the previous position as it will be
+read back, so every position carries a single rounding error. Manifests of
+the previous format (LEGACY_MANIFEST_FORMAT) keep the earlier rule: the C7
+step for every value, no feedback.
+
 Fingerprint (D5): a hash of the traversal's shape (which operand of which
 operator in which stream, with its unit k and its chain link). It is the same
 for the original, the Syntax PDF and every user's copy, and it covers exactly
@@ -43,7 +53,12 @@ from decimal import Decimal
 
 import pikepdf
 
-MANIFEST_FORMAT = 1
+# Signal manifest: {"format", "count", "offsets" (C3), "decimals" (C7)}.
+# Format 2 (2026-10-27) added "decimals", the original's decimals per operator
+# class; format 1 manifests (documents encrypted before) have none and are
+# written with the C7 step and no error feedback, as they were then.
+MANIFEST_FORMAT = 2
+LEGACY_MANIFEST_FORMAT = 1
 # Version of the fingerprint's definition; stored next to each fingerprint
 FINGERPRINT_FORMAT = 1
 OFFSET_STEP = 1024.0
@@ -52,11 +67,18 @@ OFFSET_STEP = 1024.0
 # approximate decryption of the public c_sig, and its coordinates are linear
 # equations in the user key whose only noise is this rounding. Steps below
 # ~1e-9 pt make the key recoverable from enough leaks (TODO.md, "Key leakage").
-# Each value is written with the most decimals whose step k * 10^-d is still
-# >= WRITE_STEP, so steps lie in [WRITE_STEP, 10 * WRITE_STEP).
+# decimals_for(k) gives the most decimals whose step k * 10^-d is still
+# >= WRITE_STEP, so that step lies in [WRITE_STEP, 10 * WRITE_STEP): the
+# finest a copy is ever written with (legacy manifests: every value).
 WRITE_STEP = 1e-6
 # Lower bound the step must never go below (tested)
 MIN_SAFE_STEP = 1e-9
+# The coarsest step a copy is written with, in page points: matching an
+# original that writes fewer decimals (whole numbers) adds decimals until
+# k * 10^-d <= MAX_WRITE_STEP (C7; 0.6% of sigma_w added, EVALUATION.md X10)
+MAX_WRITE_STEP = 1e-3
+# Operator classes whose precision is matched separately (C7)
+OPERATOR_CLASSES = ("Td", "Tm", "cm")
 
 _IDENTITY = (1.0, 0.0, 0.0, 1.0)
 
@@ -272,8 +294,77 @@ def format_operand(x: float, decimals: int) -> Decimal:
     return Decimal("0" if text == "-0" else text)
 
 
+def operator_class(operator: str) -> str:
+    """The class whose precision a copy matches (C7): "Td" for Td and TD,
+    otherwise the operator itself ("Tm" or "cm")."""
+    return "Td" if operator in ("Td", "TD") else operator
+
+
+def written_decimals(written: Decimal | int) -> int:
+    """Decimals of a number as written in the file: the digits after the
+    point, trailing zeros included (pikepdf keeps them); 0 for an integer."""
+    if not isinstance(written, Decimal):
+        return 0
+    return max(0, -written.as_tuple().exponent)
+
+
+def class_decimals(values) -> dict[str, int]:
+    """The most decimals the given SignalValues write, per operator class
+    (only the classes present): what split records in the manifest (C7)."""
+    out: dict[str, int] = {}
+    for v in values:
+        c = operator_class(v.operator)
+        out[c] = max(out.get(c, 0), written_decimals(v.written))
+    return out
+
+
+def matched_decimals(k: float, decimals: int) -> int:
+    """Decimals a copy writes for a value with unit k >= WRITE_STEP in a class
+    whose original writes `decimals` (C7): that many, but at least enough for
+    a step k 10^-d <= MAX_WRITE_STEP and at most decimals_for(k), so the step
+    is never finer than the C7 step."""
+    coarsest = math.ceil(math.log10(k / MAX_WRITE_STEP) - 1e-9)
+    return min(max(decimals, coarsest), decimals_for(k))
+
+
+def _manifest_decimals(manifest: dict) -> dict[str, int] | None:
+    """The manifest's decimals per class, or None for a legacy manifest."""
+    if manifest.get("format") == LEGACY_MANIFEST_FORMAT:
+        return None
+    entries = manifest.get("decimals")
+    if not isinstance(entries, dict):
+        raise ValueError("malformed Signal manifest: decimals must be a mapping")
+    for c, d in entries.items():
+        if c not in OPERATOR_CLASSES:
+            raise ValueError(f"malformed Signal manifest: unknown class {c!r}")
+        if isinstance(d, bool) or not isinstance(d, int) or d < 0:
+            raise ValueError(
+                f"malformed Signal manifest decimals {c!r}: {d!r} is not a "
+                "non-negative integer"
+            )
+    return entries
+
+
+def _slot_decimals(
+    manifest: dict, streams: list[_Stream], slots: list[_Slot]
+) -> list[int] | None:
+    """Each slot's written decimals under the manifest's rule (C7), or None
+    for a legacy manifest (decimals_for(k), without error feedback)."""
+    decimals = _manifest_decimals(manifest)
+    if decimals is None:
+        return None
+    out = []
+    for slot in slots:
+        c = operator_class(str(streams[slot.stream].instructions[slot.instruction][1]))
+        if c not in decimals:
+            raise ValueError(f"malformed Signal manifest: no decimals for {c} values")
+        out.append(matched_decimals(slot.k, decimals[c]))
+    return out
+
+
 def _offsets(manifest: dict, count: int) -> list[float]:
-    if manifest.get("format") != MANIFEST_FORMAT:
+    fmt = manifest.get("format")
+    if isinstance(fmt, bool) or fmt not in (MANIFEST_FORMAT, LEGACY_MANIFEST_FORMAT):
         raise ValueError("unsupported Signal manifest format")
     if manifest.get("count") != count:
         raise ValueError(
@@ -358,8 +449,9 @@ def split(pdf_bytes: bytes):
     """Split a PDF into (syntax_pdf, manifest, signal).
 
     syntax_pdf has every Signal operand replaced by 0; signal is the list of
-    normalized values p - o, and manifest records their count and the coarse
-    offsets o.
+    normalized values p - o, and manifest records their count, the coarse
+    offsets o (C3) and the decimals the original writes per operator class
+    (C7), which every copy is written with.
     """
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
         streams, slots = _walk(pdf)
@@ -370,16 +462,56 @@ def split(pdf_bytes: bytes):
             if o:
                 offsets[str(n)] = o
             signal.append(p - o)
+        decimals = class_decimals(_signal_values(streams, slots))
         for slot in slots:
             _operands(streams, slot)[slot.operand] = 0
         _write_back(pdf, streams)
-        manifest = {"format": MANIFEST_FORMAT, "count": len(slots), "offsets": offsets}
+        manifest = {
+            "format": MANIFEST_FORMAT,
+            "count": len(slots),
+            "offsets": offsets,
+            "decimals": decimals,
+        }
         return _save(pdf), manifest, signal
+
+
+def _encode(
+    slots: list[_Slot], targets: list[float], decimals: list[int] | None
+) -> list[Decimal]:
+    """The operands that write `targets` (page-point positions, chains
+    accumulated as C8 reads them). With per-slot decimals (C7), each chained
+    operand is the difference from the previous position as it will be read
+    back (error feedback), so every position is within half a step of its
+    target at any chain depth. With None (a legacy manifest), each operand is
+    the difference of the targets with decimals_for(k), as before 2026-10-27."""
+    out: list[Decimal] = []
+    read_back: list[float] = []
+    for n, (slot, p) in enumerate(zip(slots, targets)):
+        if decimals is None:
+            base = targets[slot.prev] if slot.prev is not None else 0.0
+            d = decimals_for(slot.k)
+        else:
+            base = read_back[slot.prev] if slot.prev is not None else 0.0
+            d = decimals[n]
+        operand = (p - base) / slot.k
+        # As in rewrite_signal (C10): a non-finite operand would be written
+        # as a token that makes the instruction unreadable, and the value
+        # would silently drop out of the Signal
+        if not math.isfinite(operand):
+            raise ValueError(f"Signal value {n}: {p} is not finite")
+        x = format_operand(operand, d)
+        out.append(x)
+        # The reader's own arithmetic (_positions)
+        prev = read_back[slot.prev] if slot.prev is not None else 0.0
+        read_back.append(float(x) * slot.k + prev)
+    return out
 
 
 def inject(syntax_pdf: bytes, manifest: dict, signal: list[float]) -> bytes:
     """Write decrypted (watermarked) Signal values back into a PDF with the
-    same structure (the Syntax PDF, or another copy of the document)."""
+    same structure (the Syntax PDF, or another copy of the document), with
+    the manifest's written precision and error feedback along text-line
+    chains (C7; a legacy manifest: the C7 step, no feedback)."""
     with pikepdf.open(io.BytesIO(syntax_pdf)) as pdf:
         streams, slots = _walk(pdf)
         offsets = _offsets(manifest, len(slots))
@@ -387,19 +519,13 @@ def inject(syntax_pdf: bytes, manifest: dict, signal: list[float]) -> bytes:
             raise ValueError(
                 f"{len(signal)} Signal values for {len(slots)} layout slots"
             )
+        for n, v in enumerate(signal):
+            if not math.isfinite(v):
+                raise ValueError(f"Signal value {n}: {v} is not finite")
         positions = [p + o for p, o in zip(signal, offsets)]
-        for n, (slot, p) in enumerate(zip(slots, positions)):
-            if slot.prev is not None:
-                p -= positions[slot.prev]
-            operand = p / slot.k
-            # As in rewrite_signal (C10): a non-finite operand would be written
-            # as a token that makes the instruction unreadable, and the value
-            # would silently drop out of the Signal
-            if not math.isfinite(operand):
-                raise ValueError(f"Signal value {n}: {signal[n]} is not finite")
-            _operands(streams, slot)[slot.operand] = format_operand(
-                operand, decimals_for(slot.k)
-            )
+        operands = _encode(slots, positions, _slot_decimals(manifest, streams, slots))
+        for slot, x in zip(slots, operands):
+            _operands(streams, slot)[slot.operand] = x
         _write_back(pdf, streams)
         return _save(pdf)
 
@@ -466,7 +592,9 @@ def signal_values(pdf_bytes: bytes) -> list[SignalValue]:
 
 
 def rewrite_signal(
-    pdf_bytes: bytes, fn: Callable[[SignalValue], float | Decimal | None]
+    pdf_bytes: bytes,
+    fn: Callable[[SignalValue], float | Decimal | None],
+    manifest: dict | None = None,
 ) -> bytes:
     """A copy of the PDF in which each Signal operand is replaced by fn(value).
 
@@ -474,25 +602,51 @@ def rewrite_signal(
     original PDF (all computed before any change, so a text-line chain's
     point does not follow earlier replacements). It returns None to keep the
     operand, a float for a new operand value in the operand's own unit (not
-    page points), written with the C7 step (decimals_for(k)), or a Decimal,
-    written exactly as given. The copy is written as inject writes a
-    decrypted one, so an attack built on this edits a PDF exactly as the
-    client produces it. A Decimal (or a float formatted finer by the caller)
-    can be written finer than the C7 step: this is for tests and attack
-    experiments, never for a copy that will be published (the client writes
-    through inject). A value that is not finite raises ValueError, since the
-    instruction would become unreadable and drop out of the Signal.
+    page points), or a Decimal, written exactly as given.
+
+    How a float is written depends on `manifest` (the document's Signal
+    manifest; C7, C10): with one of the current format, as inject writes a
+    decrypted copy of that document, with the manifest's decimals per
+    operator class and error feedback along text-line chains (each float
+    operand also absorbs the rounding carried from the earlier values of its
+    chain, so every position is within half a step of the one the returned
+    operands describe; a kept or Decimal operand passes the carry on).
+    Without a manifest, or with a legacy one, with decimals_for(k) (the C7
+    step) and no feedback. So an attack built on this edits a PDF exactly as
+    the client writes it. A Decimal (or a float formatted finer by the
+    caller) can be written finer than the C7 step: this is for tests and
+    attack experiments, never for a copy that will be published (the client
+    writes through inject). A value that is not finite raises ValueError,
+    since the instruction would become unreadable and drop out of the Signal.
     """
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
         streams, slots = _walk(pdf)
+        decimals = None
+        if manifest is not None:
+            _offsets(manifest, len(slots))  # format and count
+            decimals = _slot_decimals(manifest, streams, slots)
+        carry: list[float] = []  # intended - read-back position, pt (feedback)
         for slot, v in zip(slots, _signal_values(streams, slots)):
+            before = carry[slot.prev] if slot.prev is not None else 0.0
             x = fn(v)
             if x is None:
+                carry.append(before)
                 continue
-            if not isinstance(x, Decimal):
-                x = format_operand(float(x), decimals_for(slot.k))
-            if not x.is_finite():
-                raise ValueError(f"Signal value {v.index}: {x} is not finite")
+            if isinstance(x, Decimal):
+                if not x.is_finite():
+                    raise ValueError(f"Signal value {v.index}: {x} is not finite")
+                carry.append(before)
+            else:
+                x = float(x)
+                if not math.isfinite(x):
+                    raise ValueError(f"Signal value {v.index}: {x} is not finite")
+                if decimals is None:
+                    x = format_operand(x, decimals_for(slot.k))
+                    carry.append(0.0)
+                else:
+                    intended = x
+                    x = format_operand(intended + before / slot.k, decimals[v.index])
+                    carry.append(before + (intended - float(x)) * slot.k)
             _operands(streams, slot)[slot.operand] = x
         _write_back(pdf, streams)
         return _save(pdf)

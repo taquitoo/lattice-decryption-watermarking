@@ -399,7 +399,8 @@ def _precision_mean(rows, doc, rule, field):
 
 
 def _precision_ratio(rows, doc, rule, field):
-    """Mean over records of field(rule) / field(R0), the client's copy."""
+    """Mean over records of field(rule) / field(R0), the former rule (C7
+    before 2026-10-27)."""
     base = {
         r["record"]: r[field]
         for r in rows
@@ -475,7 +476,7 @@ def precision() -> None:
     ax.set_ylabel("operands with more decimals than the original's max (%)")
     ax.set_title("Detectability by rule")
     fig.suptitle(
-        "X10. Written precision: R0 today (C7), R1/R2 3 decimals without/with "
+        "X10. Written precision: R0 the former C7 step, R1/R2 3 decimals without/with "
         "feedback, R3/R4 the document's decimals (per document/operator)",
         fontsize=9,
         color=INK_2,
@@ -514,7 +515,7 @@ def precision_limits() -> None:
         (
             axes[1][0],
             "margin",
-            "leaker's margin, relative to today's copy (R0)",
+            "leaker's margin, relative to the former rule (R0)",
             "Leaker's margin (absolute domain)",
             False,
         ),

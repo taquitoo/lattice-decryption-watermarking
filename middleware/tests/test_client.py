@@ -178,3 +178,40 @@ def test_a_signed_payload_with_a_corrupt_syntax_fails_authentication(store, payl
     corrupt.sign(store.signing_key)
     with pytest.raises(ValueError, match="Syntax authentication failed"):
         decrypt_document(corrupt, store.credentials()["alice"])
+
+
+def test_documents_encrypted_before_the_precision_change_keep_the_c7_rule(
+    tmp_path, document, monkeypatch
+):
+    """Backward compatibility (C7): a payload and stored document whose
+    Signal manifest has the previous format (1, without decimals) still
+    decrypt, written as then (every value with decimals_for(k), the C7
+    step, no error feedback), and the leaked copy is traced to its user. The
+    old broadcaster is simulated by a split that writes the old manifest."""
+    from ldw import encrypt_document, trace_document
+
+    split = signal.split
+
+    def old_split(pdf_bytes):
+        syntax, manifest, values = split(pdf_bytes)
+        del manifest["decimals"]
+        return syntax, {**manifest, "format": 1}, values
+
+    s = Store.create(tmp_path / "s", SMALL_CONFIG)
+    for user in ("alice", "bob"):
+        s.add_user(user)
+    with monkeypatch.context() as m:
+        m.setattr(signal, "split", old_split)
+        payload = encrypt_document(s, document, "old.pdf")
+    _, _, manifest = s.document(payload.doc_id.hex)
+    assert manifest["format"] == 1 and "decimals" not in manifest
+    copy = decrypt_document(payload, s.credentials()["bob"])
+    written = signal.signal_values(copy)
+    # Whole-number originals: today's rule would write 3 decimals at k = 1
+    assert {signal.written_decimals(v.written) for v in written if v.k == 1} >= {6}
+    assert all(
+        signal.written_decimals(v.written) <= signal.decimals_for(v.k) for v in written
+    )
+    result = trace_document(s, copy, epsilon=1e-7)
+    assert result.accused == ["bob"]
+    assert result.scores["bob"] == pytest.approx(1, abs=1e-4)

@@ -7,7 +7,7 @@
                                            secret key + the signature check key
     STORE/documents/<doc_id>/signal.rec    SignalRecord (e1 per block)
     STORE/documents/<doc_id>/original.bin  original Signal (dithered, C9), f64 LE
-    STORE/documents/<doc_id>/manifest.json Signal manifest (count, offsets)
+    STORE/documents/<doc_id>/manifest.json Signal manifest (count, offsets, decimals)
     STORE/documents/<doc_id>/meta.json     name, count, dither, creation time,
                                            structural fingerprint (D5)
 

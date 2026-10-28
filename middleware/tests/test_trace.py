@@ -17,6 +17,7 @@ from conftest import (
 from stat_bounds import (
     CHECK_FAILURE,
     binomial_bound,
+    leaker_score_band,
     rel_std_of_std,
     slot_kurtosis,
     slot_tail,
@@ -45,10 +46,12 @@ def test_trace_single_leaker(store, copies):
         result = trace_document(store, pdf, epsilon=CHECK_FAILURE)
         assert result.accused == [user]
         assert not result.untraceable
-        # The leaker's residual is its own watermark up to the C7 write step
-        # (1e-6 pt; e_sys / Delta alone gives ~1e-8): the score is 1 to within
-        # ~1e-6 (std 5e-7 over 150 runs), not a statistic
-        assert result.scores[user] == pytest.approx(1, abs=1e-3)
+        # The leaker's residual is its own watermark up to the written
+        # rounding (C7: a step of at most 0.001 pt; e_sys / Delta alone gives
+        # ~1e-8): the score is 1 within leaker_score_band (1.4e-3 at M = 1,224;
+        # false failure below 1e-7)
+        band = leaker_score_band(len(signal.read(pdf).positions), signal.MAX_WRITE_STEP)
+        assert result.scores[user] == pytest.approx(1, abs=band)
 
 
 def test_trace_averaging_coalition(store, payload, copies):

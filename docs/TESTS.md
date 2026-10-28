@@ -12,10 +12,10 @@ References in the tables are to `docs/DECISIONS.md` (A1, C7, …), `docs/THREAT_
 |---|---|---|---|---|
 | C++ engine tests | `engine/tests/test_*.cpp` | CTest | the scheme, tracing, serialization and configuration, white-box where useful | 6 executables, 141 checks |
 | Python engine tests | `engine/python/tests/` | pytest | the `ldw_engine` bindings: objects, bytes, parameter checks, errors; a large threshold calibration | 2 files, 24 functions, 55 collected tests |
-| Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, and the statistics helpers | 10 files, 142 functions, 206 collected tests |
-| Corpus checks | `middleware/tests/test_corpus.py` with `corpus/` | pytest | nine real PDFs pinned by `corpus/manifest.json` and run through the whole pipeline | part of the middleware tests (29 collected tests) |
+| Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, and the statistics helpers | 10 files, 155 functions, 234 collected tests |
+| Corpus checks | `middleware/tests/test_corpus.py` with `corpus/` | pytest | nine real PDFs pinned by `corpus/manifest.json` and run through the whole pipeline | part of the middleware tests (38 collected tests) |
 
-In total: 141 C++ checks and 166 Python test functions (261 collected tests once parametrized: 251 in the fast tier, 10 in the slow one).
+In total: 141 C++ checks and 179 Python test functions (289 collected tests once parametrized: 278 in the fast tier, 11 in the slow one).
 
 The rules behind the layout are DECISIONS.md F6 (module tests: one executable or file per module, shared helpers in one place, no monolith), F7 (the corpus), F8 (tiers), F9 (statistical bounds), F10 (coverage), F11 (CI) and F12 (development logs: the reasoning behind many of the bounds below is in `docs/dev-logs/`).
 
@@ -51,7 +51,7 @@ OpenFHE's randomness cannot be seeded, so keys, encryptions and watermarks diffe
 
 - Sample standard deviations and their ratios get exact χ² and F quantile windows at 5·10⁻⁸ per side (`ChiSquareStdWindow`, `FStdWindow`), or the delta-method spread √((κ − 1)/(4n)) where that is accurate enough. Where the same users are scored in several records, the dependence through their shared offsets is accounted for with an effective number of degrees of freedom or with disjoint slots.
 - A watermark slot is Gaussian given e1 with a χ²₂ℓ/(2ℓ) variance factor, so its kurtosis is 3(1 + 1/ℓ) and its tails are heavier than a Gaussian's; maxima use `max_abs_bound` / `SlotTail`, not a fixed multiple of σ.
-- An "only the leaker is accused" check passes ε = 10⁻⁷ to the per-trace threshold (A15): an innocent user is accused with probability at most ε, which is then the check's false-failure probability. The leaker scores 1 (up to e_sys/Δ and the C7 write step), far above it.
+- An "only the leaker is accused" check passes ε = 10⁻⁷ to the per-trace threshold (A15): an innocent user is accused with probability at most ε, which is then the check's false-failure probability. The leaker scores 1 (up to e_sys/Δ and the written rounding of C7, at most `leaker_score_band`), far above it.
 - **The test rings are calibrated like production** (F9 revision of 2026-10-23): N = 2048 with Δ = 1.815e12 (`kSmallScale` in `test_util.hpp`, `SMALL_CONFIG` in `middleware/tests/conftest.py` and `engine/python/tests/test_bindings.py`), so σ_w = 0.05 pt. A key-path slot misrounds (|w| > 0.5) with probability 2.5·10⁻¹², so no test needs a separate high-Δ engine. σ-dependent bounds are derived at 0.05.
 - Seeded simulations (the C++ coordinates from `std::mt19937_64(42)`, `random.Random(n)` in Python, the byte-flip fuzz) are deterministic and need no bound.
 
@@ -69,7 +69,7 @@ The tables classify each check:
 
 - **`engine/tests/test_util.hpp`**: `Check` and `Finish` (one line per check, exit code), `ThrowsInvalid`, vector helpers (`Dot`, `MaxAbs`, `Sub`), `Centered(poly)` (coefficients centred mod q, for white-box checks), `PeakRssKb`/`CurrentRssKb` (memory checks), `Sci`, and the statistics: `kCheckFailure` = 10⁻⁷, `TwoSidedZ`, `RelStdOfSampleStd`, `UpperGammaQ`, `IncompleteBeta`, `InvertCdf`, `ChiSquareStdWindow`, `FStdWindow`, `SlotKurtosis`, `SlotTail`; `SmallConfig()` (N = 2048, Δ = `kSmallScale`).
 - **`middleware/tests/conftest.py`**: `SMALL_CONFIG`, `USERS` (alice, bob, carol, dave); PDF builders `make_pdf` (pages, Form XObjects, `/UserUnit`) and `text_document` (default 12 pages × 50 lines: 1,224 Signal values in two blocks at N = 2048, integer coordinates, one scaled text space per page); `word_origins` (PyMuPDF word positions); module-scoped fixtures `store` (four users), `document`, `payload` and `copies` (each user's copy decrypted from the serialized payload), so each test file gets its own store; attack and edit helpers `round_operands`, `resave_stripped`, `insert_noop`, `uncompressed`.
-- **`middleware/tests/stat_bounds.py`**: `CHECK_FAILURE`, `two_sided_z`, `Z`, `rel_std_of_std`, `slot_kurtosis`, `slot_tail`, `max_abs_bound`, `binomial_bound`; tested in `test_stat_bounds.py`.
+- **`middleware/tests/stat_bounds.py`**: `CHECK_FAILURE`, `two_sided_z`, `Z`, `rel_std_of_std`, `slot_kurtosis`, `slot_tail`, `max_abs_bound`, `leaker_score_band`, `binomial_bound`; tested in `test_stat_bounds.py`.
 - **`engine/python/tests/test_bindings.py`** has its own module fixtures: `keys` (an engine, its keys and three users), `signal` (2,500 values in three blocks), `own_objects` and `foreign` (one object of each kind from this engine and from a base-2^11 engine).
 
 ---
@@ -327,7 +327,7 @@ Calibration of the accusation threshold over about 10⁴ innocent scores (G3, A1
 
 ## Middleware tests (`middleware/tests/`)
 
-### `test_signal.py` (fast, 46 functions, 62 collected)
+### `test_signal.py` (fast, 56 functions, 79 collected)
 
 The Signal/Syntax split (`ldw.signal`, C1–C10, D5): which values are Signal, their units, chains, offsets, written precision, the fingerprint and the public read/rewrite API. Synthetic PDFs from `make_pdf`/`text_document`; no store. `assert_round_trip` checks that the Syntax has zeros, and that injecting the original Signal restores every word position (10⁻⁴ pt) and the extracted values.
 
@@ -350,7 +350,13 @@ The Signal/Syntax split (`ldw.signal`, C1–C10, D5): which values are Signal, t
 | `test_fingerprint_survives_resaving_without_metadata` | a re-saved, linearized copy without metadata keeps the fingerprint | exact | fast | D5 |
 | `test_fingerprint_ignores_an_inserted_noop` | an inserted `q Q` changes neither the fingerprint nor the extracted values | exact | fast | D5 |
 | `test_structure_mismatch_is_rejected` | extracting with another document's manifest, and injecting too few values, raise `ValueError` | error path | fast | C6 |
-| `test_written_precision_is_a_fixed_step_in_points` | for units 0.01, 1 and 12 every written step is in [WRITE_STEP, 10·WRITE_STEP) and WRITE_STEP ≥ MIN_SAFE_STEP | exact | fast | C7, TM 4 |
+| `test_legacy_manifests_keep_the_fixed_c7_step_in_points` | with a format-1 manifest (documents from before 2026-10-27), for units 0.01, 1 and 12 every written step is in [WRITE_STEP, 10·WRITE_STEP), WRITE_STEP ≥ MIN_SAFE_STEP, and each `Td` is the rounded difference of the targets (no feedback), as before | exact | fast | C7, TM 4 |
+| `test_split_records_the_decimals_of_each_operator_class` | the manifest's `decimals` are the original's maximum per class (`Td` with `TD`, `Tm`, `cm`; trailing zeros count, integers have none), only for the classes present; `class_decimals`, `written_decimals`, `operator_class` | exact | fast | C7 |
+| `test_copies_write_the_decimals_of_each_class` | with every class at 3 decimals (k = 1), a copy writes at most 3 per value and exactly the original's maximum per class | exact (seeded) | fast | C7 |
+| `test_a_whole_number_class_is_written_at_the_coarsest_step` | whole-number classes get the fewest decimals with a step ≤ 0.001 pt: 3 at k = 1, 2 at k = 0.1, 5 at k = 12 | exact (seeded) | fast | C7 |
+| `test_many_decimals_are_clamped_to_the_c7_step` | classes with 7 and 9 decimals are written with `decimals_for(k)` (6 at k = 1, 5 at k = 0.25), never a step below WRITE_STEP | exact (seeded) | fast | C7, TM 4 |
+| `test_matched_decimals_sweep` | for k from 10⁻⁵ to 10⁴ and D from 0 to 13, the step lies in [the C7 step, 0.001 pt] and d = D whenever D's step does | exact | fast | C7, TM 4 |
+| `test_error_feedback_keeps_every_position_within_half_a_step` | along a 300-line chain at 3 decimals, every position is within 0.0005 pt of its target; rounding the differences without feedback drifts beyond 0.002 pt | exact (seeded) | fast | C7, C8 |
 | `test_format_keeps_integer_digits` | `format_operand` cases (integers, negative zero, trailing zeros, rounding) | exact | fast | C7 |
 | `test_unreadable_instructions_are_skipped` | an unmatched `Q`, malformed `cm`/`Td`, a `Td` with k below the write step and an inline image stay in the Syntax, written back unchanged | exact | fast | C6, C7 |
 | `test_operands_are_written_exactly` | operands below 10⁻⁶ or beyond 15 significant digits keep their digits (pikepdf's own encoding rounds them); a k = 40 value gets 7 decimals | exact | fast | C7 |
@@ -359,7 +365,7 @@ The Signal/Syntax split (`ldw.signal`, C1–C10, D5): which values are Signal, t
 | `test_malformed_manifests_are_rejected` | undecodable, non-JSON and non-object manifests, and an unknown format, raise named `ValueError`s | error path | fast | C6 |
 | `test_signal_values_describe_each_value` | `signal_values` gives index, operator, operand position, k, chain link, the written `Decimal` (trailing zeros kept), value and point | exact | fast | C10 |
 | `test_rewrite_signal_with_none_keeps_the_signal` | `fn` returning None leaves every operand's text and the fingerprint | exact | fast | C10 |
-| `test_rewrite_signal_writes_a_float_with_the_c7_step` | a float is written with `decimals_for(k)` decimals | exact | fast | C7, C10 |
+| `test_rewrite_signal_writes_a_float_with_the_c7_step` | without a manifest, a float is written with `decimals_for(k)` decimals | exact | fast | C7, C10 |
 | `test_rewrite_signal_writes_a_decimal_exactly` | a `Decimal` is written as given | exact | fast | C10 |
 | `test_rewrite_signal_changes_only_the_values_fn_replaces` | `fn` sees the original values; only the replaced operand changes, and the later points of its chain move | exact | fast | C8, C10 |
 | `test_rewrite_signal_rejects_values_that_are_not_finite` | NaN and infinities (float and `Decimal`) raise, naming the value's index | error path | fast | C10, A25 |
@@ -371,12 +377,16 @@ The Signal/Syntax split (`ldw.signal`, C1–C10, D5): which values are Signal, t
 | `test_every_chain_reset_operator` | `BT`, `Tm`, `cm`, `q` and `Q` each start a new chain; `chains`, `signal_values` and `read` agree | exact | fast | C8 |
 | `test_coarse_offsets_leave_at_most_half_a_step` | after the offset every value is within ±512 pt | exact | fast | C3 |
 | `test_written_precision_constants_and_sweep` | WRITE_STEP = 10⁻⁶, MIN_SAFE_STEP = 10⁻⁹; for k from 10⁻⁵ to 10⁴ the step is in range; fixed-point text, never an exponent | exact | fast | C7, TM 4 |
-| `test_inject_writes_the_c7_rounding_of_each_value` | each written operand is `format_operand(p/k, decimals_for(k))` of the chain difference, never the raw double | exact | fast | C7, C8 |
+| `test_inject_writes_the_matched_rounding_of_each_value` | each written operand is `format_operand` of the difference from the previous read-back position with `matched_decimals(k, D)` (3, 4 and 5 decimals at k = 1, 2, 24 for classes with 1, 0 and 2), never the raw double; each position within half a step | exact | fast | C7, C8 |
 | `test_signal_values_are_immutable` | `SignalValue` is frozen | exact | fast | C10 |
 | `test_rewrite_signal_writes_like_inject` | rewriting a decrypted copy with its own values gives identical content streams | exact | fast | C10 |
+| `test_rewrite_signal_with_a_manifest_writes_like_inject` | with the manifest, rewriting with None or the copy's own values changes nothing; shifted floats get the matched decimals and land within half a step of the intended positions (error feedback); without a manifest or with a legacy one, `decimals_for(k)` and no feedback | exact | fast | C7, C10 |
+| `test_rewrite_signal_checks_the_manifest` | a manifest of another count, or without the document's classes, raises | error path | fast | C7, C10 |
+| `test_malformed_decimals_raise_value_error` (8 cases: missing, a list, negative, float, string, boolean, a missing class, an unknown class) | `inject` and `rewrite_signal` raise "malformed Signal manifest", never fall back to another rule | error path | fast | C7 |
+| `test_both_manifest_formats_are_read_and_others_rejected` | `extract` reads formats 1 and 2 alike; formats 0, 3, None, "2" and true are refused | error path | fast | C7, D4 |
 | `test_no_private_signal_name_is_used_outside_signal_py` | no file in `middleware/`, `evaluation/`, `corpus/` or `scripts/` uses a private `signal._*` name (the pattern is checked against probes first) | exact | fast | C10 |
 | `test_fingerprint_definition` | the fingerprint is the SHA-256 of the documented per-slot lines (format 1) | exact | fast | D5 |
-| `test_layout_and_manifest_round_trip` | manifest format 1 round-trips through `dump_manifest`/`load_manifest`; `Layout.signal` equals `extract` | exact | fast | C6 |
+| `test_layout_and_manifest_round_trip` | manifest format 2 (count, offsets, decimals) round-trips through `dump_manifest`/`load_manifest`; `Layout.signal` equals `extract` | exact | fast | C6 |
 | `test_malformed_offsets_raise_value_error` (15 cases: a list, out-of-range, negative and non-integer indices, strings, booleans, None, NaN, infinities, 1e400, a huge integer, a JSON 1e400) | `extract` and `inject` raise "malformed Signal manifest", not another exception or a non-finite value | error path | fast | C3 (fix in c031353) |
 | `test_inject_refuses_non_finite_values` (NaN, +inf, −inf) | `inject` raises naming the value's index | error path | fast | C10, A25 |
 
@@ -437,7 +447,7 @@ The broadcaster's store (D6, D8, D9): conftest's store, or a fresh store per tes
 | `test_documents_are_stored_as_specified` | `document()` returns record, original (f64 LE in `original.bin`) and manifest; `meta.json` has name, count, dither, fingerprint and creation time; an existing document id is never overwritten | exact | fast | D5, D6 |
 | `test_concurrent_add_user_processes` | two processes adding the same id: exactly one succeeds and its credential is the stored one | end-to-end | slow | D6 |
 
-### `test_client.py` (10 functions; 1 slow)
+### `test_client.py` (11 functions; 1 slow)
 
 Client decryption (§5.2): conftest's store, payload and the four users' copies.
 
@@ -453,6 +463,7 @@ Client decryption (§5.2): conftest's store, payload and the four users' copies.
 | `test_the_same_user_gets_the_same_layout_again` | decrypting again gives identical bytes (with a two-entry /ID); users differ in the Signal itself | exact | fast | (fix in c031353) |
 | `test_the_pdf_id_does_not_depend_on_the_time` | two decryptions 1.1 s apart are byte-identical | exact | slow | (fix in c031353) |
 | `test_a_signed_payload_with_a_corrupt_syntax_fails_authentication` | a correctly signed payload with a corrupt C_syn is refused by AES-GCM | error path | fast | D2 |
+| `test_documents_encrypted_before_the_precision_change_keep_the_c7_rule` | a payload and stored document with a format-1 manifest (an old broadcaster's split) decrypt with the former rule (6 decimals at k = 1, `decimals_for(k)` at most) and the copy accuses its user (ε = 10⁻⁷, score 1 within 10⁻⁴) | statistical, end-to-end | fast | C7, D4 |
 
 ### `test_broadcast.py` (fast, 6 functions)
 
@@ -473,7 +484,7 @@ Tracing a leaked PDF (`trace_document`; §6, A15, D5, E3): conftest's store and 
 
 | Test | What it checks | Kind | Tier | Protects |
 |---|---|---|---|---|
-| `test_trace_single_leaker` | each of the four copies accuses exactly its user at ε = 10⁻⁷, with score 1 (10⁻³) | statistical, end-to-end | fast | A15, TM 2–3 |
+| `test_trace_single_leaker` | each of the four copies accuses exactly its user at ε = 10⁻⁷, with score 1 within `leaker_score_band` (1.4·10⁻³ at M = 1,224) | statistical, end-to-end | fast | A15, TM 2–3 |
 | `test_trace_averaging_coalition` | the average of alice's and bob's copies accuses both, with no coalition size given | statistical, end-to-end | fast | A15, TM 2 |
 | `test_every_copy_has_the_documents_fingerprint` | the stored fingerprint is the original's and every copy's | exact | fast | D5 |
 | `test_trace_after_stripping_metadata_and_resaving` | a re-saved copy without metadata is matched and traced | end-to-end | fast | D5 |
@@ -513,7 +524,7 @@ The `ldw` command line, end to end (D7), each test with its own store at N = 204
 | `test_cli_init_at_production` | `init` keeps the production scale; `--calibrate` recalibrates within 1% plus one calibration's spread | statistical | slow | A10 |
 | `test_cli_encrypt_decrypt_and_trace_options` | `encrypt` prints the doc id and stores `--dither`; a tampered payload gives `ldw: error:` without a traceback or output; `trace --doc-id --epsilon` reports the bound; no-match, missing-file, ε outside (0, 1), `--c-max` (usage error) and an invalid user id fail cleanly | end-to-end, error path | fast | D7, D8, A15 |
 
-### `test_corpus.py` (7 functions, 29 collected; 3 slow)
+### `test_corpus.py` (8 functions, 38 collected; 4 slow)
 
 The corpus (F7): nine real PDFs in `corpus/`, pinned by `corpus/manifest.json`. Multi-block documents (only `reportlab-integer`) are in the slow tier; `scan` (2 values) is excluded from the round-trip and tracing tests.
 
@@ -532,16 +543,17 @@ The corpus (F7): nine real PDFs in `corpus/`, pinned by `corpus/manifest.json`. 
 | Test | What it checks | Kind | Tier | Protects |
 |---|---|---|---|---|
 | `test_the_corpus_covers_what_it_should` | the manifest's fingerprint format is current; the corpus has two columns, tables, a reused form, CJK, offsets, several blocks, whole numbers, k ≥ 30, and distinct fingerprints | exact | fast | F7 |
-| `test_each_pdf_matches_the_manifest` (9 documents) | the SHA-256 and everything `corpus/manifest.py` describes (count, units, offsets, chains, fingerprint, …) equal the manifest | exact | fast (`reportlab-integer`: slow) | F7, C2, C3, C8, D5 |
+| `test_each_pdf_matches_the_manifest` (9 documents) | the SHA-256 and everything `corpus/manifest.py` describes (count, units, offsets, chains, decimals per class, fingerprint, …) equal the manifest | exact | fast (`reportlab-integer`: slow) | F7, C2, C3, C8, D5 |
 | `test_split_and_inject_restore_the_syntax` (8 documents) | split and inject give the same decoded streams, the values within 20 write steps, and the same text | exact | fast (`reportlab-integer`: slow) | C6, C7 |
-| `test_a_leaked_copy_is_traced_to_its_user` (8 documents) | bob's copy keeps the text; at most bob is accused at ε = 10⁻⁷; bob scores 1 (10⁻⁴) in each domain and is accused exactly when a threshold is below 1 (outside a 10⁻⁴ guard band); documents of 200+ values must accuse him | statistical, end-to-end | fast (`reportlab-integer`: slow) | A15, TM 2–3 |
-| `test_large_operand_units_shift_by_points_not_units` | in `cairo-slides`, values at k > 5 and at k = 1 both move by about σ_w in points (σ in 0.02–0.1 pt), each written with its unit's decimals | statistical | fast | C2, C7 |
+| `test_copies_follow_the_originals_decimals_per_class` (9 documents) | the manifest's decimals per class equal the original's and the pinned ones; a copy (seeded stand-in watermark) writes at most the matched decimals, each position within half a step; per class no more than the original except where a clamp acts, which happens exactly on `reportlab-integer`, `scan`, `gs-redistilled`, `xelatex-cjk` (whole-number classes, 0.001 pt) and `chromium-page` (the C7 step) | exact (seeded) | fast (`reportlab-integer`: slow) | C7 |
+| `test_a_leaked_copy_is_traced_to_its_user` (8 documents) | bob's copy keeps the text; at most bob is accused at ε = 10⁻⁷; bob scores 1 within `leaker_score_band(M, 0.001)` in each domain (the written rounding) and is accused exactly when a threshold is below 1 (outside that guard band); documents of 200+ values must accuse him | statistical, end-to-end | fast (`reportlab-integer`: slow) | A15, TM 2–3 |
+| `test_large_operand_units_shift_by_points_not_units` | in `cairo-slides`, values at k > 5 and at k = 1 both move by about σ_w in points (σ in 0.02–0.1 pt), each written with at most its unit's C7 decimals | statistical | fast | C2, C7 |
 | `test_the_same_form_xobject_is_drawn_more_than_once` | `latex-article` really draws one Form XObject several times (the C5 case is exercised) | exact | fast | C5 |
 | `test_an_image_only_scan_has_nothing_to_trace` | the scan's two values give a threshold above 1: `untraceable`, nobody accused | statistical | fast | A15, TM 2 |
 
 Regenerate the corpus only after changing a source (`docker compose -f docker/compose.yaml --profile corpus run --rm corpus`, then `uv run python corpus/manifest.py` and review the diff); after an intended traversal change, rerun `corpus/manifest.py` only.
 
-### `test_stat_bounds.py` (5 functions; 2 slow)
+### `test_stat_bounds.py` (6 functions; 2 slow)
 
 The Python statistics helpers (`stat_bounds.py`, F9), against seeded simulations and an independent integral.
 
@@ -551,6 +563,7 @@ The Python statistics helpers (`stat_bounds.py`, F9), against seeded simulations
 | `test_binomial_bound_is_the_exact_tail` | Binomial(10, 1/2) tail cases | exact | fast | F9 |
 | `test_rel_std_of_std_matches_a_simulation` | Gaussian and uniform samples, within 10% | exact (seeded) | slow | F9 |
 | `test_slot_tail_matches_a_simulation` | 400,000 scale-mixture draws at t = 2, 3, within 10% | exact (seeded) | slow | F9 |
+| `test_leaker_score_band_covers_a_rounded_copy` | a seeded simulation (originals on a 0.001 pt grid, copies rounded back, M = 56 and 300, both domains): the band's std is 1–2× the simulated spread and no score leaves the band | exact (seeded) | fast | F9, C7 |
 | `test_slot_tail_in_the_deep_tail` | `slot_tail` matches a 100,000-step reference at 8 and 10 σ (10⁻⁶), and `max_abs_bound(1, 1000)` has exactly probability 10⁻⁷ by the reference | exact | fast | F9 |
 
 ---

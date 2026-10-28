@@ -22,7 +22,7 @@ Notation used below: k = ⌈log_b q⌉ is the number of gadget digits (the paper
 | 5 | §4.2, Eq 3 | Clarify | e_sys must be divided by Δ too |
 | 6 | §4–§5 (new) | Gap | Published decryptions leak the key (IND-CPA^D): rounding invariant + broadcaster signatures |
 | 7 | §5.1 | Gap | AES-GCM under K does not authenticate the payload against recipients |
-| 8 | §5.2, Eq 5 | Error | "retained at full precision" must become "rounded to a fixed step" |
+| 8 | §5.2, Eq 5 | Error | "retained at full precision" must become "rounded to the original's precision, between 10⁻⁶ and 10⁻³ pt" |
 | 9 | §6.1, Eq 7 | Error | missing minus sign |
 | 10 | §6.1, after Eq 8 | Error | a single block does not give M = 16,384; M is the number of coordinates |
 | 11 | §6.1 / §6.3 / A.1 / A.3 | Error | innocent spread is √((1 + 1/ℓ)c/M), not √(c/M); independence across coordinates is not given |
@@ -149,9 +149,10 @@ $\mathbf{s}_i$ modulo $q$, in which $\mathbf{e}_1$ cancels, so the
 watermark itself hides nothing (cf.\ Li--Micciancio, IND-CPA$^D$).
 Two safeguards make this harmless.
 
-\emph{Passive leakage.} The client writes every coordinate rounded to a fixed
-step of $10^{-6}$\,pt. The rounding is then the only noise in these equations:
-about $2^{18}$ per coefficient, which turns key recovery into an LWE instance
+\emph{Passive leakage.} The client writes every coordinate rounded to a step
+of at least $10^{-6}$\,pt (the original's own precision, never finer). The
+rounding is then the only noise in these equations: at least about $2^{18}$
+per coefficient, which turns key recovery into an LWE instance
 of dimension $\ell N = 2^{18}$ with $q = 2^{58}$, far beyond known attacks
 (Section~7.1). Below a step of about $4\cdot 10^{-12}$\,pt (or with the raw
 decrypted values) the error drops below one unit, and about 58 leaked
@@ -172,7 +173,7 @@ payload), and clients verify the signature before any lattice decryption
 
 **Why:** Without these, the scheme leaks user keys: a recipient can forge payloads (item 7), and unrounded coordinates are near-exact linear equations in s_i.
 
-**Evidence:** DECISIONS.md C7, D8, D9; tests `test_recipient_cannot_forge_a_payload`, `test_written_precision_is_a_fixed_step_in_points`; EVALUATION.md "Security estimate" (rows "key from published copies").
+**Evidence:** DECISIONS.md C7, D8, D9; tests `test_recipient_cannot_forge_a_payload`, `test_matched_decimals_sweep`, `test_legacy_manifests_keep_the_fixed_c7_step_in_points`; EVALUATION.md "Security estimate" (rows "key from published copies").
 
 ## 7. §5.1, the broadcast payload [Gap]
 
@@ -197,9 +198,9 @@ and make "encoded as an integer vector" concrete: "K is encoded as 32 slots hold
 
 **Paper:** "Unlike the key, these floating-point coordinates are retained at full precision."
 
-**Replace with:** "Unlike the key, these coordinates are not rounded to integers: the client keeps the decryption noise, which is the watermark, and writes each coordinate rounded to a fixed step of $10^{-6}$\,pt (Section~\ref{sec:publishing}); the rounding is negligible next to $\sigma_w = 0.05$\,pt."
+**Replace with:** "Unlike the key, these coordinates are not rounded to integers: the client keeps the decryption noise, which is the watermark, and writes each coordinate with the precision the original document itself uses for that kind of operator (the broadcaster records it at split time), but never with a step coarser than $10^{-3}$\,pt nor finer than about $10^{-6}$\,pt, and with error feedback along chains of relative text moves, so that every position carries a single rounding error (Section~\ref{sec:publishing}). The rounding adds at most $3 \cdot 10^{-4}$\,pt RMS, negligible next to $\sigma_w = 0.05$\,pt, and the copy's numbers look like the original's."
 
-**Why:** Full precision is exactly what makes published copies leak the key (item 6).
+**Why:** Full precision is exactly what makes published copies leak the key (item 6); the lower limit keeps the rounding noise far above that threshold. Matching the original's precision keeps copies from standing out with more decimals than their producer writes (DECISIONS.md C7; EVALUATION.md X10).
 
 ## 9. §6.1, Eq 7 [Error]
 
@@ -497,7 +498,7 @@ watermark of Section~6.3 and is covered by it.
 - **§8.2, what the Signal is:** the translation components of `cm` and `Tm`, the operands of `Td`, and the x operand of `TD` (its y also sets the leading, so it stays exact), in page content streams and the Form XObjects they draw. (C1, C5.)
 - **§8.2, add the three normalizations** that make σ_w hold on the page: values are converted to page points with the scale of the current transformation (a `Td` in a 12-pt text space would otherwise move by 0.6 pt) (C2); values beyond ±1024 pt get a coarse offset stored in the encrypted Syntax (C3); and each `Td` is encrypted as the line's absolute position within its text block, the client writing back differences, so the noise does not accumulate down the block (C8).
 - **§8.3, add:** the broadcaster signs the payload (item 7); the payload carries the engine parameters and a document identifier; optionally the dither of Section 6.2.
-- **§8.4, steps 1 and 3:** the client verifies the signature first, using the verification key bundled with its user key; it writes coordinates rounded to a fixed 10⁻⁶ pt step (item 8).
+- **§8.4, steps 1 and 3:** the client verifies the signature first, using the verification key bundled with its user key; it writes coordinates with the original's own precision per operator class, between steps of 10⁻⁶ and 10⁻³ pt, with error feedback along text-line chains (item 8).
 - **§8.4, tracing:** the tracer recognizes the document by a fingerprint of the leaked file's layout structure, with no marker in the PDF (tracing against each stored document that shares it), scores both domains (item 16) and accuses with the per-trace threshold of item 12 (no coalition size is declared; a leak too small or too noisy to accuse anyone is reported as such).
 
 **Evidence:** DECISIONS.md C1–C9, D1–D9 (D5: the fingerprint), E3; `middleware/ldw/`.

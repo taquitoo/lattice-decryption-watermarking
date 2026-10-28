@@ -194,11 +194,19 @@ def test_structure_mismatch_is_rejected():
         signal.inject(syntax, manifest2, values[:-1])
 
 
-def test_written_precision_is_a_fixed_step_in_points():
-    """Every written value is rounded to a step in [WRITE_STEP, 10 WRITE_STEP)
-    page points, whatever its operand unit k (C7). The rounding is the only
-    noise in the linear equations a leaked copy gives in the user key, so the
-    step must never fall below MIN_SAFE_STEP (TODO.md, "Key leakage")."""
+def legacy(manifest: dict) -> dict:
+    """The manifest as split wrote it before 2026-10-27 (format 1: no
+    decimals), as stored documents and payloads of that time carry it."""
+    return {"format": 1, "count": manifest["count"], "offsets": manifest["offsets"]}
+
+
+def test_legacy_manifests_keep_the_fixed_c7_step_in_points():
+    """A manifest of the previous format (documents encrypted before C7's
+    revision) is written as then: every value rounded to a step in
+    [WRITE_STEP, 10 WRITE_STEP) page points, whatever its operand unit k. The
+    rounding is the only noise in the linear equations a leaked copy gives in
+    the user key, so the step must never fall below MIN_SAFE_STEP (TODO.md,
+    "Key leakage")."""
     pdf = make_pdf(
         [
             b"q 0.01 0 0 0.01 0 0 cm BT /F1 1000 Tf 7200 70000 Td (a) Tj ET Q "
@@ -208,18 +216,180 @@ def test_written_precision_is_a_fixed_step_in_points():
     )
     syntax, manifest, values = signal.split(pdf)
     noisy = [v + 0.123456789123 * (i + 1) for i, v in enumerate(values)]
-    marked = signal.inject(syntax, manifest, noisy)
+    marked = signal.inject(syntax, legacy(manifest), noisy)
 
     written = signal.signal_values(marked)
     assert sorted({v.k for v in written}) == pytest.approx([0.01, 1, 12])
     for v in written:
-        assert -v.written.as_tuple().exponent <= signal.decimals_for(v.k)
+        assert signal.written_decimals(v.written) <= signal.decimals_for(v.k)
         step = v.k * 10.0 ** -signal.decimals_for(v.k)
         assert signal.WRITE_STEP * (1 - 1e-9) <= step < 10 * signal.WRITE_STEP
     assert signal.WRITE_STEP >= signal.MIN_SAFE_STEP
-    assert signal.extract(marked, manifest) == pytest.approx(
+    assert signal.extract(marked, legacy(manifest)) == pytest.approx(
         noisy, abs=20 * signal.WRITE_STEP
     )
+    # The legacy rule has no error feedback: each Td is the rounded
+    # difference of the decrypted positions (as before 2026-10-27)
+    points = [
+        x + float(manifest["offsets"].get(str(i), 0)) for i, x in enumerate(noisy)
+    ]
+    for v in written:
+        p = points[v.index] - (points[v.prev] if v.prev is not None else 0)
+        assert v.written == signal.format_operand(p / v.k, signal.decimals_for(v.k))
+
+
+def test_split_records_the_decimals_of_each_operator_class():
+    """C7: the manifest holds, per class (Td and TD together, Tm, cm), the
+    most decimals the original writes, trailing zeros included; an integer
+    has none. Only the classes present appear."""
+    pdf = make_pdf(
+        [
+            b"q 1 0 0 1 10 20.5 cm BT /F1 10 Tf 1 0 0 1 72.25 700.125 Tm (a) Tj "
+            b"0 -11.955 Td (b) Tj 3.10 0 TD (c) Tj ET Q"
+        ]
+    )
+    _, manifest, _ = signal.split(pdf)
+    assert signal.MANIFEST_FORMAT == 2
+    assert manifest["decimals"] == {"cm": 1, "Tm": 3, "Td": 3}
+    assert manifest["decimals"] == signal.class_decimals(signal.signal_values(pdf))
+    assert signal.split(make_pdf([b"q 1 0 0 1 1 2 cm Q"]))[1]["decimals"] == {"cm": 0}
+    assert signal.split(make_pdf([b"0 0 m 1 1 l S"]))[1]["decimals"] == {}
+    assert signal.written_decimals(Decimal("-1.50")) == 2
+    assert signal.written_decimals(Decimal("7")) == 0
+    assert signal.written_decimals(12) == 0
+    assert [signal.operator_class(o) for o in ("Td", "TD", "Tm", "cm")] == [
+        "Td",
+        "Td",
+        "Tm",
+        "cm",
+    ]
+
+
+def _noisy_copy(pdf: bytes, sigma: float = 0.05, seed: int = 7):
+    """split, then inject the values plus a seeded stand-in watermark."""
+    import random
+
+    syntax, manifest, values = signal.split(pdf)
+    rng = random.Random(seed)
+    noisy = [v + rng.gauss(0, sigma) for v in values]
+    points = [
+        x + float(manifest["offsets"].get(str(i), 0)) for i, x in enumerate(noisy)
+    ]
+    return signal.inject(syntax, manifest, noisy), manifest, points
+
+
+def test_copies_write_the_decimals_of_each_class():
+    """A copy writes each value with its class's decimals (at most; trailing
+    zeros are dropped), so no class has more decimals than the original's,
+    when the step k 10^-D lies within [the C7 step, MAX_WRITE_STEP]."""
+    pdf = make_pdf(
+        [
+            b"q 1 0 0 1 10.125 20.25 cm BT /F1 10 Tf 1 0 0 1 72.125 700.125 Tm "
+            + b" ".join(b"(x) Tj 0 -11.955 Td" for _ in range(40))
+            + b" ET Q"
+        ]
+    )
+    copy, manifest, _ = _noisy_copy(pdf)
+    assert manifest["decimals"] == {"cm": 3, "Tm": 3, "Td": 3}
+    written = signal.signal_values(copy)
+    assert signal.class_decimals(written) == manifest["decimals"]
+    for v in written:
+        d = manifest["decimals"][signal.operator_class(v.operator)]
+        assert signal.matched_decimals(v.k, d) == d
+        assert signal.written_decimals(v.written) <= d
+
+
+def test_a_whole_number_class_is_written_at_the_coarsest_step():
+    """C7's coarsest step: a class the original writes as whole numbers gets
+    the fewest decimals with k 10^-d <= MAX_WRITE_STEP = 0.001 pt, i.e. 3 at
+    k = 1, 2 at k = 0.1 and 5 at k = 12 (4 would be a 0.0012 pt step)."""
+    pdf = make_pdf(
+        [
+            b"q 1 0 0 1 10 20 cm Q "
+            b"q 0.1 0 0 0.1 0 0 cm q 1 0 0 1 300 400 cm Q Q "
+            b"BT /F1 1 Tf 12 0 0 12 100 600 Tm (a) Tj 0 -2 Td (b) Tj ET"
+        ]
+    )
+    copy, manifest, _ = _noisy_copy(pdf)
+    assert manifest["decimals"] == {"cm": 0, "Tm": 0, "Td": 0}
+    expected = {1.0: 3, 0.1: 2, 12.0: 5}
+    seen = set()
+    for v in signal.signal_values(copy):
+        d = expected[round(v.k, 6)]
+        assert signal.matched_decimals(v.k, 0) == d
+        assert signal.written_decimals(v.written) <= d
+        assert v.k * 10.0**-d <= signal.MAX_WRITE_STEP * (1 + 1e-9)
+        assert v.k * 10.0 ** -(d - 1) > signal.MAX_WRITE_STEP
+        seen.add(round(v.k, 6))
+    assert seen == set(expected)
+    assert signal.MAX_WRITE_STEP == 1e-3
+
+
+def test_many_decimals_are_clamped_to_the_c7_step():
+    """C7's finest step: a class written with more decimals than the C7 step
+    allows (Chromium writes up to 7 at k <= 1) is written with
+    decimals_for(k), never finer: the step stays >= WRITE_STEP >=
+    MIN_SAFE_STEP."""
+    pdf = make_pdf(
+        [
+            b"BT /F1 10 Tf 72.1234567 700.123456789 Td (a) Tj ET "
+            b"q 0.25 0 0 0.25 0 0 cm q 1 0 0 1 1.1234567 2 cm Q Q"
+        ]
+    )
+    copy, manifest, _ = _noisy_copy(pdf)
+    assert manifest["decimals"] == {"Td": 9, "cm": 7}
+    for v in signal.signal_values(copy):
+        assert signal.written_decimals(v.written) <= signal.decimals_for(v.k)
+        assert signal.matched_decimals(v.k, 9) == signal.decimals_for(v.k)
+        assert v.k * 10.0 ** -signal.decimals_for(v.k) >= signal.WRITE_STEP * (1 - 1e-9)
+    assert signal.decimals_for(1) == 6 and signal.decimals_for(0.25) == 5
+
+
+def test_matched_decimals_sweep():
+    """For any unit k and any class decimals D, the step k 10^-d lies in
+    [the C7 step, MAX_WRITE_STEP], and d = D whenever k 10^-D does."""
+    for exponent in range(-5, 5):
+        for mantissa in (1.0, 1.2345, 3.0, 9.99):
+            k = mantissa * 10.0**exponent
+            c7 = signal.decimals_for(k)
+            for D in range(0, 14):
+                d = signal.matched_decimals(k, D)
+                step = k * 10.0**-d
+                assert d <= c7, (k, D)
+                assert step >= signal.WRITE_STEP * (1 - 1e-9), (k, D)
+                if c7 >= 0 and k * 10.0**-c7 <= signal.MAX_WRITE_STEP:
+                    assert step <= signal.MAX_WRITE_STEP * (1 + 1e-9), (k, D)
+                in_range = signal.WRITE_STEP * (1 - 1e-9) <= k * 10.0**-D
+                in_range &= k * 10.0**-D <= signal.MAX_WRITE_STEP * (1 + 1e-9)
+                if in_range and D <= c7:
+                    assert d == D, (k, D)
+
+
+def test_error_feedback_keeps_every_position_within_half_a_step():
+    """C7, C8: along a 300-line chain written with 3 decimals, every absolute
+    position is within half a step (0.0005 pt) of the decrypted one; each
+    Td difference is taken from the previous position as it is read back.
+    Rounding the differences independently instead would drift as a random
+    walk (deterministic: seeded values)."""
+    lines = b" ".join(b"(x) Tj 0 -11.955 Td" for _ in range(300))
+    pdf = make_pdf([b"BT /F1 10 Tf 72.125 740.5 Td " + lines + b" ET"])
+    copy, manifest, points = _noisy_copy(pdf)
+    written = signal.signal_values(copy)
+    assert sum(v.prev is None for v in written) == 2  # one chain per axis
+    for v in written:
+        step = v.k * 10.0 ** -signal.matched_decimals(v.k, 3)
+        assert step == pytest.approx(0.001)
+        assert abs(v.point - points[v.index]) <= step / 2 + 1e-9
+    assert signal.read(copy).positions == pytest.approx(points, abs=5.0001e-4)
+    # Without feedback (the differences of the targets, each rounded)
+    drift, last = 0.0, {}
+    for v in written:
+        prev = points[v.prev] if v.prev is not None else 0.0
+        x = float(signal.format_operand((points[v.index] - prev) / v.k, 3))
+        pos = x * v.k + (last[v.prev] if v.prev is not None else 0.0)
+        last[v.index] = pos
+        drift = max(drift, abs(pos - points[v.index]))
+    assert drift > 0.002
 
 
 def test_format_keeps_integer_digits():
@@ -374,8 +544,9 @@ def test_rewrite_signal_with_none_keeps_the_signal():
 
 
 def test_rewrite_signal_writes_a_float_with_the_c7_step():
-    """A float is a new operand value in its own unit, written with
-    decimals_for(k) decimals, as inject writes a decrypted value."""
+    """Without a manifest, a float is a new operand value in its own unit,
+    written with decimals_for(k) decimals (the former C7 step), as inject
+    writes a document encrypted before 2026-10-27."""
     pdf = make_pdf([LAYOUT])
     copy = signal.rewrite_signal(pdf, lambda v: v.value + 0.123456789123)
     before, after = signal.signal_values(pdf), signal.signal_values(copy)
@@ -609,19 +780,29 @@ def test_written_precision_constants_and_sweep():
     assert format(signal.format_operand(1.23e-7, 9), "f") == "0.000000123"
 
 
-def test_inject_writes_the_c7_rounding_of_each_value():
-    """The written operand is format_operand(p / k, decimals_for(k)), with p
-    the value (minus the previous point along a chain), never the double."""
+def test_inject_writes_the_matched_rounding_of_each_value():
+    """The written operand is format_operand of the chain difference from
+    the previous position as read back, with matched_decimals(k, D) for its
+    class (C7), never the raw double. LAYOUT's classes write cm 1, Tm 0 and
+    Td 2 decimals; clamped at 0.001 pt they become 3 (k = 1), 4 (k = 2) and
+    5 (k = 24)."""
     pdf = make_pdf([LAYOUT])
     syntax, manifest, values = signal.split(pdf)
+    assert manifest["decimals"] == {"cm": 1, "Tm": 0, "Td": 2}
     noisy = [v + 0.0123456789 * (i + 1) for i, v in enumerate(values)]
     points = [
         x + float(manifest["offsets"].get(str(i), 0)) for i, x in enumerate(noisy)
     ]
     written = signal.signal_values(signal.inject(syntax, manifest, noisy))
+    decimals = {1: 3, 2: 4, 24: 5}
     for v in written:
-        p = points[v.index] - (points[v.prev] if v.prev is not None else 0)
-        assert v.written == signal.format_operand(p / v.k, signal.decimals_for(v.k))
+        d = decimals[round(v.k)]
+        assert d == signal.matched_decimals(
+            v.k, manifest["decimals"][signal.operator_class(v.operator)]
+        )
+        base = written[v.prev].point if v.prev is not None else 0
+        assert v.written == signal.format_operand((points[v.index] - base) / v.k, d)
+        assert abs(v.point - points[v.index]) <= v.k * 10.0**-d / 2 + 1e-12
 
 
 def test_signal_values_are_immutable():
@@ -640,6 +821,87 @@ def test_rewrite_signal_writes_like_inject():
     marked = signal.inject(syntax, manifest, [v + 0.0567 for v in values])
     for fn in (lambda v: None, lambda v: v.value):
         assert _content(signal.rewrite_signal(marked, fn)) == _content(marked)
+
+
+def test_rewrite_signal_with_a_manifest_writes_like_inject():
+    """With the document's manifest, rewrite_signal writes a float as inject
+    writes a decrypted value (C7, C10): the class's matched decimals, with
+    error feedback, so every position is within half a step of the position
+    the returned operands describe. Rewriting a copy with its own values
+    changes nothing."""
+    pdf = make_pdf([LAYOUT])
+    copy, manifest, _ = _noisy_copy(pdf)
+    for fn in (lambda v: None, lambda v: v.value):
+        assert _content(signal.rewrite_signal(copy, fn, manifest)) == _content(copy)
+    before = signal.signal_values(copy)
+    shift = 0.0123456789
+    edited = signal.rewrite_signal(copy, lambda v: v.value + shift, manifest)
+    after = signal.signal_values(edited)
+    intended: list[float] = []
+    for v, w in zip(before, after):
+        base = intended[v.prev] if v.prev is not None else 0.0
+        intended.append((v.value + shift) * v.k + base)
+        d = signal.matched_decimals(
+            v.k, manifest["decimals"][signal.operator_class(v.operator)]
+        )
+        assert signal.written_decimals(w.written) <= d
+        assert abs(w.point - intended[-1]) <= v.k * 10.0**-d / 2 + 1e-9
+    # A legacy manifest writes as without one: decimals_for(k), no feedback
+    for m in (None, legacy(manifest)):
+        old = signal.rewrite_signal(copy, lambda v: v.value + shift, m)
+        assert [w.written for w in signal.signal_values(old)] == [
+            signal.format_operand(v.value + shift, signal.decimals_for(v.k))
+            for v in before
+        ]
+
+
+def test_rewrite_signal_checks_the_manifest():
+    pdf = make_pdf([LAYOUT])
+    _, manifest, _ = signal.split(pdf)
+    with pytest.raises(ValueError, match="structure"):
+        signal.rewrite_signal(pdf, lambda v: None, {**manifest, "count": 3})
+    with pytest.raises(ValueError, match="malformed Signal manifest"):
+        signal.rewrite_signal(pdf, lambda v: None, {**manifest, "decimals": {}})
+
+
+@pytest.mark.parametrize(
+    "decimals",
+    [
+        None,
+        [3],
+        {"Td": -1, "Tm": 0, "cm": 1},
+        {"Td": 2.0, "Tm": 0, "cm": 1},
+        {"Td": "2", "Tm": 0, "cm": 1},
+        {"Td": True, "Tm": 0, "cm": 1},
+        {"Td": 2, "Tm": 0},  # a class of the document is missing
+        {"Td": 2, "Tm": 0, "cm": 1, "TJ": 3},
+    ],
+)
+def test_malformed_decimals_raise_value_error(decimals):
+    """C7: the manifest's decimals map each class present to a non-negative
+    integer; anything else (or a missing class) is a malformed manifest for
+    inject and rewrite_signal, never a silent fallback to another rule."""
+    pdf = make_pdf([LAYOUT])
+    syntax, manifest, values = signal.split(pdf)
+    bad = {**manifest, "decimals": decimals}
+    if decimals is None:
+        del bad["decimals"]
+    with pytest.raises(ValueError, match="malformed Signal manifest"):
+        signal.inject(syntax, bad, values)
+    with pytest.raises(ValueError, match="malformed Signal manifest"):
+        signal.rewrite_signal(pdf, lambda v: v.value, bad)
+
+
+def test_both_manifest_formats_are_read_and_others_rejected():
+    """Tracing a document stored before C7's revision reads its format 1
+    manifest (only count and offsets matter for reading); unknown formats
+    are refused."""
+    pdf = make_pdf([LAYOUT])
+    _, manifest, values = signal.split(pdf)
+    assert signal.extract(pdf, legacy(manifest)) == signal.extract(pdf, manifest)
+    for fmt in (0, 3, None, "2", True):
+        with pytest.raises(ValueError, match="unsupported Signal manifest format"):
+            signal.extract(pdf, {**manifest, "format": fmt})
 
 
 def test_no_private_signal_name_is_used_outside_signal_py():
@@ -684,7 +946,8 @@ def test_fingerprint_definition():
 def test_layout_and_manifest_round_trip():
     pdf = make_pdf([LAYOUT])
     syntax, manifest, values = signal.split(pdf)
-    assert signal.MANIFEST_FORMAT == 1 and manifest["format"] == 1
+    assert signal.MANIFEST_FORMAT == 2 and manifest["format"] == 2
+    assert set(manifest) == {"format", "count", "offsets", "decimals"}
     assert signal.load_manifest(signal.dump_manifest(manifest)) == manifest
     layout = signal.read(pdf)
     assert layout.signal(manifest) == signal.extract(pdf, manifest)

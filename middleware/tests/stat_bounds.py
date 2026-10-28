@@ -75,6 +75,26 @@ def max_abs_bound(
     return hi
 
 
+def leaker_score_band(
+    M: int, step: float, sigma_w: float = 0.05, p: float = CHECK_FAILURE
+) -> float:
+    """How far a leaker's score can sit from 1 because of the written
+    rounding (C7) alone, with probability at most p (beyond it, e_sys/Delta
+    adds about 1e-8; 1e-4 covers it).
+
+    A copy writes each of the M values with a step of at most `step` pt, so
+    its rounding error r is about uniform, std s_r <= step / sqrt(12), and
+    nearly uncorrelated with the watermark w when sigma_w >> step. The score
+    <w + r, w> / |w + r|^2 is then 1 - <r, w> / |w|^2 - O(s_r^2 / sigma_w^2),
+    with std about (s_r / sigma_w) / sqrt(M). A factor sqrt(2) covers the
+    operand domain (differences along chains: the error and the watermark
+    both double their variance, but neighbouring differences correlate) and
+    the spread of |w|^2 in small documents; test_stat_bounds checks the
+    model against a seeded simulation."""
+    s_r = step / math.sqrt(12)
+    return two_sided_z(p) * (s_r / sigma_w) * math.sqrt(2 / M) + 1e-4
+
+
 def binomial_bound(n: int, p: float, prob: float = CHECK_FAILURE) -> int:
     """The smallest k with P(X > k) <= prob for X ~ Binomial(n, p): how many
     of n independent events of probability p can occur (exact tail sum)."""

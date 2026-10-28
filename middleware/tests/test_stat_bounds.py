@@ -10,6 +10,7 @@ import pytest
 from stat_bounds import (
     Z,
     binomial_bound,
+    leaker_score_band,
     max_abs_bound,
     rel_std_of_std,
     slot_tail,
@@ -79,3 +80,30 @@ def test_slot_tail_in_the_deep_tail():
     # the requested probability by the reference, not by slot_tail itself
     bound = max_abs_bound(1.0, 1000)
     assert 1000 * _reference_tail(bound) == pytest.approx(1e-7, rel=1e-4)
+
+
+def test_leaker_score_band_covers_a_rounded_copy():
+    """A seeded simulation of leaker_score_band's model: originals on a
+    0.001 pt grid, a copy rounded back to it, the score of its residual.
+    The band's std (band / Z, without the 1e-4) exceeds the simulated
+    spread by about sqrt(2), in both domains (positions, and differences
+    along one long chain)."""
+    rng = random.Random(11)
+    step = 0.001
+    for M in (56, 300):
+        absolute, operand = [], []
+        for _ in range(400):
+            w = [rng.gauss(0, 0.05) for _ in range(M)]
+            r = [round(x / step) * step - x for x in w]  # originals at 0
+            leak = [a + b for a, b in zip(w, r)]
+            absolute.append(
+                sum(a * b for a, b in zip(leak, w)) / sum(a * a for a in leak)
+            )
+            dl = [b - a for a, b in zip(leak, leak[1:])]
+            dw = [b - a for a, b in zip(w, w[1:])]
+            operand.append(sum(a * b for a, b in zip(dl, dw)) / sum(a * a for a in dl))
+        std = (leaker_score_band(M, step) - 1e-4) / Z
+        for scores in (absolute, operand):
+            spread = statistics.pstdev(scores)
+            assert spread < std < 2 * spread, (M, spread, std)
+            assert max(abs(s - 1) for s in scores) < leaker_score_band(M, step)

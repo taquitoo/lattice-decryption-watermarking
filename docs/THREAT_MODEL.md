@@ -14,7 +14,7 @@ Who the system protects against, what it trusts, and what it does not try to do.
 1. **Confidentiality.** Only recipients can read a document (the key part `c_key` and the Syntax under AES-GCM, §5).
 2. **Traceability.** A leak derived from one recipient's copy identifies that recipient; a leak averaged from c copies identifies its members while c is small enough for the document: all of them up to about c*/4 = M/(8(1 + 1/ℓ) ln(n/ε)), about half at c*, at least one below c* (A14). A leak too small or too noisy to accuse even a single leaker is reported as such (A15, `untraceable`).
 3. **No false accusation.** Any innocent recipient is accused with probability at most ε per trace, whatever the leakers did (any coalition size, noise, rounding, any number of values): the threshold is a bound computed for each leak (A15, revised 2026-10-22). It assumes the key sampler meets its specification (see the trust assumptions).
-4. **Key secrecy.** A recipient's key stays secret even when their decrypted copies are published, because copies are written at a bounded precision (C7) and the client decrypts only payloads signed by the broadcaster (D8).
+4. **Key secrecy.** A recipient's key stays secret even when their decrypted copies are published, because copies are written at a bounded precision, never finer than a step of 10⁻⁶ pt (C7: the original's own decimals, clamped to that step at the fine end) and the client decrypts only payloads signed by the broadcaster (D8).
 
 ## What a leaker can do (in scope)
 
@@ -47,4 +47,4 @@ Who the system protects against, what it trusts, and what it does not try to do.
 - **Non-frameability:** the broadcaster can frame any user.
 - **Revocation and forward secrecy:** no user can be revoked and no key rotated; a compromised key stays compromised for every past and future document (TODO.md "Store security").
 - **A compromised broadcaster host**, and side channels and memory disclosure on any host (keys are not zeroized).
-- **Hiding that a document is protected:** copies are recognizable from their written precision and layout (TODO.md "The protection is still detectable from the content streams").
+- **Hiding that a document is protected:** partly addressed. Since 2026-10-27 copies write the original's own decimals per operator class (C7), so their precision no longer gives them away for producers that write at least 3 decimals. Copies of whole-number originals still carry 1–3 decimals, every copy loses the originals' exact zeros (17–39% of the operands in TeX, cairo and Ghostscript output, 0–4% in copies), and the layout's regularity changes (TODO.md "The protection is still detectable from the content streams").

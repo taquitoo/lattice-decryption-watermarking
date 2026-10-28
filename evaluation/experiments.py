@@ -803,6 +803,9 @@ PRECISION_DOCUMENTS = [
 ]
 FIXED_DECIMALS = 3  # R1, R2
 DEFAULT_CAP = 0.01  # R3, R4: the coarsest step allowed, in page points
+# The rule the client implements since 2026-10-27 (DECISIONS.md C7): R4 with
+# the cap at signal.MAX_WRITE_STEP = 0.001 pt
+IMPLEMENTED = "R4 cap 0.001"
 CAPS = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05]  # the cap sweep (R3)
 DEPTHS = [(0, 0), (1, 1), (2, 4), (5, 9), (10, 19), (20, 49), (50, None)]
 
@@ -816,12 +819,16 @@ def _precision_pdf(name: str) -> bytes:
 
 
 def _written_decimals(written) -> int:
-    """Decimals of a number as written in the file (as exposure.py counts)."""
-    return max(0, -written.as_tuple().exponent)
+    """Decimals of a number as written in the file (signal.written_decimals)."""
+    from ldw import signal
+
+    return signal.written_decimals(written)
 
 
 def _operator_class(operator: str) -> str:
-    return "Td" if operator in ("Td", "TD") else operator  # cm, Tm
+    from ldw import signal
+
+    return signal.operator_class(operator)  # Td (Td, TD), Tm, cm
 
 
 def _match_decimals(k: float, D: int, cap: float, floor: float):
@@ -865,7 +872,8 @@ def _precision_rules(originals: list) -> dict[str, dict]:
         }
 
     rules = {
-        "R0": {"decimals": None, "feedback": False},  # the client's own copy
+        # The former rule (C7 before 2026-10-27): inject with a legacy manifest
+        "R0": {"decimals": None, "feedback": False},
         "R1": {"decimals": [FIXED_DECIMALS] * m, "feedback": False},
         "R2": {"decimals": [FIXED_DECIMALS] * m, "feedback": True},
     }
@@ -879,6 +887,11 @@ def _precision_rules(originals: list) -> dict[str, dict]:
     # and the same cap, so large units (cairo, k = 8-40) get extra decimals
     for cap in CAPS:
         rules[f"D3 cap {cap:g}"] = match(lambda v: FIXED_DECIMALS, cap, c7)
+    # The implemented rule (C7 since 2026-10-27): R4 with a 0.001 pt cap;
+    # the client's copy must equal it byte for byte
+    rules[IMPLEMENTED] = match(
+        lambda v: D_op[_operator_class(v.operator)], signal.MAX_WRITE_STEP, c7
+    )
     # The finest limit: the security floor itself (1e-9 pt) instead of C7's
     # step, so a document with many decimals is matched in full
     rules["R3 floor 1e-9"] = match(lambda v: D_doc, DEFAULT_CAP, signal.MIN_SAFE_STEP)
@@ -955,9 +968,11 @@ def written_precision(
     detectability (TODO.md, "Written precision: fewer decimals"; G5).
 
     For each document and record: encrypt, decrypt the leaker's copy with the
-    client (R0, today's C7 step), decrypt the same Signal with the engine
-    (the raw doubles the client injects), and rewrite that copy's operands
-    under each rule from the same decrypted positions (rules.R*). Every
+    client (since 2026-10-27 the implemented rule, IMPLEMENTED, checked byte
+    for byte), decrypt the same Signal with the engine (the raw doubles the
+    client injects), and write those positions under each rule: R0, the
+    former C7 rule, by inject with a legacy manifest; the others by
+    rewriting the copy's operands (rules.R*). Every
     variant is traced through trace_document; variants whose bytes equal an
     earlier one of the same record reuse its trace. Documents with M < 500
     get small_records records."""
@@ -1029,6 +1044,14 @@ def written_precision(
             )
             # Sanity check: the client's copy is inject() of these values
             assert signal.inject(copy, manifest, values) == copy, name
+            # R0: the former rule (C7 step, no feedback), as a document
+            # encrypted before 2026-10-27 is still written
+            legacy = {
+                "format": signal.LEGACY_MANIFEST_FORMAT,
+                "count": manifest["count"],
+                "offsets": manifest["offsets"],
+            }
+            former = signal.inject(copy, legacy, values)
             # Absolute positions: the Signal plus the manifest's coarse offsets (C3)
             offsets = [float(manifest["offsets"].get(str(i), 0.0)) for i in range(M)]
             targets = [v + o for v, o in zip(values, offsets)]
@@ -1037,11 +1060,14 @@ def written_precision(
             traced: dict[bytes, dict] = {}
             for rule, spec in rules.items():
                 if spec["decimals"] is None:
-                    pdf_rule = copy
+                    pdf_rule = former
                 else:
                     pdf_rule, intended = _write_rule(
                         copy, entries, targets, spec["decimals"], spec["feedback"]
                     )
+                if rule == IMPLEMENTED:
+                    # The client writes exactly this rule (C7)
+                    assert pdf_rule == copy, (name, rule)
                 written = signal.signal_values(pdf_rule)
                 positions = [v.point for v in written]
                 if spec["decimals"] is not None:

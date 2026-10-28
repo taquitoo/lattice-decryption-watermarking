@@ -5,7 +5,8 @@
 For each PDF: its producer and source, the features it is meant to cover,
 SHA-256, size and pages, and what the Signal traversal finds in it (count,
 ciphertext blocks at N = 2^15, a summary of the units k, the fraction of
-whole-number positions, coarse offsets, the structural fingerprint). The
+whole-number positions, coarse offsets, the decimals per operator class
+that copies match, the structural fingerprint). The
 tests (middleware/tests/test_corpus.py) check the committed PDFs against it,
 so a change in the traversal that alters what a real document yields fails
 loudly. Run after corpus/generate.py, and after any intended change to the
@@ -98,6 +99,8 @@ def describe(pdf_bytes: bytes) -> dict:
             else None
         ),
         "offsets": len(manifest["offsets"]),
+        # The original's decimals per operator class, which copies match (C7)
+        "decimals": manifest["decimals"],
         "chained": sum(v.prev is not None for v in values),
         "fingerprint": signal.fingerprint(pdf_bytes),
     }

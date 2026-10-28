@@ -10,7 +10,8 @@ values on a coarse grid (whole points, tenths of a point), x positions shared
 by several values (aligned line starts), and text-line steps equal to their
 chain's most common step (constant leading). Also compares the decimals the
 producer wrote with the decimals the client writes after decryption (the
-written-precision giveaway, DECISIONS.md C7). Measurements only: no keys, no
+written-precision giveaway, DECISIONS.md C7; matched per class since
+2026-10-27). Measurements only: no keys, no
 engine. Writes build/evaluation/exposure.json and prints a table.
 """
 
@@ -72,8 +73,10 @@ def measure(pdf_bytes: bytes) -> dict:
     ]
     predictable = [any(t) for t in zip(tenth, shared_x, constant_step)]
 
-    # What the client writes after decryption (C7: a step of 1e-6 to 1e-5 pt):
-    # the values plus a stand-in watermark of 0.05 pt (seeded)
+    # What the client writes after decryption (C7 since 2026-10-27: the
+    # original's decimals per operator class, steps between the former
+    # 1e-6..1e-5 pt and 0.001 pt): the values plus a stand-in watermark of
+    # 0.05 pt (seeded)
     syntax, manifest, values = signal.split(pdf_bytes)
     rng = random.Random(5)
     noisy = [v + rng.gauss(0, 0.05) for v in values]

@@ -24,6 +24,10 @@
       },
       "integer_fraction": 0.0121,
       "offsets": 0,
+      "decimals": {
+        "Td": 3,
+        "cm": 3
+      },
       "chained": 1492,
       "fingerprint": "9f95ed81306b7421271834f167f8abd1683290b899beba990460a0d49858fb75"
     },
@@ -48,6 +52,10 @@
       },
       "integer_fraction": 0.0244,
       "offsets": 0,
+      "decimals": {
+        "cm": 0,
+        "Td": 3
+      },
       "chained": 76,
       "fingerprint": "d8adfce0285925c79290e13b75d845b670c042d54007f4d4a14a77fcd92aa7df"
     },
@@ -73,6 +81,10 @@
       },
       "integer_fraction": 0.0893,
       "offsets": 30,
+      "decimals": {
+        "Tm": 3,
+        "cm": 3
+      },
       "chained": 0,
       "fingerprint": "43bdaf835c79959952d5418630368814a7c31392a77b0503d016a9e97ee8d7d6"
     },
@@ -97,6 +109,9 @@
       },
       "integer_fraction": 0.2469,
       "offsets": 0,
+      "decimals": {
+        "Td": 3
+      },
       "chained": 0,
       "fingerprint": "0ddc6300e5f3591dd714b743f892c8758ce68186fc8f54b0e2a697aff6f3f5d6"
     },
@@ -122,6 +137,11 @@
       },
       "integer_fraction": 0.2677,
       "offsets": 0,
+      "decimals": {
+        "cm": 5,
+        "Tm": 6,
+        "Td": 7
+      },
       "chained": 118,
       "fingerprint": "c794a87789c090decdaaa1a3beafca3cd038fbf970b78d61abbe95bd46c68fd1"
     },
@@ -145,6 +165,10 @@
       },
       "integer_fraction": 1.0,
       "offsets": 0,
+      "decimals": {
+        "cm": 0,
+        "Tm": 0
+      },
       "chained": 0,
       "fingerprint": "0e27141fbc639363bea7b86a6caeee22660a33fd87c2531882e67adc4400d927"
     },
@@ -167,6 +191,11 @@
       },
       "integer_fraction": 0.3416,
       "offsets": 0,
+      "decimals": {
+        "cm": 0,
+        "Tm": 4,
+        "Td": 5
+      },
       "chained": 204,
       "fingerprint": "e21a016978e19c9a528ed3712cec62ca2a9f5b458bb62f8450d8c4bfc1e397e3"
     },
@@ -190,6 +219,11 @@
       },
       "integer_fraction": 0.3872,
       "offsets": 0,
+      "decimals": {
+        "cm": 3,
+        "Tm": 6,
+        "Td": 6
+      },
       "chained": 262,
       "fingerprint": "851eb7cd19fece0fda1eecc6eb927859db237769e56b3b5e6b90af448c216d6e"
     },
@@ -212,6 +246,9 @@
       },
       "integer_fraction": 1.0,
       "offsets": 0,
+      "decimals": {
+        "cm": 0
+      },
       "chained": 0,
       "fingerprint": "8208ae32264dcd1775d18f977e9465db1d32f2c8fb2e9b99bdc2980454e0de20"
     }
