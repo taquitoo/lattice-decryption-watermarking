@@ -14,7 +14,7 @@ References in the tables are to `docs/DECISIONS.md` (A1, C7, …), `docs/THREAT_
 | Python engine tests | `engine/python/tests/` | pytest | the `ldw_engine` bindings: objects, bytes, parameter checks, errors; a large threshold calibration | 2 files, 24 functions, 55 collected tests |
 | Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, and the statistics helpers | 10 files, 155 functions, 234 collected tests |
 | Corpus checks | `middleware/tests/test_corpus.py` with `corpus/` | pytest | nine real PDFs pinned by `corpus/manifest.json` and run through the whole pipeline | part of the middleware tests (38 collected tests) |
-| Wild corpus | `corpus/wild/run.py` with a fetched sample | by hand (not pytest, not CI) | the Signal traversal on a producer-stratified sample of web PDFs (SafeDocs), and a survey of what they contain | 200 (`small`) or 2,000 (`standard`) files |
+| Wild corpus | `corpus/wild/run.py` with a fetched sample | `standard` by hand; `small` weekly in CI (`wild.yml`) | the Signal traversal on a producer-stratified sample of web PDFs (SafeDocs), and a survey of what they contain | 200 (`small`) or 2,000 (`standard`) files |
 
 In total: 141 C++ checks and 179 Python test functions (289 collected tests once parametrized: 278 in the fast tier, 11 in the slow one).
 
@@ -572,7 +572,7 @@ The Python statistics helpers (`stat_bounds.py`, F9), against seeded simulations
 
 ## Wild corpus (`corpus/wild/`, F13)
 
-Not a test suite in pytest's sense: a runner over real-world PDFs that classifies each file, run by hand (neither pytest tier nor CI). The sample is pinned in `corpus/wild/sample.json` (SafeDocs CC-MAIN-2021-31, stratified by producer family, pages and size; `small` 200 files ⊂ `standard` 2,000); the PDFs are downloaded into `$LDW_WILD_CORPUS` (default `~/.cache/ldw/wild-corpus`) and never committed. How to fetch and run: `corpus/wild/README.md`.
+Not a test suite in pytest's sense: a runner over real-world PDFs that classifies each file, run by hand (`standard`) and weekly in CI (`small`, `wild.yml`, `run.py --strict`: any failure fails the run); in neither pytest tier. The sample is pinned in `corpus/wild/sample.json` (SafeDocs CC-MAIN-2021-31, stratified by producer family, pages and size; `small` 200 files ⊂ `standard` 2,000); the PDFs are downloaded into `$LDW_WILD_CORPUS` (default `~/.cache/ldw/wild-corpus`) and never committed. How to fetch and run: `corpus/wild/README.md`.
 
 Each file runs in its own subprocess (`python -I`, 3 GB address space, CPU and wall-clock limit of 600 s), so a hostile or huge file is classified, not fatal.
 
@@ -594,7 +594,7 @@ From `docs/TODO.md` ("Review and improve the tests", "Middleware coverage gaps")
 - **Evaluation-level claims** (quantization against Eq 9, coalitions against Eq 10, scale): covered by `evaluation/run.py` (`--quick` nightly), too slow and model-dependent for unit tests. Production payload size and `PIC.pdf` end to end are measurements in CLAUDE.md and EVALUATION.md, not tests.
 - **The threshold at production with M = 16:** only expected above 1, with P(τ < 1) ≈ 1%, which F9 cannot test; M = 2 is tested instead (`test_tracing`).
 - **Unreachable defence in depth** (F10): since A23's structure check, `LoadTagged`'s cereal and allocation handlers, `AdoptPoly`/`AdoptMatrix`'s ring, format, tower, modulus and shape checks, and the loaders' `CheckBlockCount` cannot be reached through the public loaders; the tests assert that the structure check rejects those blobs first. `Setup`'s width check is not reachable through the API either (the observable width is tested).
-- **Real-world producers still missing from the committed corpus:** Word, PDFs with OCR layers, annotation-heavy files. The wild corpus (F13) runs the traversal on them by hand, but no pytest test pins them.
+- **Real-world producers still missing from the committed corpus:** Word, PDFs with OCR layers, annotation-heavy files. The wild corpus (F13) runs the traversal on them (weekly in CI on `small`), but no pytest test pins them.
 - **Known limitations, documented rather than tested as failures:** a Form XObject drawn at several scales is exact only at its first use (tested as such); `TJ` kerning, annotation appearances and path coordinates carry no watermark (tested as Syntax); lines drawn with `T*`, `'` and `"` after a `TD` carry only the noise of the operands before them.
 - **Not exercised by tests:** `engine/examples/end_to_end.cpp` (built, not run), thread safety (the engine is single-threaded by design, A19), the runtime Docker image and the wheels.
 - **Coverage:** engine branch coverage (about 73%) is the weakest number; read the report of `scripts/coverage.py`, not the percentage (F10).

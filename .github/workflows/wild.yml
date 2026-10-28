@@ -1,0 +1,34 @@
+# The wild corpus's small sample (200 web PDFs from SafeDocs, DECISIONS.md
+# F13), once a week: the Signal walk on real producers' output, in its
+# robustness and survey modes. The PDFs are fetched fresh from Digital Corpora
+# on every run and never cached or uploaded; the reports keep file ids and
+# aggregates only. "Run workflow" on the Actions page runs it at once.
+name: Wild corpus
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  small:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/dev-image
+      - name: Fetch and run the small sample
+        run: docker run --rm -v "$PWD:$PWD" -w "$PWD" ldw-dev:ci sh scripts/ci.sh wild
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wild-corpus-reports
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            build/wild-corpus/small-both.json
+            build/wild-corpus/small-both.md

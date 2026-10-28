@@ -2,7 +2,9 @@
 
 A pinned, stratified sample of real-world PDFs from the web, for what the committed corpus (`corpus/`, DECISIONS.md F7) and the module tests cannot show: whether the Signal traversal survives the PDFs people actually publish, and what those PDFs look like (Signal counts, units, written precision, predictability). Design: DECISIONS.md F13. Results: EVALUATION.md, "Wild corpus survey"; tests: TESTS.md, "Wild corpus".
 
-It is a third test asset, run by hand. It is not part of pytest's tiers (F8) nor of CI (F11).
+It is a third test asset. `standard` is run by hand; `small` runs weekly in CI (`.github/workflows/wild.yml`, `scripts/ci.sh wild`, F11), fetched fresh on every run and never cached or uploaded. It is not part of pytest's tiers (F8).
+
+The data folder (3.7 GB with `standard`) lives outside the repository: delete `~/.cache/ldw/wild-corpus` when the project ends (TODO.md, "Project wrap-up").
 
 ## Source and terms
 

@@ -604,6 +604,9 @@ def main() -> None:
     parser.add_argument("--only", nargs="*", help="file names (e.g. 0123456.pdf)")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--export-subset", action="store_true")
+    parser.add_argument(
+        "--strict", action="store_true", help="exit 1 if any file is a failure (CI)"
+    )
     args = parser.parse_args()
 
     root = data_dir()
@@ -642,6 +645,8 @@ def main() -> None:
     log(f"wrote {REPORTS / name}.json and .md")
     if args.export_subset:
         export_subset(results, REPORTS / f"{args.sample}-subset.json")
+    if args.strict and any(r["status"] == "failure" for r in results):
+        sys.exit(1)
 
 
 if __name__ == "__main__":
