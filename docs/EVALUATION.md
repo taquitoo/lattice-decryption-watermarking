@@ -20,6 +20,7 @@ Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ 
 - **Attacks on the real PDF behave as the model predicts** (X4). Rounding the operands to one decimal is traced in both domains; rounding to whole points escapes, at 0.65 pt RMS of visible damage.
 - **Rounding back to the grid of round originals removes the watermark completely** when a document's coordinates are integers (X5). **The opt-in dither (C9) now gets the leaker accused**: from A = 0.75 pt against operand rounding and from A = 1 pt against position rounding, with margins of 1.8–2.8× (it reached only 0.5× the fixed threshold). It is still visible, so it stays off by default. An invisible alternative (a rigid shift per text block) loses its trace to an attacker who snaps blocks back to the grid (X6).
 - **Written precision (X10, 2026-10-27).** Writing the document's own decimals with error feedback costs at most 0.6% of σ_w on every document whose producer writes decimals, leaves tracing unchanged, and removes the "more decimals than the producer" giveaway on all of them. Whole-number documents cannot be matched (the watermark needs 2–3 decimals), and no rule restores the originals' exact zeros. Implemented the same day (C7: per class, steps between the former C7 step and 0.001 pt): at most 5·10⁻⁴ pt added on every corpus document, leaker margins unchanged.
+- **Real web PDFs (wild corpus, 2026-10-27):** the Signal walk returned every value exactly in all 1,974 of 2,000 sampled web PDFs that it could process; 5 were damaged and 5 needed more than 6 GB of memory, the one limitation found. About 12% of web PDFs are too small to trace (mostly scans); 31% of values are written with 0–2 decimals, which a copy (at least 3 at k = 1) cannot match ("Wild corpus survey").
 
 ## X1. Separation as the document grows
 
@@ -348,6 +349,37 @@ The definitions:
 - **Most values are predictable in every producer's output.** Even LaTeX, whose positions are almost never round, repeats its line starts (49% of the article's values share an x) and its leading (22%). Half to all of the other producers' values sit on a grid or repeat. Snapping these back (TODO.md, "Experiments: blind regularity snapping") would leave the watermark on the remaining 0–55% of M; the dither (X5, X6) or a structure-preserving design is needed to protect more.
 - **The written precision gives the protection away for every producer.** Copies carry 6 decimals where the producer wrote at most 3 (TeX engines), 2–3 (LibreOffice) or none (ReportLab). Chromium's own output already has up to 7 decimals, so only there do copies blend in. Cairo writes `Td` operands in units of the font size with up to 6 decimals (median 4); copies write 7 at k ≥ 10, so they stand out only by one decimal there (added 2026-10-17 with `cairo-slides`, the corpus's large operand units). This is the measurement the "Written precision: fewer decimals" decision asked for.
 - **Since C7's revision (2026-10-27) copies match the producer per operator class** (rerun of `exposure.py` the same day, client decimals as max / median): TeX engines 3 / 3 (were 6), LibreOffice 3 / 3, Ghostscript 5 / 4, cairo 6 / 6, all within the producer's own maximum; Chromium 5 / 5 (its 6–7 decimals at k < 1 are finer than the C7 step and are clamped to it); ReportLab 3 / 3 where it writes none (the 0.001 pt step). The "decimals written" column above is the former rule.
+
+## Wild corpus survey
+
+`corpus/wild/run.py` (2026-10-27; DECISIONS.md F13; no keys, no engine) on the `standard` sample: 2,000 web PDFs from SafeDocs CC-MAIN-2021-31, stratified by producer family (35 families, 1–8% of the sample each), 3.68 GB, each file in its own subprocess (3 GB address space, 600 s). 95 min with 3 jobs, median 1.0 s per file; the 11 files that hit a limit were run again with 6 GB and 1,800 s, one at a time (75 min). The `small` sample (200 files, 5 min) gave 198 ok and 2 unsupported. Per-file results and tables: `build/wild-corpus/standard-both.{json,md}` (identifiers and aggregates only; the PDFs are never committed).
+
+**Robustness** (split → inject the Signal plus 0.05 pt of noise with the C7 step → extract; values within their written rounding, the same fingerprint, the same text and pages):
+
+| Outcome | Files | What |
+|---|---:|---|
+| ok | 1,974 | every check passed; 10 with a `text_check` note (9 duplicate glyphs MuPDF drops or keeps, 1 Arabic text whose pieces MuPDF orders differently); 6 of them only with 6 GB and one job (below) |
+| unsupported | 16 | 10 not a PDF (HTML pages served for a PDF URL), 3 encrypted with a user password, 3 with nothing to watermark (M = 0) |
+| failure: damaged file | 5 | no trailer and no pages (pikepdf and MuPDF both give up; pdfinfo failed too) |
+| failure: memory limit | 5 | files of 5–28 MB that need more than 6 GB |
+
+- **No wrong result.** Every one of the 1,974 files that ran through came back exactly: 17.2 million values, each within its written rounding bound (the worst at 0.9999988 of it), the fingerprint identical for the original, the Syntax PDF and the copy, the text unchanged. No traversal error on any producer, including Word, InDesign, scanners, print drivers, PHP libraries and files with up to 1.1 million values (70 blocks).
+- **Memory is the one limitation found** (TODO.md, "Hostile inputs"): `signal.py` keeps every content stream parsed as Python objects, about 57 bytes of resident memory per decoded content byte on the file measured below. A 5.4 MB, 988-page Chromium file (78 MB of decoded content) peaks at 4.4 GB in `split` alone and needs over 6 GB with `inject`. With 6 GB, 6 of the 11 limit failures passed, at 2.4–5.2 GB peak and 5–16 min each (one of them was the 600 s timeout, a 17.8 MB XSL-FO file); 5 (5–28 MB) still did not. The broadcaster's `encrypt` and the tracer's `trace` both run this walk.
+- **The text check needed two allowances** for MuPDF's extraction, not for anything `ldw` changes: a glyph drawn twice at one place (fake bold, overprinted plot markers) is extracted once, and a 0.05 pt shift can make two copies overlap or stop overlapping; and a line's characters are ordered by position, so right-to-left pieces at nearly equal positions can swap. A third artifact, a glyph just past the page edge that MuPDF clips, is avoided by extracting without the media-box clip.
+
+**Survey** (per producer family in `standard-both.md`; shares of values are averaged per file, so one large file does not decide a row; the files that hit a limit in the first run are not in it):
+
+| | sample (1,972 files with a Signal count) | weighted to the corpus's family shares |
+|---|---|---|
+| M median (p10–p90) | 616 (18–13,208) | 680 (24–11,518) |
+| too small to trace (M ≤ 43: A15's a-priori estimate for n = 100, ε = 10⁻⁶) | 14% | 12% |
+| more than one block at N = 2¹⁵ | 8.3% | 7.3% |
+
+- **Most documents are traceable, but one in eight is not.** The untraceable ones are scans with an OCR layer or none (54% of `scanner-ocr`), files without a producer (47% of `unknown`), and short PHP-generated forms and invoices (26%, median M = 108). This is the population the encrypt-time warning would flag (TODO.md, "Warn when a document is too small").
+- **Operators:** of the 15.9 million values surveyed, `Td` 45%, `Tm` 31%, `cm` 20%, `TD` 4%. 19% of a file's values are chained on average (C8); far more in browsers and wkhtmltopdf (56–77%), Canva (74%) and TeX (59%).
+- **Units:** 73% of a file's values have k = 1 on average, but 22% of files have values with k > 5 (91% of Adobe PDF Library files: the font size in `Tm`, as in the corpus's `cairo-slides`), up to k = 1,219. 12% of files have values beyond ±1024 pt that get a coarse offset (C3).
+- **Written precision (the C7 giveaway):** over files, a value's decimals are 0: 24%, 1: 6%, 2: 27%, 3: 15%, 4: 12%, 5: 2%, 6 or more: 14%; the median file's producer wrote at most 4. Word (the largest family) writes 2 decimals for 73% of its values; Microsoft Print to PDF (98% at 6+) and Acrobat PDFMaker (83%) write 6. Copies before C7's revision wrote 6 decimals, so only those two families hid them; copies now write each class's own decimals, at least 3 at k = 1 (MAX_WRITE_STEP), so families writing 0–2 decimals (Word among them) still stand out (step 8, X12).
+- **Predictability** (`evaluation/exposure.py`): the median file has 50% of its values predictable (on whole points or tenths, a shared x, the common leading) and 8% on whole points, as in the committed corpus; scans (53% whole points), ReportLab (72%) and files without a producer (100%) are the most exposed to snapping.
 
 ## Scale: 5,000 users
 

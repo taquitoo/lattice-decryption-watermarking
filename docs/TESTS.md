@@ -14,6 +14,7 @@ References in the tables are to `docs/DECISIONS.md` (A1, C7, …), `docs/THREAT_
 | Python engine tests | `engine/python/tests/` | pytest | the `ldw_engine` bindings: objects, bytes, parameter checks, errors; a large threshold calibration | 2 files, 24 functions, 55 collected tests |
 | Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, and the statistics helpers | 10 files, 155 functions, 234 collected tests |
 | Corpus checks | `middleware/tests/test_corpus.py` with `corpus/` | pytest | nine real PDFs pinned by `corpus/manifest.json` and run through the whole pipeline | part of the middleware tests (38 collected tests) |
+| Wild corpus | `corpus/wild/run.py` with a fetched sample | by hand (not pytest, not CI) | the Signal traversal on a producer-stratified sample of web PDFs (SafeDocs), and a survey of what they contain | 200 (`small`) or 2,000 (`standard`) files |
 
 In total: 141 C++ checks and 179 Python test functions (289 collected tests once parametrized: 278 in the fast tier, 11 in the slow one).
 
@@ -32,6 +33,7 @@ The rules behind the layout are DECISIONS.md F6 (module tests: one executable or
 | C++, slow tier | `ctest --test-dir build/host -L slow --output-on-failure` | 25 s |
 | One C++ area | `ctest --test-dir build/host -R tracing`, or run `build/host/test_tracing` directly (it prints every check) | |
 | Coverage | `uv run python scripts/coverage.py` (`--all`: the slow tiers too) | |
+| Wild corpus (F13) | `uv run python corpus/wild/fetch.py --sample small`, then `uv run python corpus/wild/run.py --sample small` (`standard`: 2,000 files, 3.7 GB) | 5 min small, about 1.5 h standard (3 jobs) |
 | What CI runs | `./dev sh scripts/ci.sh fast` or `./dev sh scripts/ci.sh nightly` | |
 
 Tiers (F8): pytest's `slow` marker is excluded by default (`addopts = ["-m", "not slow", "--strict-markers"]` in `pyproject.toml`, so a misspelled marker is an error; `xfail_strict = true`, so an xfail that passes fails the run). The C++ areas carry the CTest label `fast` (60 s timeout) or `slow` (600 s timeout); only `statistics` is slow. A test that takes more than about a second is marked slow.
@@ -568,6 +570,21 @@ The Python statistics helpers (`stat_bounds.py`, F9), against seeded simulations
 
 ---
 
+## Wild corpus (`corpus/wild/`, F13)
+
+Not a test suite in pytest's sense: a runner over real-world PDFs that classifies each file, run by hand (neither pytest tier nor CI). The sample is pinned in `corpus/wild/sample.json` (SafeDocs CC-MAIN-2021-31, stratified by producer family, pages and size; `small` 200 files ⊂ `standard` 2,000); the PDFs are downloaded into `$LDW_WILD_CORPUS` (default `~/.cache/ldw/wild-corpus`) and never committed. How to fetch and run: `corpus/wild/README.md`.
+
+Each file runs in its own subprocess (`python -I`, 3 GB address space, CPU and wall-clock limit of 600 s), so a hostile or huge file is classified, not fatal.
+
+| Mode | What it checks per file | Outcome |
+|---|---|---|
+| robustness | the file opens (pikepdf); `split`; `inject` of the Signal plus seeded N(0, 0.05²) pt noise, written with the C7 step; `extract` gives back every injected value within its written rounding (each operand's step k·10⁻ᵈ/2, accumulated along its text-line chain, C8); the fingerprint (D5) is identical for the original, the Syntax PDF and the copy; the page count and the text (PyMuPDF, whitespace removed) are unchanged | `ok`; `unsupported` (not a PDF, a user password, M = 0); `failure` with the stage (`open`, `split`, `inject`, `extract`, `fingerprint`, `text`, `limits`) and the error |
+| survey | M and blocks at N = 2¹⁵, operators, chained values, offsets, units k, the decimals the producer wrote, `evaluation/exposure.py`'s measures (predictable values, whole points, the client's decimals) | per-family tables, corpus-weighted totals, the share too small to trace (a-priori estimate of A15, n = 100, ε = 10⁻⁶) |
+
+The text is extracted with every glyph, also those outside the page (MuPDF otherwise clips to the media box, and a glyph just past the edge leaves the text when a 0.05 pt shift moves it across). The check accepts two differences, each recorded as a `text_check` note on an `ok` file: MuPDF drops a glyph drawn again at the same place (fake bold, overprinted plot markers), and a shift can make two copies overlap or stop overlapping, so the texts are compared again with runs of one character collapsed; and MuPDF orders a line's characters by position, so right-to-left text drawn in pieces at nearly equal positions (Arabic) can swap pieces, so the same multiset of glyphs on every page also passes. A failure is classified as `limits` (memory) when the worker hit the address-space limit, whatever the error says: qpdf reports a failed allocation while inflating a stream as "errors while decoding content stream". Results and the triage of failures: EVALUATION.md ("Wild corpus survey") and `docs/dev-logs/wild-corpus-2026-10-27.md`. A failure that is a bug in `ldw` gets a minimal reproduction, built by our own code, in the module's test file (as an xfail until fixed); no SafeDocs file enters the tests.
+
+---
+
 ## What is not tested
 
 From `docs/TODO.md` ("Review and improve the tests", "Middleware coverage gaps") and the spec-coverage pass (`docs/dev-logs/coverage-2026-10-22/COMPARISON.md`, sections (c) and (e)):
@@ -577,7 +594,7 @@ From `docs/TODO.md` ("Review and improve the tests", "Middleware coverage gaps")
 - **Evaluation-level claims** (quantization against Eq 9, coalitions against Eq 10, scale): covered by `evaluation/run.py` (`--quick` nightly), too slow and model-dependent for unit tests. Production payload size and `PIC.pdf` end to end are measurements in CLAUDE.md and EVALUATION.md, not tests.
 - **The threshold at production with M = 16:** only expected above 1, with P(τ < 1) ≈ 1%, which F9 cannot test; M = 2 is tested instead (`test_tracing`).
 - **Unreachable defence in depth** (F10): since A23's structure check, `LoadTagged`'s cereal and allocation handlers, `AdoptPoly`/`AdoptMatrix`'s ring, format, tower, modulus and shape checks, and the loaders' `CheckBlockCount` cannot be reached through the public loaders; the tests assert that the structure check rejects those blobs first. `Setup`'s width check is not reachable through the API either (the observable width is tested).
-- **Real-world producers still missing from the corpus:** Word, PDFs with OCR layers, annotation-heavy files.
+- **Real-world producers still missing from the committed corpus:** Word, PDFs with OCR layers, annotation-heavy files. The wild corpus (F13) runs the traversal on them by hand, but no pytest test pins them.
 - **Known limitations, documented rather than tested as failures:** a Form XObject drawn at several scales is exact only at its first use (tested as such); `TJ` kerning, annotation appearances and path coordinates carry no watermark (tested as Syntax); lines drawn with `T*`, `'` and `"` after a `TD` carry only the noise of the operands before them.
 - **Not exercised by tests:** `engine/examples/end_to_end.cpp` (built, not run), thread safety (the engine is single-threaded by design, A19), the runtime Docker image and the wheels.
 - **Coverage:** engine branch coverage (about 73%) is the weakest number; read the report of `scripts/coverage.py`, not the percentage (F10).

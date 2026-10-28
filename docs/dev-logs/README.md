@@ -12,5 +12,6 @@ They are not shipped: the wheels contain only the `ldw_engine` and `ldw` package
 | `critic-review-2026-10-23/` | A critical review of the merged tests: `MIDDLEWARE.md` (middleware tests and the pytest configuration, findings C-M1 to C-M14). The fixes are logged in `test-merge-2026-10-23.md`. |
 | `non-derived-report-2026-10-24.md` | The non-derived leak report (implemented on branch `feature/non-derived-report`, not merged; DECISIONS.md E4 there): the decisions in order, the three variants with their X9 tables, the flaws found and the open questions. |
 | `precision-measurement-2026-10-27.md` | X10, written precision (branch `experiment/precision`): the rules R0–R4 and the limits of matching measured on the corpus and PIC.pdf, full tables per document, the cap statistics and the observations for the open decision (TODO.md, "Written precision: fewer decimals"). |
+| `wild-corpus-2026-10-27.md` | The wild corpus (DECISIONS.md F13): the source and its terms, the sampling decisions, the text check's allowances for MuPDF's extraction, the runs and the triage of every failure. |
 
 Paths inside the logs are relative to the repository root unless they name a worktree (`build/wt-test-review`, `build/wt-coverage`), which no longer exist.
