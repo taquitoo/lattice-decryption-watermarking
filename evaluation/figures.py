@@ -598,6 +598,89 @@ def precision_limits() -> None:
     plt.close(fig)
 
 
+# X12: the tiers of features, from all to the inherent ones only
+X12_TIERS = [
+    ("all", "all features"),
+    ("structure+syntax", "file structure + syntax"),
+    ("values", "Signal values"),
+    ("values-noncosmetic", "values, cosmetic ones fixed"),
+    ("inherent", "inherent values only"),
+]
+
+
+def detectability() -> None:
+    """X12: per producer family, the AUC of each tier's detector (matched
+    copies; legacy and zeros-exempt copies for comparison), and the value
+    tiers' detection rate at 1% false alarms against the Signal's size."""
+    import numpy as np
+
+    data = load("X12")
+    variants = data["variants"]
+    cols = [("matched", t, label) for t, label in X12_TIERS]
+    cols += [
+        ("legacy", "values", "legacy copies: values"),
+        ("exempt", "values-noncosmetic", "zeros exempt: values, cosmetic fixed"),
+        ("exempt", "inherent", "zeros exempt: inherent"),
+    ]
+    families = sorted(
+        f for f, n in data["families"].items() if n >= 10
+    )  # families with enough files for an AUC
+    grid = np.full((len(families) + 1, len(cols)), np.nan)
+    for j, (v, t, _) in enumerate(cols):
+        tier = variants[v]["tiers"][t]
+        for i, f in enumerate(families):
+            a = tier["families"].get(f)
+            grid[i, j] = np.nan if a is None else a
+        grid[-1, j] = tier["auc"]
+    rows = [f"{f} ({data['families'][f]})" for f in families] + ["all families"]
+    fig, ax = plt.subplots(figsize=(8.6, 0.26 * len(rows) + 2.2))
+    ax.imshow(grid, cmap="Blues", vmin=0.5, vmax=1, aspect="auto")
+    ax.grid(False)
+    for i in range(grid.shape[0]):
+        for j in range(grid.shape[1]):
+            if not np.isnan(grid[i, j]):
+                ax.text(
+                    j,
+                    i,
+                    f"{grid[i, j]:.2f}",
+                    ha="center",
+                    va="center",
+                    fontsize=7,
+                    color="white" if grid[i, j] > 0.8 else INK,
+                )
+    ax.set_xticks(range(len(cols)), [c[2] for c in cols], rotation=30, ha="right")
+    ax.set_yticks(range(len(rows)), rows, fontsize=7)
+    ax.axhline(len(rows) - 1.5, color=SURFACE, linewidth=3)
+    ax.axvline(len(X12_TIERS) - 0.5, color=SURFACE, linewidth=3)
+    ax.set_title("X12. Copy vs original of the same producer: AUC (0.5 = chance)")
+    fig.tight_layout()
+    fig.savefig(FIGURES / "x12-auc.png", dpi=160)
+    plt.close(fig)
+
+    fig, ax = plt.subplots(figsize=(6.4, 3.6))
+    for color, (tier, label) in zip(SERIES, X12_TIERS[2:]):
+        for variant, style in (("matched", "-"), ("exempt", ":")):
+            curve = data["prefix"].get(variant, {})
+            ms = sorted(curve, key=int)
+            ax.plot(
+                [int(m) for m in ms],
+                [curve[m][tier]["detected_1pct"] for m in ms],
+                style,
+                color=color,
+                marker="o" if style == "-" else None,
+                label=label if variant == "matched" else None,
+            )
+    ax.set_xscale("log")
+    ax.set_ylim(0, 1.02)
+    ax.set_xlabel("Signal values seen (the first m, in walk order)")
+    ax.set_ylabel("copies detected at 1% false alarms")
+    ax.set_title("X12. Detection against document size (dotted: zeros exempt)")
+    ax.legend(loc="lower right")
+    fig.tight_layout()
+    fig.savefig(FIGURES / "x12-size.png", dpi=160)
+    plt.close(fig)
+
+
 def main() -> None:
     FIGURES.mkdir(parents=True, exist_ok=True)
     separation()
@@ -615,6 +698,8 @@ def main() -> None:
         import snapping
 
         snapping.figures(plt, SERIES, INK_2, MUTED, FIGURES, load("X11"))
+    if (RESULTS / "X12.json").is_file():  # nor is X12
+        detectability()
     print(f"figures in {FIGURES}")
 
 
