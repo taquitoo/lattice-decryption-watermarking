@@ -1,4 +1,4 @@
-# A-priori estimate on multi-block leaks, step 1: derivation and simulation (2026-10-28)
+# A-priori estimate on multi-block leaks: derivation, simulation, measurement (2026-10-28)
 
 Branch `feature/apriori-multiblock` (worktree `build/wt-apriori`). This is step 1 of the plan for TODO.md, "A-priori estimate on multi-block leaks", option (a). It covers the derivation of the cross-block factor and a check of it by a seeded simulation, with no product code changed. The steps that follow are the production measurement (X13), the fix in `AccusationThreshold` and `evaluation/common.py`, the report, and the per-document estimate as a TODO. The finding comes from the critic review (`critic-review-2026-10-23/ENGINE.md`, C-E3 and note 1). The probes there are reproduced below.
 
@@ -123,3 +123,44 @@ z² = 2 ln(n/ε). "c\*" is the uncorrected value → the corrected one.
 - **Step 2 (X13, production engine):** measure D/pred, innocent S/D and members' spread at B = 2, 3, 5. Measure with the real MP12 offsets, whose components may be correlated with each other: the derivation needs only E|y_c|² for f, but the members' norm term depends on more than that.
 - **Step 3:** `AccusationThreshold(M, …)` can compute B_k from M and S, so the API does not change. common.py gets f in `innocent_std`, `c_star`, `c_every`, `delta_per_trace`, `member_std`. The saturation of c\* belongs in DECISIONS (A14/A15), THREAT_MODEL (collusion bound) and PAPER_CORRECTIONS (Eq 27 assumes independent blocks).
 - **For the user:** the saturation makes option (c), per-block offsets, more relevant than the TODO assumed. Documents above about 5 blocks (82k values) lose a fifth of their collusion resistance, and above 20 blocks half of it.
+
+## Step 2: X13 at production
+
+`evaluation/multiblock.py` (`run.py --only X13`; DECISIONS.md G8), run overnight on 2026-10-28 (3,564 s): B = 1, 1.5, 2, 3, 5 blocks, 100 records each, 128 users, four leaks per record (clean, Gaussian noise 4σ_w², rounding to 1 pt, a 16-user average). Results in EVALUATION.md, X13; the raw output is `X13.json` next to this file. In short: the per-trace deviation matches the prediction with f to within 0.1% in every case (without f: 2.8% off at 2 blocks, 10.6% at 5), the estimate over τ went from f^(−1/2) to 1.000 ± 0.001, innocent S/D has std 0.990–1.017, and the members' spread follows √f as derived in "Members' spread" above (measured/predicted 0.986–1.014).
+
+- The run used the engine built before the correction (loaded at its start); its `estimate_over_tau` was the single-block estimate, f^(−1/2) as predicted. `X13.json` was converted to the current format (the corrected estimate is exactly the old one times √f); a `--quick` run with the corrected engine gives 1.0013 at 1.5 blocks.
+- The noisy cases sit 0.2% above the prediction at every B, B = 1 included: the realized noise variance against its nominal value, not a cross-block effect.
+
+## Step 2b: offset probe (are the components of an offset uncorrelated, slot by slot?)
+
+Run overnight on 2026-10-28 (the user asked for a direct check; decision: measure and document only).
+
+- `offset_probe.cpp` (built against the engine as described in its header; run as `build/offset_probe 400 build/offset-probe2`, about 13 min): at production, for 400 users, the per-slot l × l covariance of y_c = σ(g_c)_k, and the trapdoor's per-slot energies.
+- `analyze_probe.py`: against the null (independent circular Gaussians, same U, seeded).
+- `regress_probe.py`: regresses the deviation on R's energies.
+- `effect_probe.py`: the effect on an innocent score's variance for leaks on random slots, and the white-box worst case.
+- `gadget_probe.cpp`: the gadget sampler's digit covariance Σ_z (two samples per syndrome).
+
+**Results (400 users):**
+- Pooled over slots, exact: per-component variance / (N s²) within 0.1%, pooled cross-component correlations below 10⁻³ (null max ≈ 1.3·10⁻³), pseudo-covariance as the null (Q/null = 1.0015). Every earlier check (per-component std, S/D, X7) sees only pooled quantities.
+- Slot by slot, components 0 and 1 are not spherical. The per-slot excess T is 1.028× the null's, all of it in the (0, 1) block; components 2–7 are exact (control slope 0.002 ± 0.016).
+- The deviation follows the trapdoor exactly. In units of R z's share of a slot's variance (≈ 6% on average):
+  - Var y0 − 1 = 0.999 (± 0.017) × (ee_k − mean ee), Var y1 − 1 = 0.992 (± 0.017) × (rr_k − mean rr);
+  - E[y0 conj(y1)] = 1.000 × er_k − 1.022 × conj(er_k) (± 0.016), with ee_k = Σ_j |σ(e_j)_k|², rr_k likewise, er_k = Σ_j σ(e_j)_k conj σ(r_j)_k.
+
+  So OpenFHE's perturbation (ZSampleSigmaP → ZSampleSigma2x2) removes R z's covariance only on average over slots on the diagonal, and with the conjugate on the off-diagonal. The output is not the spherical D_{Λ⊥, s} MP12 specifies.
+- The gadget sampler is not the cause: Σ_z / c² = I within 0.5% (`gadget_probe`, 327,680 samples). OpenFHE's `GaussSampGqArbBase` has `l[0] = sqrt(base * (1 + 1 / k) + 1)` with `size_t k` (integer division; dgsampling-impl.h:78 and :154), which is a bug against GM18's Algorithm 3 but did not show in Σ_z.
+- `ZSampleF` alone (`zsamplef_probe.cpp`, N = 2048, f = s²(1 + 0.2 Re x), 1,000 samples): each slot's variance follows f's slot value with slope 0.51 ± 0.01, not 1. So the ring sampler honours about half of a non-constant covariance, a second lead next to the conjugated cross term `vb += r · eᵀ` in `ZSampleSigmaP` (the covariance of components (0, 1) needs e_k conj(r_k)). How the two combine into the measured slope 1 on the offsets' diagonal is not worked out; the convention ZSampleF expects for f should be checked against the paper it implements before reporting upstream.
+- Effect on tracing (`effect_probe.py`; e1 independent of R, leak weights Gaussian):
+
+  | slots the leak uses | variance ratio, mean | max over 2,000 leaks |
+  |---|---|---|
+  | 1 | 1.0039 | 1.052 |
+  | 4 | 0.9995 | 1.041 |
+  | 16 | 1.0021 | 1.019 |
+  | 256 | 0.9999 | 1.0034 |
+  | 4,096 | 1.0000 | 1.0008 |
+  | 16,384 | 1.0000 | 1.0002 (200 leaks) |
+
+  The per-slot block's largest eigenvalue: mean 1.033, 99th percentile 1.129, max 1.266. A leak entirely in the worst direction of the worst slot would see D 1.125× too small; nobody without R and e1 can aim there, and a one-slot leak is untraceable (threshold ≫ 1).
+- Implications: A15's bound holds for realistic leaks to a fraction of a percent, but it is not a strict worst-case bound with this sampler; and the offsets leak some information about R's per-slot energies to a coalition (their differences' covariance). Options and recommendation: TODO.md, "OpenFHE sampler: per-slot covariance of the first two offset components".

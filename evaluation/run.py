@@ -8,13 +8,14 @@
     uv run python evaluation/run.py --only X10      # written precision (~15 min)
     uv run python evaluation/run.py --only X11      # blind snapping (~35 min)
     uv run python evaluation/run.py --only X12      # detectability (~4 h with the wild sample)
+    uv run python evaluation/run.py --only X13      # multi-block estimate (~25 min)
     uv run python evaluation/figures.py             # figures from the results
 
 Results go to build/evaluation/<experiment>.json. The default run takes about
 20 minutes, mostly the 306 user keys (~0.75 s each at N = 2^15) and X2's three
 datasets. X7 keeps its 1,000 users in build/evaluation/X7-store between runs.
-X7, X8, X10 and X11 run only when named (X8, X10 and X11 are in the default
---quick run, so the nightly smoke test covers them). X10 and X11 keep their
+X7, X8, X10, X11 and X13 run only when named (X8, X10, X11 and X13 are in
+the default --quick run, so the nightly smoke test covers them). X10 and X11 keep their
 20 users in build/evaluation/X10-store and X11-store. X12 runs only when
 named, not even in --quick (it needs the wild corpus, corpus/wild/fetch.py;
 without it, only the corpus part runs); its wild results are kept in
@@ -35,6 +36,7 @@ from ldw_engine import Engine  # noqa: E402
 
 import detectability  # noqa: E402
 import experiments  # noqa: E402
+import multiblock  # noqa: E402
 import snapping  # noqa: E402
 from common import RESULTS, Population, log, save  # noqa: E402
 
@@ -79,6 +81,8 @@ FULL = {
     # Not in any default run (about 4 h with the wild standard sample): run
     # with --only X12
     "X12": {"users": 3, "wild_jobs": 2},
+    # Not in the default run (about 25 minutes): run with --only X13
+    "X13": {"blocks": [1, 1.5, 2, 3, 5], "users": 128, "records": 100, "coalition": 16},
 }
 QUICK = {
     "X1": {"Ms": [64, 1024], "innocents": 5, "records": 1},
@@ -114,8 +118,9 @@ QUICK = {
         "wild_jobs": 2,
         "wild_limit": 20,
     },
+    "X13": {"blocks": [1.5], "users": 6, "records": 2, "coalition": 3},
 }
-DEFAULT = [x for x in FULL if x not in ("X7", "X8", "X10", "X11", "X12")]
+DEFAULT = [x for x in FULL if x not in ("X7", "X8", "X10", "X11", "X12", "X13")]
 QUICK_DEFAULT = [x for x in FULL if x not in ("X7", "X12")]
 
 
@@ -181,6 +186,8 @@ def main() -> None:
             "X12" + suffix,
             detectability.experiment(store, suffix=suffix, **sizes["X12"]),
         )
+    if "X13" in args.only:
+        save("X13" + suffix, multiblock.multiblock(pop, **sizes["X13"]))
     log(f"total {time.time() - start:.0f} s")
 
 

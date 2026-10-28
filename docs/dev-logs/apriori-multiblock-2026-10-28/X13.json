@@ -1,0 +1,415 @@
+{
+ "users": 128,
+ "coalition": 16,
+ "records": 100,
+ "epsilon": 1e-06,
+ "width": 8,
+ "slots": 16384,
+ "rows": [
+  {
+   "B": 1,
+   "M": 16384,
+   "f": 1.0,
+   "records": 100,
+   "users": 128,
+   "estimate_over_tau": {
+    "mean": 0.9991679428036552,
+    "sd": 0.005593299828159032,
+    "pred": 1.0,
+    "single_block_mean": 0.9991679428036552,
+    "single_block_pred": 1.0,
+    "note": "measured with the engine before the fix (single-block estimate); the corrected estimate is exactly that times sqrt(f)"
+   },
+   "clean": {
+    "c": 1,
+    "noise_var": 0.0,
+    "D_mean": 0.008293564799016719,
+    "D_sd": 4.632118264476498e-05,
+    "D_pred": 0.008286407592029855,
+    "D_pred_single_block": 0.008286407592029855,
+    "D_over_pred": 1.0008637285708404,
+    "D_over_pred_single_block": 1.0008637285708404,
+    "innocent_z": {
+     "std": 1.0118316488503383,
+     "count": 12700,
+     "window": 0.03344339441386385
+    }
+   },
+   "noise": {
+    "c": 1,
+    "noise_var": 0.010000000000000002,
+    "D_mean": 0.0035445345726844587,
+    "D_sd": 2.128457962937321e-05,
+    "D_pred": 0.0035372598195849278,
+    "D_pred_single_block": 0.0035372598195849278,
+    "D_over_pred": 1.0020566069416932,
+    "D_over_pred_single_block": 1.0020566069416932,
+    "innocent_z": {
+     "std": 0.9948158486198422,
+     "count": 12700,
+     "window": 0.03344339441386385
+    }
+   },
+   "grid": {
+    "c": 1,
+    "noise_var": 0.08333333333333333,
+    "D_mean": 0.0013387268090975957,
+    "D_sd": 5.46255047393985e-06,
+    "D_pred": 0.0013357377325057891,
+    "D_pred_single_block": 0.0013357377325057891,
+    "D_over_pred": 1.0022377720708684,
+    "D_over_pred_single_block": 1.0022377720708684,
+    "innocent_z": {
+     "std": 0.9986316986860875,
+     "count": 12700,
+     "window": 0.03344339441386385
+    }
+   },
+   "coalition": {
+    "c": 16,
+    "noise_var": 0.0,
+    "D_mean": 0.03313887989938625,
+    "D_sd": 0.00019208120661738393,
+    "D_pred": 0.03314563036811942,
+    "D_pred_single_block": 0.03314563036811942,
+    "D_over_pred": 0.9997963391053905,
+    "D_over_pred_single_block": 0.9997963391053905,
+    "innocent_z": {
+     "std": 0.999520768215999,
+     "count": 11200,
+     "window": 0.03561256048483055
+    },
+    "members": {
+     "std": 0.03181433076324849,
+     "count": 1600,
+     "pred": 0.032093118603818326,
+     "pred_a14": 0.032093118603818326
+    }
+   }
+  },
+  {
+   "B": 1.5,
+   "M": 24576,
+   "f": 1.037037037037037,
+   "records": 100,
+   "users": 128,
+   "estimate_over_tau": {
+    "mean": 1.0006759874737534,
+    "sd": 0.0049336586951934155,
+    "pred": 1.0,
+    "single_block_mean": 0.9826443125835337,
+    "single_block_pred": 0.9819805060619657,
+    "note": "measured with the engine before the fix (single-block estimate); the corrected estimate is exactly that times sqrt(f)"
+   },
+   "clean": {
+    "c": 1,
+    "noise_var": 0.0,
+    "D_mean": 0.006885488614566489,
+    "D_sd": 3.393520304431111e-05,
+    "D_pred": 0.006889977372564036,
+    "D_pred_single_block": 0.006765823467065927,
+    "D_over_pred": 0.9993485090364126,
+    "D_over_pred_single_block": 1.0176867085112489,
+    "innocent_z": {
+     "std": 0.9979022612945897,
+     "count": 12700,
+     "window": 0.03344339441386385
+    }
+   },
+   "noise": {
+    "c": 1,
+    "noise_var": 0.010000000000000002,
+    "D_mean": 0.0029050676713706747,
+    "D_sd": 1.4442002215131932e-05,
+    "D_pred": 0.002899877272307303,
+    "D_pred_single_block": 0.002888160548544119,
+    "D_over_pred": 1.0017898685275195,
+    "D_over_pred_single_block": 1.0058539414767225,
+    "innocent_z": {
+     "std": 1.0023430790626668,
+     "count": 12700,
+     "window": 0.03344339441386385
+    }
+   },
+   "grid": {
+    "c": 1,
+    "noise_var": 0.08333333333333333,
+    "D_mean": 0.0010936474563500156,
+    "D_sd": 3.3642039344881934e-06,
+    "D_pred": 0.0010912844789091442,
+    "D_pred_single_block": 0.0010906252916071302,
+    "D_over_pred": 1.0021653175560907,
+    "D_over_pred_single_block": 1.0027710385648878,
+    "innocent_z": {
+     "std": 0.9991036252380718,
+     "count": 12700,
+     "window": 0.03344339441386385
+    }
+   },
+   "coalition": {
+    "c": 16,
+    "noise_var": 0.0,
+    "D_mean": 0.02756371632403354,
+    "D_sd": 0.00014172276272237356,
+    "D_pred": 0.027559909490256145,
+    "D_pred_single_block": 0.02706329386826371,
+    "D_over_pred": 1.0001381294005607,
+    "D_over_pred_single_block": 1.0184908185310237,
+    "innocent_z": {
+     "std": 1.0172979900927985,
+     "count": 11200,
+     "window": 0.03561256048483055
+    },
+    "members": {
+     "std": 0.026301150177995527,
+     "count": 1600,
+     "pred": 0.026684767619686453,
+     "pred_a14": 0.026203921611325662
+    }
+   }
+  },
+  {
+   "B": 2,
+   "M": 32768,
+   "f": 1.0555555555555556,
+   "records": 100,
+   "users": 128,
+   "estimate_over_tau": {
+    "mean": 0.999640236398711,
+    "sd": 0.00399776171638916,
+    "pred": 1.0,
+    "single_block_mean": 0.9729783586085419,
+    "single_block_pred": 0.9733285267845753,
+    "note": "measured with the engine before the fix (single-block estimate); the corrected estimate is exactly that times sqrt(f)"
+   },
+   "clean": {
+    "c": 1,
+    "noise_var": 0.0,
+    "D_mean": 0.006022197408803756,
+    "D_sd": 2.407736936064908e-05,
+    "D_pred": 0.00601993554977439,
+    "D_pred_single_block": 0.005859375,
+    "D_over_pred": 1.0003757281138086,
+    "D_over_pred_single_block": 1.0277883577691742,
+    "innocent_z": {
+     "std": 1.0027091929821723,
+     "count": 12700,
+     "window": 0.03344339441386385
+    }
+   },
+   "noise": {
+    "c": 1,
+    "noise_var": 0.010000000000000002,
+    "D_mean": 0.0025217190641323582,
+    "D_sd": 9.444970681432255e-06,
+    "D_pred": 0.0025164255325635008,
+    "D_pred_single_block": 0.002501220405247206,
+    "D_over_pred": 1.002103591582726,
+    "D_over_pred_single_block": 1.0081954628397196,
+    "innocent_z": {
+     "std": 1.008638019672208,
+     "count": 12700,
+     "window": 0.03344339441386385
+    }
+   },
+   "grid": {
+    "c": 1,
+    "noise_var": 0.08333333333333333,
+    "D_mean": 0.0009474572864896205,
+    "D_sd": 3.061737417961249e-06,
+    "D_pred": 0.0009453653886918942,
+    "D_pred_single_block": 0.0009445092085415861,
+    "D_over_pred": 1.0022127928764357,
+    "D_over_pred_single_block": 1.003121280260027,
+    "innocent_z": {
+     "std": 1.0109293144056053,
+     "count": 12700,
+     "window": 0.03344339441386385
+    }
+   },
+   "coalition": {
+    "c": 16,
+    "noise_var": 0.0,
+    "D_mean": 0.02407355155849034,
+    "D_sd": 8.849800684010066e-05,
+    "D_pred": 0.02407974219909756,
+    "D_pred_single_block": 0.0234375,
+    "D_over_pred": 0.9997429108436446,
+    "D_over_pred_single_block": 1.027138199828921,
+    "innocent_z": {
+     "std": 1.0053484213134394,
+     "count": 11200,
+     "window": 0.03561256048483055
+    },
+    "members": {
+     "std": 0.02363833191142479,
+     "count": 1600,
+     "pred": 0.02331511012951821,
+     "pred_a14": 0.022693261794184082
+    }
+   }
+  },
+  {
+   "B": 3,
+   "M": 49152,
+   "f": 1.1111111111111112,
+   "records": 100,
+   "users": 128,
+   "estimate_over_tau": {
+    "mean": 0.9993380514845146,
+    "sd": 0.0030812789137119457,
+    "pred": 1.0,
+    "single_block_mean": 0.9480553185497034,
+    "single_block_pred": 0.9486832980505138,
+    "note": "measured with the engine before the fix (single-block estimate); the corrected estimate is exactly that times sqrt(f)"
+   },
+   "clean": {
+    "c": 1,
+    "noise_var": 0.0,
+    "D_mean": 0.00504633494447462,
+    "D_sd": 1.556011409359521e-05,
+    "D_pred": 0.005042947065374241,
+    "D_pred_single_block": 0.004784159653873394,
+    "D_over_pred": 1.0006718054059383,
+    "D_over_pred_single_block": 1.054800698465186,
+    "innocent_z": {
+     "std": 0.989885246996802,
+     "count": 12700,
+     "window": 0.03344339441386385
+    }
+   },
+   "noise": {
+    "c": 1,
+    "noise_var": 0.010000000000000002,
+    "D_mean": 0.0020714743615841353,
+    "D_sd": 7.45718926482834e-06,
+    "D_pred": 0.0020669932117692116,
+    "D_pred_single_block": 0.002042237909031005,
+    "D_over_pred": 1.0021679557481895,
+    "D_over_pred_single_block": 1.014315889654111,
+    "innocent_z": {
+     "std": 1.001400294534857,
+     "count": 12700,
+     "window": 0.03344339441386385
+    }
+   },
+   "grid": {
+    "c": 1,
+    "noise_var": 0.08333333333333333,
+    "D_mean": 0.0007741134831159465,
+    "D_sd": 2.100817100675279e-06,
+    "D_pred": 0.0007725860432138715,
+    "D_pred_single_block": 0.0007711885394289576,
+    "D_over_pred": 1.001977048272476,
+    "D_over_pred_single_block": 1.003792773799718,
+    "innocent_z": {
+     "std": 0.9915168152270557,
+     "count": 12700,
+     "window": 0.03344339441386385
+    }
+   },
+   "coalition": {
+    "c": 16,
+    "noise_var": 0.0,
+    "D_mean": 0.02017997016690455,
+    "D_sd": 7.232581618778196e-05,
+    "D_pred": 0.020171788261496962,
+    "D_pred_single_block": 0.019136638615493577,
+    "D_over_pred": 1.000405611307313,
+    "D_over_pred_single_block": 1.054520105248069,
+    "innocent_z": {
+     "std": 0.9980704771445346,
+     "count": 11200,
+     "window": 0.03561256048483055
+    },
+    "members": {
+     "std": 0.019549833232070244,
+     "count": 1600,
+     "pred": 0.01953125,
+     "pred_a14": 0.018528970665049098
+    }
+   }
+  },
+  {
+   "B": 5,
+   "M": 81920,
+   "f": 1.2222222222222223,
+   "records": 100,
+   "users": 128,
+   "estimate_over_tau": {
+    "mean": 0.9996019708656276,
+    "sd": 0.0027686604086795534,
+    "pred": 1.0,
+    "single_block_mean": 0.9041740028348335,
+    "single_block_pred": 0.9045340337332908,
+    "note": "measured with the engine before the fix (single-block estimate); the corrected estimate is exactly that times sqrt(f)"
+   },
+   "clean": {
+    "c": 1,
+    "noise_var": 0.0,
+    "D_mean": 0.0040985720409858414,
+    "D_sd": 1.135617018200634e-05,
+    "D_pred": 0.004096909563164654,
+    "D_pred_single_block": 0.0037057941330098194,
+    "D_over_pred": 1.000405788264436,
+    "D_over_pred_single_block": 1.1059902125909544,
+    "innocent_z": {
+     "std": 1.0080799691029139,
+     "count": 12700,
+     "window": 0.03344339441386385
+    }
+   },
+   "noise": {
+    "c": 1,
+    "noise_var": 0.010000000000000002,
+    "D_mean": 0.0016235561495672468,
+    "D_sd": 4.308442525322788e-06,
+    "D_pred": 0.001620034480728728,
+    "D_pred_single_block": 0.0015819106821341083,
+    "D_over_pred": 1.0021738233848791,
+    "D_over_pred_single_block": 1.0263260548800113,
+    "innocent_z": {
+     "std": 1.0010389343018085,
+     "count": 12700,
+     "window": 0.03344339441386385
+    }
+   },
+   "grid": {
+    "c": 1,
+    "noise_var": 0.08333333333333333,
+    "D_mean": 0.0006007762119134729,
+    "D_sd": 1.2313285474173734e-06,
+    "D_pred": 0.0005995231229858427,
+    "D_pred_single_block": 0.000597360073998875,
+    "D_over_pred": 1.0020901427811315,
+    "D_over_pred_single_block": 1.0057187248751485,
+    "innocent_z": {
+     "std": 1.0040828080029367,
+     "count": 12700,
+     "window": 0.03344339441386385
+    }
+   },
+   "coalition": {
+    "c": 16,
+    "noise_var": 0.0,
+    "D_mean": 0.01639050555841549,
+    "D_sd": 4.895620807709365e-05,
+    "D_pred": 0.016387638252658616,
+    "D_pred_single_block": 0.014823176532039278,
+    "D_over_pred": 1.000174967601351,
+    "D_over_pred_single_block": 1.1057350307465164,
+    "innocent_z": {
+     "std": 0.9947555822878315,
+     "count": 11200,
+     "window": 0.03561256048483055
+    },
+    "members": {
+     "std": 0.01584689297567687,
+     "count": 1600,
+     "pred": 0.01586726250905461,
+     "pred_a14": 0.014352478961620185
+    }
+   }
+  }
+ ]
+}

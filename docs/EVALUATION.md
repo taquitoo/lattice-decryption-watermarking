@@ -5,7 +5,7 @@ Measurements of tracing against the paper's §6 bounds, at production parameters
 Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ / ⟨w_leak, w_leak⟩ (DECISIONS.md A14). A user is accused when S_j exceeds the per-trace threshold τ = D · √(2 ln(n/ε)), ε = 10⁻⁶ (A15):
 - **D = `TraceDeviation`** = s‖Lᵀw_leak‖/‖w_leak‖², computed from the leak and its record. It is the sub-Gaussian parameter of an innocent user's score, because the user offsets are MP12 discrete Gaussians with spread s.
 - **What it guarantees.** The probability of accusing any innocent user is at most ε per trace, whatever the leakers did (any coalition, noise, rounding, any number of values), *given that OpenFHE's sampler meets its specification* (A15, "Assumption"; checked empirically, e.g. X7).
-- **No coalition size.** The tracer is never told c. The a-priori estimate `AccusationThreshold(M, n, ε, c)` = √(2 ln(n/ε)) · √((1 + 1/ℓ) c/M) is recorded next to it for the predictions; for a clean leak the two agree to within 1% (X3, X7).
+- **No coalition size.** The tracer is never told c. The a-priori estimate `AccusationThreshold(M, n, ε, c)` = √(2 ln(n/ε)) · √((1 + 1/ℓ) f c/M) is recorded next to it for the predictions, with the cross-block factor f = 1 + Σ_k B_k(B_k − 1)/(2(ℓ + 1)M) (1 on one block; added 2026-10-28, X13); for a clean leak the two agree to within 1% (X3, X7, X13).
 - **Until 2026-10-22** the tracer accused with that estimate's first version, √(2 ln(2n/ε)) · √(c_max/M), fixed before the leak. Where the change matters, the old results are quoted for comparison (from `build/evaluation-results-pre-per-trace/`).
 
 ## Summary
@@ -16,12 +16,13 @@ Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ 
 - **The closed-form predictions match the measurements** (scores, thresholds, crossover points) to within a few percent.
 - **Quantization (Eq 9).** The per-trace threshold narrows with the attacker's noise, so tracing survives a step δ up to **δ\* = σ_w √(12 (M/z² − (1 + 1/ℓ)))** ≈ σ_w √(12M)/z: 1.3 pt for the LaTeX article (crossover measured between 1 and 2 pt) and 3.7–3.9 pt for a full block (between 2 and 4 pt). With the old fixed threshold it was 0.42–0.78 pt. **Eq 9's σ_w √(12M) is still about 6× (= z) too optimistic** (7.6 and 22–23 pt), but the form √M is now right.
 - **Coalitions near the bounds (X8):** every member is caught at c\*/4 (2,400 member scores, none missed) and half at c\*, as the Gaussian member model predicts to within about 1 point at every c; the members' score tail is Gaussian down to 3.5σ.
-- **Collusion (Eq 10).** Half of an averaging coalition is caught at **c\* = M/(z²(1 + 1/ℓ))**: ≈ 97–103 at M = 4,096 (49% caught at c = 96) and ≈ 370–410 at M = 16,384 (90% at c = 256), without the tracer knowing c. Every member was caught up to c = 32 and 128, about c\*/3. In the paper's notation, C_B = √(2(1 + 1/ℓ)) ≈ 1.5 for the estimate.
+- **Collusion (Eq 10).** Half of an averaging coalition is caught at **c\* = M/(z²(1 + 1/ℓ) f)** (f = 1 on one block; X13): ≈ 97–103 at M = 4,096 (49% caught at c = 96) and ≈ 370–410 at M = 16,384 (90% at c = 256), without the tracer knowing c. Every member was caught up to c = 32 and 128, about c\*/3. In the paper's notation, C_B = √(2(1 + 1/ℓ)) ≈ 1.5 for the estimate.
 - **Attacks on the real PDF behave as the model predicts** (X4). Rounding the operands to one decimal is traced in both domains; rounding to whole points escapes, at 0.65 pt RMS of visible damage.
 - **Rounding back to the grid of round originals removes the watermark completely** when a document's coordinates are integers (X5). **The opt-in dither (C9) now gets the leaker accused**: from A = 0.75 pt against operand rounding and from A = 1 pt against position rounding, with margins of 1.8–2.8× (it reached only 0.5× the fixed threshold). It is still visible, so it stays off by default. An invisible alternative (a rigid shift per text block) loses its trace to an attacker who snaps blocks back to the grid (X6).
 - **Written precision (X10, 2026-10-27).** Writing the document's own decimals with error feedback costs at most 0.6% of σ_w on every document whose producer writes decimals, leaves tracing unchanged, and removes the "more decimals than the producer" giveaway on all of them. Whole-number documents cannot be matched (the watermark needs 2–3 decimals), and no rule restores the originals' exact zeros. Implemented the same day (C7: per class, steps between the former C7 step and 0.001 pt): at most 5·10⁻⁴ pt added on every corpus document, leaker margins unchanged.
 - **Blind snapping (X11, 2026-10-28): the watermark does not survive an informed leaker on small or regular documents.** With only their own copy, an attacker who snaps the layout back to its regularity removes tracing at 0.035–0.11 pt RMS of displacement on every corpus document of a few hundred values, leaving a layout *more* regular than the copy, and erases whole-number originals; long TeX documents need 0.2 pt (latex-article) and 0.8 pt (PIC.pdf). In the wild, 32 of 34 producer families' leakers escaped, 7 of them below 0.2 pt. No false accusation in 6,393 attacked traces.
 - **Real web PDFs (wild corpus, 2026-10-27):** the Signal walk returned every value exactly in all 1,974 of 2,000 sampled web PDFs that it could process; 5 were damaged and 5 needed more than 6 GB of memory, the one limitation found. About 12% of web PDFs are too small to trace (mostly scans); 31% of values are written with 0–2 decimals, which a copy (at least 3 at k = 1) cannot match ("Wild corpus survey").
+- **Documents of several blocks (X13, 2026-10-28): the a-priori model needed the cross-block factor.** Every block is decrypted with the same offset, so innocent scores spread by √f more, f = 1 + (B − 1)/18 for B full blocks. Measured at production on 1 to 5 blocks: the per-trace deviation matches the closed form with f to within 0.1% (without f it was 2.8% off at 2 blocks and 10.6% at 5), for clean leaks, 16-member coalitions and noisy leaks; the corrected estimate matches τ to 0.1%; members' spread follows √f too. c\* and c\*/4 shrink by f (18% at 5 blocks) and level off for long documents (TODO.md, "Collusion ceiling of long documents"); δ\* does not move. Accusations were always right: the per-trace threshold had the cross terms.
 - **Detectability (X12, 2026-10-28): every copy is recognizable from one file.** qpdf's re-serialization alone flags 100% of copies at 0.8–1.9% false alarms on 1,966 web PDFs; the Signal values alone, with every cosmetic tell fixed, still detect 92% at 1% false alarms (AUC 0.997), from about 30 values on. The values are noise where producers write repeats, grids and zeros; leaving zeros unwatermarked lowers detection only to 83%.
 
 ## X1. Separation as the document grows
@@ -38,10 +39,10 @@ One leaker and 50 innocent users, 5 fresh encryptions per size, accused with the
 | 1,024 | 0.049–0.051 | 1.000 | 0.025–0.038 | 0.11 | 0.19–0.20 | 5 of 5 | 0 |
 | 4,096 | 0.050–0.051 | 1.000 | 0.015–0.016 | 0.035 | 0.097–0.099 | 5 of 5 | 0 |
 | 16,384 | 0.050–0.051 | 1.000 | 0.0072–0.0097 | 0.024 | 0.049 | 5 of 5 | 0 |
-| 65,536 | 0.050 | 1.000 | 0.0033–0.0050 | 0.015 | 0.025 | 5 of 5 | 0 |
+| 65,536 (4 blocks) | 0.050 | 1.000 | 0.0033–0.0054 | 0.014 | 0.0265–0.0267 | 5 of 5 | 0 |
 
 - The leaker's score is 1 to three decimals, because e_sys/Δ is negligible next to the watermark.
-- **Innocent spread.** Innocent scores spread as √((1 + 1/ℓ)/M) on average. The per-trace threshold follows each record's actual spread, so it varies more between records at small M (1.46–2.44 at M = 16) and is nearly constant at large M.
+- **Innocent spread.** Innocent scores spread as √((1 + 1/ℓ) f/M) on average, with the cross-block factor f = 1 + (B − 1)/18 for B full blocks (1.17 at M = 65,536; X13). *Re-measured 2026-10-28:* the M = 65,536 row came from the run of 2026-10-22, the day before the per-trace deviation got its cross-block terms (c031353); its threshold, 0.025, was the single-block value, about 8% too low. The rerun on `feature/apriori-multiblock` gives 0.0265–0.0267, as predicted with f; the other rows did not change beyond run-to-run variation and are kept from the first run. The per-trace threshold follows each record's actual spread, so it varies more between records at small M (1.46–2.44 at M = 16) and is nearly constant at large M.
 - **Where the leaker is caught.** From M = 64 on, in every trace. The threshold reaches 1 at M ≈ (1 + 1/ℓ) · 2 ln(n/ε): about 37 values for these 51 users, about 52 for 10⁴ users. At M = 16 the threshold is above 1, so the leak is reported as untraceable and nobody is accused.
 
 ## X2. Quantization and noise (Eq 9)
@@ -408,6 +409,38 @@ At ≤ 0.3 pt every PIC record was caught (C3: 0.53 / 1.70, by the operand domai
 
 **Cosmetic tells and their fixes** (TODO.md, "The protection is still detectable"): preserve the original's file structure (rewrite only the content streams' bytes, keep object numbers, order, header, /ID, lengths, filters, compression level, linearization and incremental sections); rewrite numbers in place inside the original's token stream (keeping its whitespace, spelling and hex case); mimic the producer's number formatter (trailing zeros, `.5`). They cost nothing in tracing, but with values alone still detecting 92–96% of copies, they would only stop the cheapest detector. **Inherent tells**: the noise itself (cluster spread, the lost repeats and grids, uniform last digits, decimals on whole-number originals). They can only be reduced by leaving predictable values unwatermarked, which shrinks M and does not remove the jitter of the values that carry the watermark.
 
+## X13. The a-priori estimate on documents of several blocks
+
+`run.py --only X13` (named only, about 1 h; in `--quick`; DECISIONS.md G8). Run of 2026-10-28 on `feature/apriori-multiblock`, 3,564 s. A document of more than N/2 = 16,384 values spans several ciphertext blocks, all decrypted with the same user offset g, so a leaker's watermark at slot k is correlated across the blocks covering it. The per-trace threshold always accounted for this (A15). The a-priori model did not (A14: the critic review's C-E3): its innocent spread lacked the factor f = 1 + Σ_k B_k(B_k − 1)/(2(ℓ + 1)M), derived and simulated in `docs/dev-logs/apriori-multiblock-2026-10-28/`. X13 measures it at production on synthetic layouts of B = 1 (control), 1.5, 2, 3 and 5 blocks, 100 records each, with a pool of 128 users (12,700 innocent scores per B and case). Each record traces four leaks: a clean leak (rotating leaker), the same plus Gaussian noise of variance 4σ_w², the same rounded to a 1 pt grid, and an exact average of 16 users.
+
+**The per-trace deviation D against the closed form** (mean over 100 records of D / prediction; record-to-record sd 0.3–0.6%):
+
+| B | M | f | clean, with f | without f | noise 4σ_w², with f | without f | 1 pt grid, with f | without f | 16-user average, with f | without f |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 16,384 | 1.000 | 1.0009 | 1.0009 | 1.0021 | 1.0021 | 1.0022 | 1.0022 | 0.9998 | 0.9998 |
+| 1.5 | 24,576 | 1.037 | 0.9993 | 1.0177 | 1.0018 | 1.0059 | 1.0022 | 1.0028 | 1.0001 | 1.0185 |
+| 2 | 32,768 | 1.056 | 1.0004 | 1.0278 | 1.0021 | 1.0082 | 1.0022 | 1.0031 | 0.9997 | 1.0271 |
+| 3 | 49,152 | 1.111 | 1.0007 | 1.0548 | 1.0022 | 1.0143 | 1.0020 | 1.0038 | 1.0004 | 1.0545 |
+| 5 | 81,920 | 1.222 | 1.0004 | 1.1060 | 1.0022 | 1.0263 | 1.0021 | 1.0057 | 1.0002 | 1.1057 |
+
+- **The factor is right**, for clean leaks and coalitions alike, to within 0.1% from 1 to 5 blocks; without it the model is off by √f (10.6% at 5 blocks). The noisy cases sit 0.2% high at every B, including B = 1 (the realized noise variance against its nominal value), and f matters less there because it multiplies only the watermark's part: at 1 pt rounding the single-block model is still within 0.6%.
+- **The a-priori estimate** (`AccusationThreshold`) over the per-trace τ, clean leak: before the correction 0.9992, 0.9826, 0.9730, 0.9481, 0.9042 (= f^(−1/2) to within 0.001); after it 0.9992, 1.0007, 0.9996, 0.9993, 0.9996. (The run used the engine built before the correction; the corrected estimate is exactly the old one times √f, and a `--quick` run with the corrected engine gives 1.0013 at 1.5 blocks.)
+- **Innocent S/D** has standard deviation 0.990–1.017 in all 20 cases (window ± 0.033 at 5.33σ), and no innocent user was accused anywhere.
+
+**Coalition members' spread around 1** (16-user averages, 1,600 member scores per B):
+
+| B | measured | predicted with f √((1 + 1/ℓ)(c − 1) f/M) | A14 without f | measured / with f |
+|---:|---:|---:|---:|---:|
+| 1 | 0.0318 | 0.0321 | 0.0321 | 0.991 |
+| 1.5 | 0.0263 | 0.0267 | 0.0262 | 0.986 |
+| 2 | 0.0236 | 0.0233 | 0.0227 | 1.014 |
+| 3 | 0.0196 | 0.0195 | 0.0185 | 1.001 |
+| 5 | 0.0159 | 0.0159 | 0.0144 | 0.999 |
+
+The members' spread carries the same factor: at 5 blocks A14's model was 10% low, the corrected one is exact.
+
+**What changes in the planning numbers** (production, ε = 10⁻⁶, n = 3): c\* = M/(z²(1 + 1/ℓ) f) is 925 instead of 976 at 2 blocks, 1,318 instead of 1,465 at 3 and 1,997 instead of 2,441 at 5; c\*/4 likewise. For long documents c\* levels off at 2(ℓ + 1)(N/2)/(z²(1 + 1/ℓ)) ≈ 8,800 (6,300 at n = 1,000), because innocent scores are linear in an offset of fixed dimension; 1.6% of the wild sample's files exceed 5 blocks and 0.4% exceed 18. δ\* changes by less than 0.01%. A prototype on `experiment/per-block-keys` shows that one key per group of blocks lifts the ceiling as derived (TODO.md, "Collusion ceiling of long documents").
+
 ## Exposure: how predictable real layouts are
 
 `evaluation/exposure.py` (2026-10-12; no keys, no engine) measures, for each corpus document, how many Signal values an attacker could predict without any key, and so restore by snapping a copy (TODO.md, "Resist rounding to round originals without visible cost"). It also measures how many decimals the producer wrote against what the client writes after decryption (TODO.md, "The protection is still detectable from the content streams").
@@ -512,6 +545,7 @@ uv run python evaluation/run.py --only X7   # the calibration, ~35–50 min (key
 uv run python evaluation/run.py --only X8   # coalitions near c*/4 and c*, ~15 min
 uv run python evaluation/run.py --only X10  # written precision on the corpus and PIC.pdf, ~15–20 min (users kept in build/evaluation/X10-store)
 uv run python evaluation/run.py --only X11  # blind snapping on the corpus and PIC.pdf, ~35 min (users kept in build/evaluation/X11-store)
+uv run python evaluation/run.py --only X13  # the a-priori estimate on 1 to 5 blocks, ~1 h
 uv run python evaluation/snapping.py --wild --subset build/wild-corpus/standard-subset.json  # X11 on the wild subset, ~40 min
 uv run python evaluation/scale.py     # manual: 5,000 users, ~10 GB of keys, deleted afterwards
 uv run python evaluation/figures.py   # regenerates docs/evaluation/*.png

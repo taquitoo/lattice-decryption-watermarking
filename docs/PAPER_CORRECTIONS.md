@@ -25,8 +25,8 @@ Notation used below: k = ⌈log_b q⌉ is the number of gadget digits (the paper
 | 8 | §5.2, Eq 5 | Error | "retained at full precision" must become "rounded to the original's precision, between 10⁻⁶ and 10⁻³ pt" |
 | 9 | §6.1, Eq 7 | Error | missing minus sign |
 | 10 | §6.1, after Eq 8 | Error | a single block does not give M = 16,384; M is the number of coordinates |
-| 11 | §6.1 / §6.3 / A.1 / A.3 | Error | innocent spread is √((1 + 1/ℓ)c/M), not √(c/M); independence across coordinates is not given |
-| 12 | §6.3, Eqs 23–27 | Gap | replace Eq 25 by the implemented per-trace sub-Gaussian bound (no C_B, no c_max), stating its assumption that the sampler meets its specification; the a-priori estimate has C_B = √(2(1 + 1/ℓ)) |
+| 11 | §6.1 / §6.3 / A.1 / A.3 | Error | innocent spread is √((1 + 1/ℓ)c/M) (times √f over several ciphertexts, item 12), not √(c/M); independence across coordinates is not given |
+| 12 | §6.3, Eqs 23–27 | Gap | replace Eq 25 by the implemented per-trace sub-Gaussian bound (no C_B, no c_max), stating its assumption that the sampler meets its specification; the a-priori estimate has C_B = √(2(1 + 1/ℓ) f), with the cross-block factor f of multi-block documents, and the collusion bound levels off with M |
 | 13 | §6.3 | Error | ℓ does enter the collusion bound (weakly) |
 | 14 | §6.2, Eq 9; A.2 | Error | with the per-trace threshold δ\* = σ_w√(12(M/z² − (1 + 1/ℓ))) ≈ σ_w√(12M)/z: z ≈ 6 below Eq 9 (a fixed threshold would give only M^(1/4)) |
 | 15 | §6.2 (new) | Gap | rounding back to the grid of round originals erases the watermark; a secret dither gets the leaker accused with item 12's per-trace bound, at a visible cost |
@@ -296,10 +296,12 @@ for the implementation.
 ```
 
 Then, in place of Eqs 26–27, keep the a-priori estimate for design:
-- For a clean average of c copies, D ≈ √((1 + 1/ℓ)c/M), so τ ≈ √(2 ln(n/ε))·√((1 + 1/ℓ)c/M); in the notation of Eq 25, C_B = √(2(1 + 1/ℓ)) ≈ 1.5 (a prediction of the per-trace threshold, not the accusation rule).
-- Members score ≈ 1, so half of a coalition is caught up to c\* = M/(2(1 + 1/ℓ) ln(n/ε)), at least one member below c\* for an exact average (the members' scores sum to c), and every member up to c\*/4 (Eq 27's margin of 2τ̄).
+- For a clean average of c copies, D ≈ √((1 + 1/ℓ) f c/M), so τ ≈ √(2 ln(n/ε))·√((1 + 1/ℓ) f c/M); in the notation of Eq 25, C_B = √(2(1 + 1/ℓ) f) ≈ 1.5 on one block (a prediction of the per-trace threshold, not the accusation rule).
+- **The cross-block factor f** (added 2026-10-28): a document of M > N/2 coordinates spans several ciphertexts, all decrypted with the same offset, so the watermark at slot k is correlated across the B_k ciphertexts covering it, and f = 1 + Σ_k B_k(B_k − 1)/(2(ℓ + 1)M) (1 + (B − 1)/(2(ℓ + 1)) for B full ciphertexts; 1 for one). Suggested text: "When the coordinates span $B$ ciphertexts, all decrypted with the same offset, each pair of ciphertexts adds a fraction $1/(2(\ell+1))$ to the innocent variance, so that $M$ is replaced by $M/f$ with $f = 1 + (B-1)/(2(\ell+1))$."
+- Members score ≈ 1, so half of a coalition is caught up to c\* = M/(2(1 + 1/ℓ) f ln(n/ε)), at least one member below c\* for an exact average (the members' scores sum to c), and every member up to c\*/4 (Eq 27's margin of 2τ̄).
+- **The collusion bound does not grow without limit:** M/f tends to 2(ℓ + 1)·N/2, so c\* levels off at 2(ℓ + 1)(N/2)/(2(1 + 1/ℓ) ln(n/ε)) for long documents (≈ 8,800 for n = 3 and ≈ 6,300 for n = 1,000 at ε = 10⁻⁶, N = 2¹⁵). State it next to Eq 27: the bound is set by the dimension of the users' offsets, and longer documents stop helping beyond about 2(ℓ + 1) ciphertexts.
 
-Update the example of §6.3 ("on the order of 10³ malicious users"): with M = 10⁵, n = 10⁴, ε = 10⁻⁶, **c\* ≈ 1,930**, and Eq 27 gives **c ≈ 480**.
+Update the example of §6.3 ("on the order of 10³ malicious users"): with M = 10⁵, n = 10⁴, ε = 10⁻⁶, **c\* ≈ 1,930** for coordinates in one ciphertext (as the paper's model implicitly assumes), and Eq 27 gives **c ≈ 480**. At N = 2¹⁵, 10⁵ coordinates span 6.1 ciphertexts (f = 1.28), which gives **c\* ≈ 1,500** and **c ≈ 380**.
 
 **State the assumption wherever the bound is claimed** (the abstract, §6.3, the conclusion): "a bound, given that the trapdoor sampler meets its specification (checked empirically)", never "exact" alone. A sampler whose spread exceeds s by a factor 1 + δ raises the real ε by about a factor (n/ε)^(2δ).
 
@@ -335,6 +337,8 @@ long as
   \approx \frac{\sigma_w\sqrt{12M}}{z} .
 \end{equation}
 ```
+
+On coordinates spanning several ciphertexts, $1 + 1/\ell$ becomes $(1 + 1/\ell) f$ (item 12's cross-block factor); next to $M/z^2$ it changes $\delta^*$ by less than $0.01\%$, so the formula above can be quoted without it.
 
 **Why:**
 - Eq 9 sets z = 1 (one standard deviation), which is not a detection criterion. Its √M form is right, its constant is z ≈ 6 too large.
