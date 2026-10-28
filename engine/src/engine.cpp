@@ -477,6 +477,21 @@ double CryptoEngine::TraceThreshold(const std::vector<double> &leakedResidual,
          std::sqrt(2 * std::log(static_cast<double>(n) / epsilon));
 }
 
+double CryptoEngine::CrossBlockFactor(size_t M) const {
+  if (M == 0) {
+    return 1.0;
+  }
+  // B_k is full + 1 for the first `rest` slots and full for the others; each
+  // slot contributes B_k (B_k - 1) ordered pairs of blocks
+  size_t slots = SlotCount();
+  double full = static_cast<double>(M / slots);
+  double rest = static_cast<double>(M % slots);
+  double pairs = rest * (full + 1) * full +
+                 (static_cast<double>(slots) - rest) * full * (full - 1);
+  return 1.0 + pairs / (2.0 * static_cast<double>(m_width + 1) *
+                        static_cast<double>(M));
+}
+
 double CryptoEngine::AccusationThreshold(size_t M, size_t n, double epsilon,
                                          size_t cMax) const {
   if (M == 0 || n == 0 || cMax == 0 || !(epsilon > 0 && epsilon < 1)) {
@@ -485,8 +500,8 @@ double CryptoEngine::AccusationThreshold(size_t M, size_t n, double epsilon,
   }
   double z = std::sqrt(2 * std::log(static_cast<double>(n) / epsilon));
   double spread = 1.0 + 1.0 / static_cast<double>(m_width);
-  return z *
-         std::sqrt(spread * static_cast<double>(cMax) / static_cast<double>(M));
+  return z * std::sqrt(spread * CrossBlockFactor(M) *
+                       static_cast<double>(cMax) / static_cast<double>(M));
 }
 
 } // namespace ldw

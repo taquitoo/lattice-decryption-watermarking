@@ -249,15 +249,14 @@ int main() {
         "TraceThreshold = TraceDeviation * sqrt(2 ln(n / epsilon))");
 
   // The a-priori estimate predicts the per-trace threshold of a clean leak,
-  // up to the cross-block terms. The values at slot k of the B_k blocks are
+  // cross-block terms included. The values at slot k of the B_k blocks are
   // decrypted with the same g evaluated at zeta^(5^k), so their h vectors
   // have the positive mean cosine 1 / (2(l + 1)) (see above): D^2 grows by
-  // the factor f = 1 + sum_k B_k (B_k - 1) / (2 (l + 1) M), which the
-  // estimate (a single-block formula) omits: f = 1.077 here (300 slots in 3
-  // blocks, 724 in 2), so estimate / tau = f^(-1/2) = 0.964. Around that,
-  // D^2 is a ratio of sums over M slots of w_k^2 sigma(e1)-energies, whose
-  // relative std is below sqrt(3.3 / M) ~ 3.7% here (measured: 1.4%), so
-  // 5.33 z gives 20% (F9)
+  // the factor f = 1 + sum_k B_k (B_k - 1) / (2 (l + 1) M) (CrossBlockFactor,
+  // DECISIONS.md A14): f = 1.077 here (300 slots in 3 blocks, 724 in 2).
+  // Around the estimate, D^2 is a ratio of sums over M slots of w_k^2
+  // sigma(e1)-energies, whose relative std is below sqrt(3.3 / M) ~ 3.7%
+  // here (measured: 1.4%), so 5.33 z gives 20% (F9)
   double l = static_cast<double>(engine.Width());
   auto crossFactor = [&](size_t length) {
     double pairs = 0;
@@ -268,13 +267,15 @@ int main() {
     return 1 + pairs / (2 * (l + 1) * static_cast<double>(length));
   };
   const double fM = crossFactor(M);
+  Check(std::fabs(engine.CrossBlockFactor(M) / fM - 1) < 1e-12,
+        "CrossBlockFactor counts the pairs of blocks per slot (" + Sci(fM) +
+            ")");
   double estimate = engine.AccusationThreshold(M, users.size(), eps, 1);
   std::cout << "    a-priori estimate " << estimate << " (per-trace " << tau
             << "; cross-block factor f = " << fM << ")" << std::endl;
-  Check(std::fabs(estimate * std::sqrt(fM) / tau - 1) <
-            TwoSidedZ() * std::sqrt(3.3 / M),
+  Check(std::fabs(estimate / tau - 1) < TwoSidedZ() * std::sqrt(3.3 / M),
         "AccusationThreshold estimates the per-trace threshold of a clean "
-        "leak, up to the cross-block factor");
+        "leak of several blocks");
 
   std::vector<size_t> coalition{0, 2, 4};
   std::vector<double> averaged(M, 0.0);
@@ -415,7 +416,24 @@ int main() {
         std::sqrt(2 * std::log(6 / 1e-6)) * std::sqrt((1 + 1 / l) * 4 / 1000.0);
     Check(std::fabs(engine.AccusationThreshold(1000, 6, 1e-6, 4) / expected -
                     1) < 1e-12,
-          "AccusationThreshold = sqrt(2 ln(n/eps)) sqrt((1 + 1/l) cMax / M)");
+          "AccusationThreshold = sqrt(2 ln(n/eps)) sqrt((1 + 1/l) cMax / M) "
+          "on one block");
+    // B full blocks: f = 1 + (B - 1) / (2 (l + 1)), in the estimate as sqrt(f)
+    bool blocksOk = engine.CrossBlockFactor(0) == 1.0 &&
+                    engine.CrossBlockFactor(slots) == 1.0;
+    for (size_t B : {2, 3, 5}) {
+      double f = 1 + (B - 1.0) / (2 * (l + 1));
+      double M = static_cast<double>(B * slots);
+      double want = std::sqrt(2 * std::log(6 / 1e-6)) *
+                    std::sqrt((1 + 1 / l) * f * 4 / M);
+      blocksOk =
+          blocksOk &&
+          std::fabs(engine.CrossBlockFactor(B * slots) / f - 1) < 1e-12 &&
+          std::fabs(engine.AccusationThreshold(B * slots, 6, 1e-6, 4) / want -
+                    1) < 1e-12;
+    }
+    Check(blocksOk, "on B full blocks, CrossBlockFactor = 1 + (B - 1) / "
+                    "(2 (l + 1)) and the estimate grows by its square root");
     Check(
         ThrowsInvalid([&] { engine.AccusationThreshold(0, 6, 1e-6, 1); }) &&
             ThrowsInvalid(

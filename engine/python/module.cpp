@@ -390,6 +390,20 @@ PYBIND11_MODULE(_native, m) {
            "    ValueError: as trace_deviation, or n is 0, or epsilon is "
            "outside (0, 1).")
       .def(
+          "cross_block_factor",
+          [](const PyEngine &self, size_t M) {
+            return self.Get().CrossBlockFactor(M);
+          },
+          py::arg("M"),
+          "The cross-block factor of an innocent score's variance for a "
+          "signal of M values (DECISIONS.md A14): every block is decrypted "
+          "with the same offset, so a leaker's watermark is correlated "
+          "across blocks at the same slot. f = 1 + sum_k B_k (B_k - 1) / "
+          "(2 (l + 1) M), with B_k the blocks covering slot k: 1 for one "
+          "block, 1 + (B - 1)/(2(l + 1)) for B full blocks.\n\n"
+          "Args:\n"
+          "    M: number of values in the signal (0 gives 1).")
+      .def(
           "accusation_threshold",
           [](const PyEngine &self, size_t M, size_t n, double epsilon,
              size_t cMax) {
@@ -398,9 +412,10 @@ PYBIND11_MODULE(_native, m) {
           py::arg("M"), py::arg("n"), py::arg("epsilon"), py::arg("c_max"),
           "A-priori estimate of trace_threshold before any leak, for "
           "planning (DECISIONS.md A15): "
-          "sqrt(2 ln(n / epsilon)) * sqrt((1 + 1/l) * c_max / M) for a "
-          "coalition of up to c_max users averaging their copies. A Gaussian "
-          "approximation, not a bound: accuse with trace_threshold.\n\n"
+          "sqrt(2 ln(n / epsilon)) * sqrt((1 + 1/l) * f * c_max / M) for a "
+          "coalition of up to c_max users averaging their copies, with f = "
+          "cross_block_factor(M). A Gaussian approximation, not a bound: "
+          "accuse with trace_threshold.\n\n"
           "Args:\n"
           "    M: number of values in the signal.\n"
           "    n: number of users scored.\n"

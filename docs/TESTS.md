@@ -173,7 +173,8 @@ Tracing (§6, A14, A15). Six users, user 2 the leaker; a one-block signal and a 
 | a single leaker is the only user accused | at ε = 10⁻⁷ on the three-block leak | statistical | A15, TM 2–3 |
 | the leaker scores 1 | within 10⁻³ (its residual is its own watermark) | exact | A14 |
 | TraceThreshold = TraceDeviation * sqrt(2 ln(n / epsilon)) | the threshold's definition (10⁻¹²) | exact | A15 |
-| AccusationThreshold estimates the per-trace threshold of a clean leak, up to the cross-block factor | estimate·√f matches τ within 5.33√(3.3/M), with f = 1 + Σ B_k(B_k − 1)/(2(ℓ + 1)M) | statistical | A15, TODO "A-priori estimate on multi-block leaks" |
+| CrossBlockFactor counts the pairs of blocks per slot | `CrossBlockFactor(M)` equals an independent count f = 1 + Σ B_k(B_k − 1)/(2(ℓ + 1)M) for the 2,348-value leak (3 partial blocks) | exact | A14 |
+| AccusationThreshold estimates the per-trace threshold of a clean leak of several blocks | the estimate (which includes f) matches τ within 5.33√(3.3/M) | statistical | A14, A15 |
 | every member of an averaging coalition of 3 is accused, nobody else | a 3-copy average at ε = 10⁻⁷ | statistical | A14, A15, TM 2–3 |
 | the members' scores sum to the coalition size | the scores of an exact average sum to 3 (10⁻³) | exact, mutation-sensitive | A14 |
 | TraceScores rejects a residual of the wrong length | | error path | |
@@ -188,7 +189,8 @@ Tracing (§6, A14, A15). Six users, user 2 the leaker; a one-block signal and a 
 | scores come in the users' order; no users give no scores | reversed users give reversed scores; an empty list gives none | exact | |
 | TraceScores(alpha w) = TraceScores(w) / alpha and TraceDeviation(alpha w) = TraceDeviation(w) / \|alpha\| | for α = 3.7 and −2 | exact | A15 |
 | scores and deviation do not depend on Delta | an engine with 2Δ, given half the leak, gives the same scores and D | exact | A14 |
-| AccusationThreshold = sqrt(2 ln(n/eps)) sqrt((1 + 1/l) cMax / M) | the a-priori estimate's closed form | exact | A15 |
+| AccusationThreshold = sqrt(2 ln(n/eps)) sqrt((1 + 1/l) cMax / M) on one block | the a-priori estimate's closed form | exact | A15 |
+| on B full blocks, CrossBlockFactor = 1 + (B − 1)/(2(l + 1)) and the estimate grows by its square root | B = 2, 3, 5; and f = 1 for M = 0 and one full block | exact | A14 |
 | AccusationThreshold rejects M, n or cMax = 0 and epsilon outside (0, 1) | | error path | |
 | a leak of 2 values has a threshold above 1 ...: untraceable | a two-value leak can never accuse (probability ε/n otherwise) | statistical | A15, TM 2 |
 | with added noise the deviation narrows as predicted | D of a leak plus Gaussian noise matches the closed form σ√((σ²(1 + 1/ℓ)f + v)/M)/(σ² + v) | statistical | A15, X2 |
@@ -298,7 +300,7 @@ The `ldw_engine` API (B1–B3): opaque objects, bytes I/O, parameter checks and 
 | `test_bytes_round_trip` | every type survives `to_bytes` and its `load_*` with identical bytes; a reloaded key decrypts a reloaded ciphertext in a second engine | exact | fast | A17, B2 |
 | `test_key_path_is_exact` | all 1,024 slots of three users decrypt to 256 byte values and zero padding | statistical | fast | A9, D3 |
 | `test_signal_path_matches_expected_watermark` | each user's residual is non-zero, below 1 pt and equal to `expected_watermark` | statistical, exact | fast | A14 |
-| `test_trace_scores` | only the leaker exceeds `trace_threshold` at ε = 10⁻⁷; τ = D√(2 ln(n/ε)); the a-priori estimate times the cross-block factor matches τ; bad n, ε, residual length, zero residual and c_max = 0 raise | statistical, error path | fast | A15 |
+| `test_trace_scores` | only the leaker exceeds `trace_threshold` at ε = 10⁻⁷; τ = D√(2 ln(n/ε)); `cross_block_factor` equals an independent count and the a-priori estimate (which includes it) matches τ on 3,000 values (3 blocks); bad n, ε, residual length, zero residual and c_max = 0 raise | statistical, error path | fast | A15 |
 | `test_bad_blobs_and_objects_raise` | junk, another type's blob and a `SignalCiphertext` blob as `Ciphertext` raise `ValueError`; a wrong object type raises `TypeError`; objects and blobs from N = 2048 are rejected by an N = 1024 engine naming N | error path | fast | A17, B2 |
 | `test_objects_carry_their_engine_parameters` | base 2^11 (same width): objects and blobs are rejected both ways naming the base and both values; scale 2^41: keys are accepted as objects and bytes and decrypt correctly, ciphertexts and records are rejected naming the scale | error path, mutation-sensitive | fast | A17, B2 |
 | `test_every_method_rejects_an_object_of_another_engine` (16 cases: every method × object argument) | each call succeeds with its own objects, and fails naming the argument and both bases when that one argument comes from the base-2^11 engine | error path | fast | B2 |
@@ -308,7 +310,7 @@ The `ldw_engine` API (B1–B3): opaque objects, bytes I/O, parameter checks and 
 | `test_defaults_are_production_and_keyword_only` | `Engine().config` is production; a positional argument is a `TypeError` | exact | fast | A4–A6, A10 |
 | `test_no_object_has_a_python_constructor` | none of the six object types can be constructed from Python | exact | fast | B2 |
 | `test_results_have_the_documented_types` | `decrypt_key` gives `slot_count` ints (not bools); `decrypt_signal` and `expected_watermark` give floats of the signal's length | exact | fast | |
-| `test_properties_match_their_definitions` | q is 58-bit, `max_abs_value` = q/2/Δ − 1, `offset_sigma` ≈ 6.9e6, `accusation_threshold`'s closed form (an instance method), `calibrate_scale` static | exact | fast | A12, A15 |
+| `test_properties_match_their_definitions` | q is 58-bit, `max_abs_value` = q/2/Δ − 1, `offset_sigma` ≈ 6.9e6, `accusation_threshold`'s closed form on one block and on 2, 3 and 5 full blocks with `cross_block_factor` = 1 + (B − 1)/(2(ℓ + 1)) (instance methods), `calibrate_scale` static | exact | fast | A12, A15 |
 | `test_input_limits_raise_value_error` | more than N/2 values; the no-wrap message names index and value; NaN and ±inf "is not finite", through `encrypt` and `encrypt_signal` | error path | fast | A12, A25 |
 | `test_sigma_and_modulus_mismatches_are_named` | engines with σ = 6.38 and a 50-bit q reject objects, naming the parameter | error path | fast | B2 |
 | `test_to_bytes_writes_the_parameters_the_object_carries` | a key loaded by a scale-2^41 engine re-serializes differing only in the 8-byte scale field | exact | fast | A17, B2 |

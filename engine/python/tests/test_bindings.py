@@ -132,19 +132,20 @@ def test_trace_scores(keys):
     deviation = engine.trace_deviation(leaked, record)
     assert tau == pytest.approx(deviation * (2 * math.log(len(users) / 1e-7)) ** 0.5)
     assert engine.offset_sigma > 0
-    # The a-priori estimate is a single-block formula: values at the same
-    # slot of different blocks share g's evaluation there, which raises the
-    # deviation's square by f = 1 + sum_k B_k (B_k - 1) / (2 (l + 1) M) (B_k
-    # values at slot k; test_tracing derives it): f = 1.108 for 3,000
-    # values. Around estimate * sqrt(f), tau has relative std below
-    # sqrt(3.3 / M) (3.3%), so 5.33 times that bounds it (F9)
+    # The a-priori estimate includes the cross-block factor: values at the
+    # same slot of different blocks share g's evaluation there, which raises
+    # the deviation's square by f = 1 + sum_k B_k (B_k - 1) / (2 (l + 1) M)
+    # (B_k values at slot k; DECISIONS.md A14): f = 1.108 for 3,000 values.
+    # Around the estimate, tau has relative std below sqrt(3.3 / M) (3.3%),
+    # so 5.33 times that bounds it (F9)
     m, slots, width = len(values), engine.slot_count, engine.width
     pairs = sum(
         b * (b - 1) for b in (m // slots + (k < m % slots) for k in range(slots))
     )
     f = 1 + pairs / (2 * (width + 1) * m)
+    assert engine.cross_block_factor(m) == pytest.approx(f, rel=1e-12)
     estimate = engine.accusation_threshold(len(values), len(users), 1e-7, 1)
-    assert estimate * math.sqrt(f) == pytest.approx(tau, rel=5.33 * math.sqrt(3.3 / m))
+    assert estimate == pytest.approx(tau, rel=5.33 * math.sqrt(3.3 / m))
     for bad in (
         lambda: engine.trace_threshold(leaked, record, 0, 1e-6),
         lambda: engine.trace_threshold(leaked, record, 3, 1.0),
@@ -445,12 +446,25 @@ def test_properties_match_their_definitions(keys):
     assert engine.max_abs_value == q / 2 / engine.config["scale"] - 1
     # SPECTRAL_BOUND(2048, 6, 2^10), as test_tracing checks in C++
     assert 6.8e6 < engine.offset_sigma < 7.0e6
-    # The a-priori estimate is an instance method (it needs the width)
-    width = engine.width
+    # The a-priori estimate is an instance method (it needs the width and
+    # the slot count). One block: f = 1
+    width, slots = engine.width, engine.slot_count
+    assert engine.cross_block_factor(1000) == 1.0
     assert engine.accusation_threshold(1000, 6, 1e-6, 4) == pytest.approx(
         math.sqrt(2 * math.log(6 / 1e-6)) * math.sqrt((1 + 1 / width) * 4 / 1000),
         rel=1e-12,
     )
+    # Several blocks: f = 1 + (B - 1) / (2 (l + 1)) for B full blocks, and
+    # the estimate grows by sqrt(f)
+    for B in (2, 3, 5):
+        f = 1 + (B - 1) / (2 * (width + 1))
+        assert engine.cross_block_factor(B * slots) == pytest.approx(f, rel=1e-12)
+        assert engine.accusation_threshold(B * slots, 6, 1e-6, 4) == pytest.approx(
+            math.sqrt(2 * math.log(6 / 1e-6))
+            * math.sqrt((1 + 1 / width) * f * 4 / (B * slots)),
+            rel=1e-12,
+        )
+    assert engine.cross_block_factor(0) == 1.0
     with pytest.raises(TypeError):
         Engine.accusation_threshold(1000, 6, 1e-6, 4)
     # calibrate_scale is static: callable on the class

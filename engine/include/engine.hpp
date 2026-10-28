@@ -271,17 +271,29 @@ public:
   double TraceThreshold(const std::vector<double> &leakedResidual,
                         const SignalRecord &record, size_t n,
                         double epsilon) const;
+  // The cross-block factor of an innocent score's variance for a signal of M
+  // values (DECISIONS.md A14): every block is decrypted with the same offset,
+  // so a leaker's watermark at slot k is correlated across the B_k blocks
+  // covering it, and each ordered pair of them adds 1/(2(l + 1)) of a block's
+  // own term:
+  //   f = 1 + sum_k B_k (B_k - 1) / (2 (l + 1) M),
+  // 1 for one block and 1 + (B - 1)/(2(l + 1)) for B full blocks. M = 0
+  // gives 1.
+  double CrossBlockFactor(size_t M) const;
   // A-priori estimate of TraceThreshold before any leak, for planning (the
   // M a document needs, the coalitions it can catch): for a coalition of up
   // to cMax users averaging their copies, innocent scores are close to
-  // N(0, (1 + 1/l) * cMax / M) (the factor 1 + 1/l is the spread of
-  // sum_c |sigma(e1_c)_k|^2, a chi-square with 2l degrees of freedom), so
-  //   sqrt(2 ln(n / epsilon)) * sqrt((1 + 1/l) * cMax / M).
+  // N(0, (1 + 1/l) * f * cMax / M) (the factor 1 + 1/l is the spread of
+  // sum_c |sigma(e1_c)_k|^2, a chi-square with 2l degrees of freedom, and
+  // f = CrossBlockFactor(M) the correlation between blocks), so
+  //   sqrt(2 ln(n / epsilon)) * sqrt((1 + 1/l) * f * cMax / M).
   // A Gaussian approximation, not a bound: accuse with TraceThreshold.
   // Mirrors Eq 10: at 1, about half the coalition's members are caught (their
   // scores sum to exactly c, so below 1 at least one is); every member only up
-  // to about 1/2, i.e. cMax <= M / (8 (1 + 1/l) ln(n / epsilon)) (Eq 26's
-  // margin, DECISIONS.md A14).
+  // to about 1/2, i.e. cMax <= M / (8 (1 + 1/l) f ln(n / epsilon)) (Eq 26's
+  // margin, DECISIONS.md A14). For B blocks M / f tends to 2 (l + 1) N/2, so
+  // the largest coalition caught levels off for long documents: past about
+  // 2(l + 1) blocks a longer document adds little.
   double AccusationThreshold(size_t M, size_t n, double epsilon,
                              size_t cMax) const;
 

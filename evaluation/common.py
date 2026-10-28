@@ -22,6 +22,7 @@ CORPUS = ROOT / "corpus"  # the test corpus (DECISIONS.md F7)
 
 EPSILON = 1e-6  # false-accusation bound used throughout
 SIGMA_W = 0.05  # target watermark standard deviation (pt), DECISIONS.md A11
+SLOTS = 2**14  # values per ciphertext block at production (N/2)
 
 
 def log(*args) -> None:
@@ -85,16 +86,35 @@ def z_squared(n: int, epsilon: float = EPSILON) -> float:
     return 2 * math.log(n / epsilon)
 
 
-def innocent_std(M: int, width: int, c: int = 1, noise_var: float = 0.0) -> float:
+def cross_factor(M: int, slots: int = SLOTS, width: int = 8) -> float:
+    """The cross-block factor of an innocent score's variance (A14): every
+    block is decrypted with the same offset, so a leaker's watermark at slot k
+    is correlated across the B_k blocks that cover it, and each ordered pair
+    of them adds 1/(2(l + 1)) of a block's own term:
+    f = 1 + sum_k B_k (B_k - 1) / (2 (l + 1) M). It is 1 for one block and
+    1 + (B - 1)/(2(l + 1)) for B full blocks (docs/dev-logs/
+    apriori-multiblock-2026-10-28/)."""
+    full, rest = divmod(M, slots)
+    pairs = rest * (full + 1) * full + (slots - rest) * full * (full - 1)
+    return 1 + pairs / (2 * (width + 1) * M)
+
+
+def innocent_std(
+    M: int, width: int, c: int = 1, noise_var: float = 0.0, f: float | None = None
+) -> float:
     """Measured model of an innocent score's standard deviation, for a leak
     that averages c copies and adds independent noise of variance noise_var
-    (pt^2): sigma * sqrt((sigma^2 (1 + 1/l) / c + v) / M) / (sigma^2 / c + v).
-    It is also the expected per-trace TraceDeviation of such a leak (A15), so
-    the per-trace threshold is about z times it; AccusationThreshold is the
-    case v = 0."""
+    (pt^2): sigma * sqrt((sigma^2 (1 + 1/l) f / c + v) / M) / (sigma^2 / c + v),
+    f = cross_factor(M) at production unless given (it multiplies only the
+    watermark's part: the noise has no cross-block terms). It is also the
+    expected per-trace TraceDeviation of such a leak (A15), so the per-trace
+    threshold is about z times it; AccusationThreshold is the case v = 0."""
+    f = cross_factor(M, SLOTS, width) if f is None else f
     s2 = SIGMA_W**2 / c
     return (
-        SIGMA_W * math.sqrt(((1 + 1 / width) * s2 + noise_var) / M) / (s2 + noise_var)
+        SIGMA_W
+        * math.sqrt(((1 + 1 / width) * f * s2 + noise_var) / M)
+        / (s2 + noise_var)
     )
 
 
@@ -113,42 +133,51 @@ def delta_per_trace(M: int, n: int, width: int, epsilon: float = EPSILON) -> flo
     """The quantization step where the leaker's expected score
     sigma_w^2 / (sigma_w^2 + v), v = delta^2 / 12, meets the per-trace
     threshold z * innocent_std(M, width, 1, v), which narrows with the noise:
-    delta = sigma_w sqrt(12 (M / z^2 - (1 + 1/l)))."""
-    excess = M / z_squared(n, epsilon) - (1 + 1 / width)
+    delta = sigma_w sqrt(12 (M / z^2 - (1 + 1/l) f)). The cross-block factor
+    f multiplies only the watermark's term, next to M / z^2, so it moves delta
+    by less than 0.01% at production."""
+    f = cross_factor(M, SLOTS, width)
+    excess = M / z_squared(n, epsilon) - (1 + 1 / width) * f
     return SIGMA_W * math.sqrt(12 * max(excess, 0))
 
 
 def delta_fixed(M: int, n: int, width: int, epsilon: float = EPSILON) -> float:
     """The same step against a threshold fixed before the leak (the a-priori
-    AccusationThreshold, tau = z sqrt((1 + 1/l) / M)), which does not narrow
+    AccusationThreshold, tau = z sqrt((1 + 1/l) f / M)), which does not narrow
     with the noise: delta = sigma_w sqrt(12 (1/tau - 1)). What tracing gave
     before A15 was revised (2026-10-22), for comparison."""
-    tau = math.sqrt(z_squared(n, epsilon) * (1 + 1 / width) / M)
+    f = cross_factor(M, SLOTS, width)
+    tau = math.sqrt(z_squared(n, epsilon) * (1 + 1 / width) * f / M)
     return SIGMA_W * math.sqrt(12 * max(1 / tau - 1, 0))
 
 
 def c_star(M: int, n: int, width: int, epsilon: float = EPSILON) -> float:
     """The coalition size where members' expected score (1) meets the
-    threshold for a c-copy average, z sqrt((1 + 1/l) c / M) (per trace and
-    a priori alike): c = M / (z^2 (1 + 1/l)), about half the members caught.
-    Eq 27 with C_B = sqrt(2 (1 + 1/l)) and without its margin factor 4
-    (which asks for every member: c_every)."""
-    return M / (z_squared(n, epsilon) * (1 + 1 / width))
+    threshold for a c-copy average, z sqrt((1 + 1/l) f c / M) (per trace and
+    a priori alike): c = M / (z^2 (1 + 1/l) f), about half the members
+    caught. Eq 27 with C_B = sqrt(2 (1 + 1/l)) and without its margin factor 4
+    (which asks for every member: c_every). The cross-block factor f makes it
+    level off for long documents, at 2 (l + 1) (N/2) / (z^2 (1 + 1/l))."""
+    f = cross_factor(M, SLOTS, width)
+    return M / (z_squared(n, epsilon) * (1 + 1 / width) * f)
 
 
 def c_every(M: int, n: int, width: int, epsilon: float = EPSILON) -> float:
-    """The every-member bound c*/4 = M / (4 z^2 (1 + 1/l)) (A14, "Guilty
+    """The every-member bound c*/4 = M / (4 z^2 (1 + 1/l) f) (A14, "Guilty
     users"): there the threshold for a c-copy average is about 1/2, so a
     member's margin 1 - tau equals tau, and every member clears it with the
     same z that protects innocents (Eq 26's margin, Eq 27's factor 4)."""
     return c_star(M, n, width, epsilon) / 4
 
 
-def member_std(M: int, width: int, c: int) -> float:
+def member_std(M: int, width: int, c: int, f: float | None = None) -> float:
     """Predicted standard deviation of a coalition member's score around 1
     for an exact average of c copies (A14, "Guilty users"):
-    sqrt((1 + 1/l)(c - 1) / M), about the innocent spread. Zero for c = 1."""
-    return math.sqrt((1 + 1 / width) * (c - 1) / M)
+    sqrt((1 + 1/l)(c - 1) f / M), about the innocent spread, with the same
+    cross-block factor f (cross_factor(M) at production unless given).
+    Zero for c = 1."""
+    f = cross_factor(M, SLOTS, width) if f is None else f
+    return math.sqrt((1 + 1 / width) * (c - 1) * f / M)
 
 
 def member_caught(tau: float, M: int, width: int, c: int) -> float:
@@ -164,14 +193,14 @@ def member_caught(tau: float, M: int, width: int, c: int) -> float:
 def member_tail(rows: list[dict], width: int, ts: list[float]) -> dict:
     """The lower tail of coalition members' scores (X8), for comparison with
     the Gaussian member model: each member score S_i of an exact c-copy
-    average is normalized as z = (S_i - 1) / sqrt((1 + 1/l)(c - 1)/M) and
+    average is normalized as z = (S_i - 1) / member_std(M, l, c) and
     the fraction with z < -t is returned for each t (a miss happens on the
     low side), with the count of normalized scores. Within one trace the
     scores sum to c, a mild negative correlation that does not bias the
     tail fractions."""
     z = []
     for r in rows:
-        std = math.sqrt((1 + 1 / width) * (r["c"] - 1) / r["M"])
+        std = member_std(r["M"], width, r["c"])
         z.extend((s - 1) / std for s in r["members"])
     return {
         "count": len(z),
