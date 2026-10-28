@@ -8,7 +8,7 @@
     uv run python evaluation/run.py --only X10      # written precision (~15 min)
     uv run python evaluation/run.py --only X11      # blind snapping (~35 min)
     uv run python evaluation/run.py --only X12      # detectability (~4 h with the wild sample)
-    uv run python evaluation/run.py --only X13      # multi-block estimate (~25 min)
+    uv run python evaluation/run.py --only X13      # multi-block estimate (~1 h)
     uv run python evaluation/figures.py             # figures from the results
 
 Results go to build/evaluation/<experiment>.json. The default run takes about
@@ -81,7 +81,7 @@ FULL = {
     # Not in any default run (about 4 h with the wild standard sample): run
     # with --only X12
     "X12": {"users": 3, "wild_jobs": 2},
-    # Not in the default run (about 25 minutes): run with --only X13
+    # Not in the default run (about 1 hour): run with --only X13
     "X13": {"blocks": [1, 1.5, 2, 3, 5], "users": 128, "records": 100, "coalition": 16},
 }
 QUICK = {

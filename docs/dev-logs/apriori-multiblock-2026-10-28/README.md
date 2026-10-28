@@ -1,6 +1,6 @@
 # A-priori estimate on multi-block leaks: derivation, simulation, measurement (2026-10-28)
 
-Branch `feature/apriori-multiblock` (worktree `build/wt-apriori`). This is step 1 of the plan for TODO.md, "A-priori estimate on multi-block leaks", option (a). It covers the derivation of the cross-block factor and a check of it by a seeded simulation, with no product code changed. The steps that follow are the production measurement (X13), the fix in `AccusationThreshold` and `evaluation/common.py`, the report, and the per-document estimate as a TODO. The finding comes from the critic review (`critic-review-2026-10-23/ENGINE.md`, C-E3 and note 1). The probes there are reproduced below.
+Branch `feature/apriori-multiblock` (worktree `build/wt-apriori`). The plan for TODO.md, "A-priori estimate on multi-block leaks", option (a), steps 1 to 2b: the derivation of the cross-block factor and a seeded simulation (step 1, before any product change), X13 at production (step 2) and the offset probe (step 2b). The product change itself is described in DECISIONS.md A14/A15 and EVALUATION.md X13. The finding comes from the critic review (`critic-review-2026-10-23/ENGINE.md`, C-E3 and note 1); its probes are reproduced below.
 
 `simulate.py` (seeded, deterministic, about 2.5 min) produces every number marked "sim".
 

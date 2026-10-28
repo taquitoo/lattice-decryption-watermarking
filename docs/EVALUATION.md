@@ -65,7 +65,7 @@ The setup is 50 innocent users, 3 encryptions per dataset, accused with the per-
 - **Rounding acts as independent noise of variance δ²/12** on the article and the synthetic block, also on the aligned grid, because their values are not multiples of δ (1% of the article's positions are whole numbers).
 - **On the whole-number document, the aligned grid is the originals' grid**, and it behaves completely differently (next section). Every value is an even number of points, hence a multiple of 0.2, 0.4, 1 and 2: at δ = 1 and 2 the copy is restored exactly (erased); at δ = 0.2–0.5 only the values whose watermark exceeds δ/2 keep anything.
 - **The leaker's score follows σ_w² / (σ_w² + δ²/12)** (column `predicted_guilty` in the results) to within a few percent.
-- **Deriving δ\*.** The noise also narrows the innocent spread, to σ_w √((σ_w²(1 + 1/ℓ) + v)/M) / (σ_w² + v), and that is the expected per-trace deviation D (`common.innocent_std`). Setting the leaker's score equal to z·D gives δ\* = σ_w √(12 (M/z² − (1 + 1/ℓ))) ≈ σ_w √(12M)/z, and the crossover lands there. A threshold fixed before the leak gave δ\* = σ_w √(12 (√M/z − 1)) instead, which grows only as M^(1/4).
+- **Deriving δ\*.** The noise also narrows the innocent spread, to σ_w √((σ_w²(1 + 1/ℓ) + v)/M) / (σ_w² + v), and that is the expected per-trace deviation D (`common.innocent_std`). Setting the leaker's score equal to z·D gives δ\* = σ_w √(12 (M/z² − (1 + 1/ℓ))) ≈ σ_w √(12M)/z, and the crossover lands there. A threshold fixed before the leak gave δ\* = σ_w √(12 (√M/z − 1)) instead, which grows only as M^(1/4). Over several blocks, 1 + 1/ℓ carries the cross-block factor f, which moves δ\* by under 0.01% (X13).
 - **Eq 9 is right in form but not in constant.** It equates the noise's standard deviation with the signal, σ_w √(12M), whereas the leaker's score must clear z standard deviations of the innocent spread, which divides it by z ≈ 6.
   - For the paper's example (M = 10⁵, n = 10⁴, ε = 10⁻⁶), δ\* is **≈ 8 pt, not 54 pt** (1.16 pt with the fixed threshold).
   - A quantization of 2–4 pt moves lines and words by up to 1–2 pt: clearly visible, but tracing in long documents now survives it.
@@ -490,6 +490,7 @@ The definitions:
 | M median (p10–p90) | 616 (18–13,208) | 680 (24–11,518) |
 | too small to trace (M ≤ 43: A15's a-priori estimate for n = 100, ε = 10⁻⁶) | 14% | 12% |
 | more than one block at N = 2¹⁵ | 8.3% | 7.3% |
+| more than 5 / 18 blocks (counted 2026-10-28 from `standard-both.json`, X13) | 1.6% / 0.4% | |
 
 - **Most documents are traceable, but one in eight is not.** The untraceable ones are scans with an OCR layer or none (54% of `scanner-ocr`), files without a producer (47% of `unknown`), and short PHP-generated forms and invoices (26%, median M = 108). This is the population the encrypt-time warning would flag (TODO.md, "Warn when a document is too small").
 - **Operators:** of the 15.9 million values surveyed, `Td` 45%, `Tm` 31%, `cm` 20%, `TD` 4%. 19% of a file's values are chained on average (C8); far more in browsers and wkhtmltopdf (56–77%), Canva (74%) and TeX (59%).

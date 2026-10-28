@@ -25,7 +25,7 @@ Every user's expected watermark is computed once per record and the scores are
 X8's shortcut, with the same safeguard against the engine path on the first
 record of each B).
 
-Run: uv run python evaluation/run.py --only X13 (about 25 min).
+Run: uv run python evaluation/run.py --only X13 (about 1 h).
 """
 
 from __future__ import annotations
