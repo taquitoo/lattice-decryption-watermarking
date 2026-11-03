@@ -47,11 +47,14 @@ import hashlib
 import io
 import json
 import math
+import re
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 
 import pikepdf
+import pikepdf.settings
 
 # Signal manifest: {"format", "count", "offsets" (C3), "decimals" (C7)}.
 # Format 2 (2026-10-27) added "decimals", the original's decimals per operator
@@ -263,14 +266,161 @@ def _write_back(pdf: pikepdf.Pdf, streams: list[_Stream]) -> None:
             s.owner.write(data)
 
 
-def _save(pdf: pikepdf.Pdf) -> bytes:
-    # deterministic_id: the trailer /ID is a hash of the content instead of
-    # qpdf's default, which mixes in the current time; a time-based /ID would
-    # tell anyone holding a copy when it was decrypted (coverage review,
-    # 2026-10-23) and makes identical inputs give different files
+# How a copy keeps the original's file-level properties (DECISIONS.md C11).
+# qpdf always writes "%PDF-<version>\n%\xbf\xf7\xa2\xfe\n"
+_QPDF_COMMENT = b"\n%\xbf\xf7\xa2\xfe\n"
+# The original's header line and its comment line, if any. The header line
+# may carry a short text after the version, but no PDF delimiter (nothing that
+# could be the start of an object); both lines are bounded
+_HEADER = re.compile(
+    rb"%PDF-(\d\.\d)[^\r\n%<>\[\]()/{}]{0,64}(?:\r\n|\r|\n)"
+    rb"(?:%[^\r\n]{0,128}(?:\r\n|\r|\n))?"
+)
+# The zlib level tried first (zlib's default, the most common), and the level
+# written for each FLEVEL of a stream that no level reproduces exactly
+_LEVELS = (6, 1, 9, 2, 3, 4, 5, 7, 8)
+_FLEVEL_LEVEL = (1, 5, 6, 9)
+# Streams decoded to more than this are not recompressed to find their level
+_LEVEL_PROBE_MAX = 1 << 20
+
+
+@dataclass(frozen=True)
+class _FileProfile:
+    """The input file's properties that a rewrite keeps (C11)."""
+
+    version: str
+    extension_level: int
+    header: bytes | None  # header and comment lines, when a rewrite can keep them
+    id2: bytes | None  # second /ID string, when 16 bytes (as qpdf writes it)
+    linearized: bool
+    zlib_level: int  # -1: zlib's default
+
+
+def _flate_level(raw: bytes, data: bytes) -> int | None:
+    if len(raw) < 2:
+        return None
+    if len(data) <= _LEVEL_PROBE_MAX:
+        for level in _LEVELS:
+            if zlib.compress(data, level) == raw:
+                return level
+    return _FLEVEL_LEVEL[raw[1] >> 6]
+
+
+def _zlib_level(streams: list[_Stream]) -> int:
+    """The zlib level of the first Flate content stream the walk parsed (the
+    streams a rewrite replaces): the level that reproduces it exactly, else
+    one with the same FLEVEL bits of its zlib header; -1 if there is none."""
+    for s in streams:
+        contents = s.owner.get("/Contents") if s.is_page else s.owner
+        parts = contents if isinstance(contents, pikepdf.Array) else [contents]
+        for part in parts:
+            if not isinstance(part, pikepdf.Stream):
+                continue
+            if (
+                part.get("/Filter")
+                not in (
+                    pikepdf.Name.FlateDecode,
+                    pikepdf.Array([pikepdf.Name.FlateDecode]),
+                )
+                or part.get("/DecodeParms") is not None
+            ):
+                continue
+            try:
+                level = _flate_level(part.read_raw_bytes(), part.read_bytes())
+            except pikepdf.PdfError:
+                continue
+            if level is not None:
+                return level
+    return -1
+
+
+def _profile(
+    pdf: pikepdf.Pdf, pdf_bytes: bytes, streams: list[_Stream]
+) -> _FileProfile:
+    """What _save keeps of the input file; call it before _write_back."""
+    version = pdf.pdf_version
+    header = None
+    m = _HEADER.match(pdf_bytes)
+    # The header is overwritten in place in a region of qpdf's of the same
+    # length, so it needs at least the length of qpdf's own (a bare
+    # "%PDF-1.4\n" keeps qpdf's comment line); the padding goes into the
+    # version string, which also lands in /Extensions when there is an
+    # extension level. A header line holding "obj" may run into an object.
+    if (
+        m
+        and m.group(1).decode() == version
+        and pdf.extension_level == 0
+        and b"obj" not in m.group(0)
+        and m.end() >= len(b"%PDF-") + len(version) + len(_QPDF_COMMENT)
+    ):
+        header = m.group(0)
+    id2 = None
+    ids = pdf.trailer.get("/ID")
+    if isinstance(ids, pikepdf.Array) and len(ids) == 2:
+        try:
+            second = bytes(ids[1])
+        except (TypeError, ValueError):
+            second = b""
+        if len(second) == 16:
+            id2 = second
+    return _FileProfile(
+        version,
+        pdf.extension_level,
+        header,
+        id2,
+        pdf.is_linearized,
+        _zlib_level(streams),
+    )
+
+
+def _save(pdf: pikepdf.Pdf, profile: _FileProfile) -> bytes:
+    """Write the PDF as qpdf does (only the latest, reachable objects: a
+    security invariant, C11), keeping the input's version, header comment,
+    /ID, linearization and zlib level (profile)."""
+    version = profile.version
+    if profile.header is not None:
+        pad = len(profile.header) - len(b"%PDF-") - len(version) - len(_QPDF_COMMENT)
+        version += "X" * pad
     out = io.BytesIO()
-    pdf.save(out, compress_streams=True, deterministic_id=True)
-    return out.getvalue()
+    pikepdf.settings.set_flate_compression_level(profile.zlib_level)
+    try:
+        # deterministic_id: without an original /ID to keep, the /ID is a
+        # hash of the content instead of qpdf's default, which mixes in the
+        # current time; a time-based /ID would tell anyone holding a copy when
+        # it was decrypted (coverage review, 2026-10-23) and makes identical
+        # inputs give different files. qpdf keeps the input's first /ID
+        # string; the second is restored below. fix_metadata_version off:
+        # the version is the original's, so its XMP stays as written.
+        # compress_streams stays on: off, qpdf would also leave its object
+        # and cross-reference streams uncompressed (and qpdf replaces ASCII
+        # filters by Flate either way; TODO.md)
+        pdf.save(
+            out,
+            force_version=(version, profile.extension_level),
+            deterministic_id=True,
+            linearize=profile.linearized,
+            compress_streams=True,
+            preserve_pdfa=True,
+            fix_metadata_version=False,
+        )
+    finally:
+        pikepdf.settings.set_flate_compression_level(-1)
+    data = out.getvalue()
+    if profile.header is not None:
+        expected = b"%PDF-" + version.encode() + _QPDF_COMMENT
+        if data.startswith(expected):  # same length: no offset moves
+            data = profile.header + data[len(expected) :]
+    if profile.id2 is not None:
+        ids = pdf.trailer.get("/ID")
+        first = bytes(ids[0]).hex().encode() if ids is not None else None
+        m = re.search(
+            rb"/ID ?\[ ?<" + (first or rb"[0-9a-f]*") + rb"> ?<([0-9a-f]{32})>", data
+        )
+        if m:  # every copy of the trailer (linearized files have two)
+            data = data.replace(
+                b"<" + m.group(1) + b">", b"<" + profile.id2.hex().encode() + b">"
+            )
+    return data
 
 
 def _offset(p: float) -> float:
@@ -455,6 +605,7 @@ def split(pdf_bytes: bytes):
     """
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
         streams, slots = _walk(pdf)
+        profile = _profile(pdf, pdf_bytes, streams)
         signal: list[float] = []
         offsets: dict[str, float] = {}
         for n, p in enumerate(_positions(streams, slots)):
@@ -472,7 +623,7 @@ def split(pdf_bytes: bytes):
             "offsets": offsets,
             "decimals": decimals,
         }
-        return _save(pdf), manifest, signal
+        return _save(pdf, profile), manifest, signal
 
 
 def _encode(
@@ -514,6 +665,7 @@ def inject(syntax_pdf: bytes, manifest: dict, signal: list[float]) -> bytes:
     chains (C7; a legacy manifest: the C7 step, no feedback)."""
     with pikepdf.open(io.BytesIO(syntax_pdf)) as pdf:
         streams, slots = _walk(pdf)
+        profile = _profile(pdf, syntax_pdf, streams)
         offsets = _offsets(manifest, len(slots))
         if len(signal) != len(slots):
             raise ValueError(
@@ -527,7 +679,7 @@ def inject(syntax_pdf: bytes, manifest: dict, signal: list[float]) -> bytes:
         for slot, x in zip(slots, operands):
             _operands(streams, slot)[slot.operand] = x
         _write_back(pdf, streams)
-        return _save(pdf)
+        return _save(pdf, profile)
 
 
 def extract(pdf_bytes: bytes, manifest: dict) -> list[float]:
@@ -621,6 +773,7 @@ def rewrite_signal(
     """
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
         streams, slots = _walk(pdf)
+        profile = _profile(pdf, pdf_bytes, streams)
         decimals = None
         if manifest is not None:
             _offsets(manifest, len(slots))  # format and count
@@ -649,7 +802,7 @@ def rewrite_signal(
                     carry.append(before + (intended - float(x)) * slot.k)
             _operands(streams, slot)[slot.operand] = x
         _write_back(pdf, streams)
-        return _save(pdf)
+        return _save(pdf, profile)
 
 
 def dump_manifest(manifest: dict) -> bytes:

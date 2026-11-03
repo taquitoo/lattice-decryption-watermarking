@@ -16,7 +16,7 @@ References in the tables are to `docs/DECISIONS.md` (A1, C7, …), `docs/THREAT_
 | Corpus checks | `middleware/tests/test_corpus.py` with `corpus/` | pytest | nine real PDFs pinned by `corpus/manifest.json` and run through the whole pipeline | part of the middleware tests (38 collected tests) |
 | Wild corpus | `corpus/wild/run.py` with a fetched sample | `standard` by hand; `small` weekly in CI (`wild.yml`) | the Signal traversal on a producer-stratified sample of web PDFs (SafeDocs), and a survey of what they contain | 200 (`small`) or 2,000 (`standard`) files |
 
-In total: 141 C++ checks and 179 Python test functions (289 collected tests once parametrized: 278 in the fast tier, 11 in the slow one).
+In total: 141 C++ checks and 186 Python test functions (302 collected tests once parametrized: 291 in the fast tier, 11 in the slow one).
 
 The rules behind the layout are DECISIONS.md F6 (module tests: one executable or file per module, shared helpers in one place, no monolith), F7 (the corpus), F8 (tiers), F9 (statistical bounds), F10 (coverage), F11 (CI) and F12 (development logs: the reasoning behind many of the bounds below is in `docs/dev-logs/`).
 
@@ -70,7 +70,7 @@ The tables classify each check:
 ### Shared helpers and fixtures
 
 - **`engine/tests/test_util.hpp`**: `Check` and `Finish` (one line per check, exit code), `ThrowsInvalid`, vector helpers (`Dot`, `MaxAbs`, `Sub`), `Centered(poly)` (coefficients centred mod q, for white-box checks), `PeakRssKb`/`CurrentRssKb` (memory checks), `Sci`, and the statistics: `kCheckFailure` = 10⁻⁷, `TwoSidedZ`, `RelStdOfSampleStd`, `UpperGammaQ`, `IncompleteBeta`, `InvertCdf`, `ChiSquareStdWindow`, `FStdWindow`, `SlotKurtosis`, `SlotTail`; `SmallConfig()` (N = 2048, Δ = `kSmallScale`).
-- **`middleware/tests/conftest.py`**: `SMALL_CONFIG`, `USERS` (alice, bob, carol, dave); PDF builders `make_pdf` (pages, Form XObjects, `/UserUnit`) and `text_document` (default 12 pages × 50 lines: 1,224 Signal values in two blocks at N = 2048, integer coordinates, one scaled text space per page); `word_origins` (PyMuPDF word positions); module-scoped fixtures `store` (four users), `document`, `payload` and `copies` (each user's copy decrypted from the serialized payload), so each test file gets its own store; attack and edit helpers `round_operands`, `resave_stripped`, `insert_noop`, `uncompressed`.
+- **`middleware/tests/conftest.py`**: `SMALL_CONFIG`, `USERS` (alice, bob, carol, dave); PDF builders `make_pdf` (pages, Form XObjects, `/UserUnit`) and `text_document` (default 12 pages × 50 lines: 1,224 Signal values in two blocks at N = 2048, integer coordinates, one scaled text space per page); `word_origins` (PyMuPDF word positions); module-scoped fixtures `store` (four users), `document`, `payload` and `copies` (each user's copy decrypted from the serialized payload), so each test file gets its own store; attack and edit helpers `round_operands`, `resave_stripped`, `insert_noop`, `uncompressed`; `raw_pdf` (a one-page PDF written byte by byte: chosen header lines, content-stream compressor, /ID, unreferenced objects and an incremental update).
 - **`middleware/tests/stat_bounds.py`**: `CHECK_FAILURE`, `two_sided_z`, `Z`, `rel_std_of_std`, `slot_kurtosis`, `slot_tail`, `max_abs_bound`, `leaker_score_band`, `binomial_bound`; tested in `test_stat_bounds.py`.
 - **`engine/python/tests/test_bindings.py`** has its own module fixtures: `keys` (an engine, its keys and three users), `signal` (2,500 values in three blocks), `own_objects` and `foreign` (one object of each kind from this engine and from a base-2^11 engine).
 
@@ -331,9 +331,9 @@ Calibration of the accusation threshold over about 10⁴ innocent scores (G3, A1
 
 ## Middleware tests (`middleware/tests/`)
 
-### `test_signal.py` (fast, 56 functions, 79 collected)
+### `test_signal.py` (fast, 63 functions, 92 collected)
 
-The Signal/Syntax split (`ldw.signal`, C1–C10, D5): which values are Signal, their units, chains, offsets, written precision, the fingerprint and the public read/rewrite API. Synthetic PDFs from `make_pdf`/`text_document`; no store. `assert_round_trip` checks that the Syntax has zeros, and that injecting the original Signal restores every word position (10⁻⁴ pt) and the extracted values.
+The Signal/Syntax split (`ldw.signal`, C1–C10, D5): which values are Signal, their units, chains, offsets, written precision, the fingerprint, the public read/rewrite API and the file-level properties a copy keeps (C11). Synthetic PDFs from `make_pdf`/`text_document`, and from `raw_pdf` for the file-level tests; no store. `assert_round_trip` checks that the Syntax has zeros, and that injecting the original Signal restores every word position (10⁻⁴ pt) and the extracted values.
 
 | Test | What it checks | Kind | Tier | Protects |
 |---|---|---|---|---|
@@ -393,6 +393,13 @@ The Signal/Syntax split (`ldw.signal`, C1–C10, D5): which values are Signal, t
 | `test_layout_and_manifest_round_trip` | manifest format 2 (count, offsets, decimals) round-trips through `dump_manifest`/`load_manifest`; `Layout.signal` equals `extract` | exact | fast | C6 |
 | `test_malformed_offsets_raise_value_error` (15 cases: a list, out-of-range, negative and non-integer indices, strings, booleans, None, NaN, infinities, 1e400, a huge integer, a JSON 1e400) | `extract` and `inject` raise "malformed Signal manifest", not another exception or a non-finite value | error path | fast | C3 (fix in c031353) |
 | `test_inject_refuses_non_finite_values` (NaN, +inf, −inf) | `inject` raises naming the value's index | error path | fast | C10, A25 |
+| `test_copies_keep_the_header_lines_and_version` (4 headers: qpdf's length, longer with CR/CRLF ends, a long binary comment, text on the header line alone) | the Syntax PDF and a copy start with the original's header and comment lines byte for byte, have its version and open without warnings | exact | fast | C11 |
+| `test_headers_that_cannot_be_kept_keep_the_version` (a bare `%PDF-1.3`, a header line holding `obj`) | the output keeps qpdf's comment line, with the original's version | exact | fast | C11 |
+| `test_copies_keep_both_id_strings` | both /ID strings are the original's in the Syntax PDF and a copy; without an original /ID two copies are byte-identical (content-hash /ID) | exact | fast | C11, C4 |
+| `test_copies_of_a_linearized_original_are_linearized` | a linearized original gives linearized outputs that pass qpdf's linearization check, with its /ID; a non-linearized one does not | exact | fast | C11 |
+| `test_rewritten_content_streams_keep_the_zlib_level` (levels 1, 6, 9) | a rewritten content stream is exactly `zlib.compress(data, level)` at the original's level | exact | fast | C11 |
+| `test_an_unknown_compressor_keeps_its_zlib_header_level` | a stream no zlib level reproduces (memLevel 1) is rewritten with the same two zlib header bytes | exact | fast | C11 |
+| `test_no_earlier_revision_or_orphan_reaches_the_syntax_or_a_copy` | an incremental update's earlier content stream and an unreferenced stream, both holding clean coordinates, appear in neither the Syntax PDF nor a copy (raw bytes, every decoded stream, and the copy fully uncompressed) | security invariant | fast | C11 |
 
 ### `test_payload.py` (fast, 14 functions, 30 collected)
 

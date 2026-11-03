@@ -1,6 +1,7 @@
 """Signal/Syntax split: which values are Signal, their units, and round trips."""
 
 import io
+import zlib
 from decimal import Decimal
 
 import pikepdf
@@ -11,6 +12,7 @@ from conftest import (
     insert_noop,
     uncompressed,
     make_pdf,
+    raw_pdf,
     resave_stripped,
     text_document,
     word_origins,
@@ -996,3 +998,137 @@ def test_inject_refuses_non_finite_values(bad):
     values[1] = bad
     with pytest.raises(ValueError, match="Signal value 1: .* is not finite"):
         signal.inject(syntax, manifest, values)
+
+
+# File-level properties a copy keeps (C11)
+
+CHAIN = b"BT /F1 10 Tf 72.25 700.5 Td (a) Tj 0 -12 Td (b) Tj ET"
+
+
+def copy_of(original: bytes) -> tuple[bytes, bytes]:
+    """(Syntax PDF, a copy with noisy values), as the client writes it."""
+    syntax, manifest, values = signal.split(original)
+    noisy = [v + 0.05 * (-1) ** n for n, v in enumerate(values)]
+    return syntax, signal.inject(syntax, manifest, noisy)
+
+
+def content_raw(pdf_bytes: bytes) -> tuple[bytes, bytes]:
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        stream = pdf.pages[0].obj.Contents
+        return stream.read_raw_bytes(), stream.read_bytes()
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n",  # the common form, qpdf's length
+        b"%PDF-1.7\r%\xe2\xe3\xcf\xd3\r\n",  # longer: padded in the version
+        b"%PDF-1.3\n%\xc7\xec\x8f\xa2\x00binary\n",
+        b"%PDF-1.4 Sharp Scanned ImagePDF\n",  # text on the header line only
+    ],
+)
+def test_copies_keep_the_header_lines_and_version(header):
+    """The Syntax PDF and every copy start with the original's header and
+    comment lines, byte for byte, and keep its version; qpdf's own comment
+    line (%\\xbf\\xf7\\xa2\\xfe) is a tell of a copy (X12)."""
+    original = raw_pdf(CHAIN, header)
+    for out in copy_of(original):
+        assert out.startswith(header)
+        assert out[len(header) : len(header) + 1] in (b"1", b"2", b"3", b"4", b"5")
+        with pikepdf.open(io.BytesIO(out)) as pdf:
+            assert pdf.pdf_version == header[5:8].decode()
+            assert pdf.get_warnings() == []
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        b"%PDF-1.3\n",  # shorter than qpdf's lines
+        b"%PDF-1.4 1 0 obj\n",  # could run into an object
+    ],
+)
+def test_headers_that_cannot_be_kept_keep_the_version(header):
+    """A header shorter than qpdf's two lines cannot be written in place:
+    the copy keeps qpdf's comment line, with the original's version."""
+    for out in copy_of(raw_pdf(CHAIN, header)):
+        assert out.startswith(header[:8] + b"\n%\xbf\xf7\xa2\xfe\n")
+
+
+def test_copies_keep_both_id_strings():
+    """The trailer /ID is the original's, both halves (qpdf keeps the first
+    and writes its own second); every recipient's copy has the same /ID, so
+    it tells nothing about the recipient."""
+    ids = (bytes(range(16)), bytes(range(100, 116)))
+    for out in copy_of(raw_pdf(CHAIN, ids=ids)):
+        with pikepdf.open(io.BytesIO(out)) as pdf:
+            assert tuple(bytes(x) for x in pdf.trailer.ID) == ids
+    # Without an original /ID, a content hash (time-independent)
+    a, b = copy_of(raw_pdf(CHAIN))[1], copy_of(raw_pdf(CHAIN))[1]
+    assert a == b
+
+
+def test_copies_of_a_linearized_original_are_linearized():
+    with pikepdf.open(io.BytesIO(text_document(pages=3))) as pdf:
+        out = io.BytesIO()
+        pdf.save(out, linearize=True)
+    original = out.getvalue()
+    for out in copy_of(original):
+        with pikepdf.open(io.BytesIO(out)) as pdf:
+            assert pdf.is_linearized
+            assert pdf.check_linearization()
+            assert tuple(bytes(x) for x in pdf.trailer.ID) == tuple(
+                bytes(x) for x in pikepdf.open(io.BytesIO(original)).trailer.ID
+            )
+    for out in copy_of(text_document(pages=3)):
+        assert not pikepdf.open(io.BytesIO(out)).is_linearized
+
+
+@pytest.mark.parametrize("level", [1, 6, 9])
+def test_rewritten_content_streams_keep_the_zlib_level(level):
+    """A rewritten content stream is compressed at the level that reproduces
+    the original's exactly."""
+    original = raw_pdf(CHAIN, compress=lambda d: zlib.compress(d, level))
+    for out in copy_of(original):
+        raw, data = content_raw(out)
+        assert raw == zlib.compress(data, level)
+
+
+def test_an_unknown_compressor_keeps_its_zlib_header_level():
+    """A stream no zlib level reproduces (another implementation or other
+    settings) is recompressed at a level of the same FLEVEL class, so the
+    zlib header bytes stay the original's."""
+    words = b" ".join(
+        b"(w%d) Tj 0 -%d.%d Td" % (n, n % 13, n * 7 % 10) for n in range(300)
+    )
+    content = b"BT /F1 10 Tf 72.25 700.5 Td " + words + b" ET"
+
+    def other(data: bytes) -> bytes:
+        c = zlib.compressobj(9, zlib.DEFLATED, 15, 1)  # memLevel 1
+        return c.compress(data) + c.flush()
+
+    assert all(zlib.compress(content, n) != other(content) for n in range(10))
+    for out in copy_of(raw_pdf(content, compress=other)):
+        assert content_raw(out)[0][:2] == other(content)[:2]
+
+
+def test_no_earlier_revision_or_orphan_reaches_the_syntax_or_a_copy():
+    """Security invariant (C11): an incremental update's earlier revision
+    and an unreferenced object can hold the original content stream with its
+    clean coordinates. Only the latest, reachable objects are written, so
+    neither the Syntax PDF nor a copy contains them."""
+    old = b"BT /F1 10 Tf 123.456 654.321 Td (a) Tj ET"
+    orphan = b"BT /F1 10 Tf 987.654 456.789 Td (b) Tj ET"
+    original = raw_pdf(
+        old,
+        extra={6: b"<< /Length %d >>\nstream\n%s\nendstream" % (len(orphan), orphan)},
+        update=CHAIN,
+    )
+    assert old in original and orphan in original
+    for out in (*copy_of(original), uncompressed(copy_of(original)[1])):
+        for marker in (b"123.456", b"654.321", b"987.654", b"456.789"):
+            assert marker not in out
+        with pikepdf.open(io.BytesIO(out)) as pdf:
+            for obj in pdf.objects:
+                if isinstance(obj, pikepdf.Stream):
+                    assert b"123.456" not in obj.read_bytes()
+                    assert b"987.654" not in obj.read_bytes()

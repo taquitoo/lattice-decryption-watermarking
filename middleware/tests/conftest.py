@@ -122,6 +122,75 @@ def copies(store, payload) -> dict[str, bytes]:
     }
 
 
+def raw_pdf(
+    content: bytes,
+    header: bytes = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n",
+    *,
+    compress=None,
+    ids: tuple[bytes, bytes] | None = None,
+    extra: dict[int, bytes] | None = None,
+    update: bytes | None = None,
+) -> bytes:
+    """A one-page PDF written byte by byte, as another producer would: the
+    given header lines, the page content stream compressed by `compress`
+    (a function of the bytes, or None for no filter), the trailer /ID, extra
+    objects {number: body} that nothing references, and, with `update`, an
+    incremental update that replaces the content stream by that one."""
+
+    def stream(data: bytes) -> bytes:
+        if compress is None:
+            return b"<< /Length %d >>\nstream\n%s\nendstream" % (len(data), data)
+        z = compress(data)
+        return b"<< /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream" % (
+            len(z),
+            z,
+        )
+
+    objects = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        4: stream(content),
+        5: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        **(extra or {}),
+    }
+    size = max(objects) + 1
+    id_entry = b""
+    if ids is not None:
+        id_entry = b" /ID [<%s><%s>]" % (ids[0].hex().encode(), ids[1].hex().encode())
+    out = bytearray(header)
+    offsets = {}
+    for n in sorted(objects):
+        offsets[n] = len(out)
+        out += b"%d 0 obj\n%s\nendobj\n" % (n, objects[n])
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % size
+    for n in range(1, size):
+        out += (
+            b"%010d 00000 n \n" % offsets[n]
+            if n in offsets
+            else b"0000000000 65535 f \n"
+        )
+    out += b"trailer\n<< /Size %d /Root 1 0 R%s >>\nstartxref\n%d\n%%%%EOF\n" % (
+        size,
+        id_entry,
+        xref,
+    )
+    if update is not None:
+        offset = len(out)
+        out += b"4 0 obj\n%s\nendobj\n" % stream(update)
+        second = len(out)
+        out += b"xref\n4 1\n%010d 00000 n \n" % offset
+        out += b"trailer\n<< /Size %d /Root 1 0 R /Prev %d%s >>\n" % (
+            size,
+            xref,
+            id_entry,
+        )
+        out += b"startxref\n%d\n%%%%EOF\n" % second
+    return bytes(out)
+
+
 def round_operands(pdf_bytes: bytes, decimals: int = 0) -> bytes:
     """A leaker rewrites every Signal operand with `decimals` decimals."""
     return signal.rewrite_signal(
