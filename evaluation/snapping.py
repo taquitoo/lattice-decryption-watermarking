@@ -876,16 +876,32 @@ def _accounting(w: np.ndarray, r: np.ndarray) -> dict:
 
 
 class Scorer:
-    """trace_document's two domains (E3) from cached expected watermarks."""
+    """trace_document's two domains (E3) from cached expected watermarks.
 
-    def __init__(self, engine, record, keys, msk, prev, epsilon=EPSILON):
+    With `kappa` (a public per-value scale, perceptual shaping), user j's
+    expected watermark is kappa * W_j. Scores stay linear in the residual, so
+    the per-trace threshold (A15) applies to the transformed residual v:
+    <r, kappa W_j>/<r, r> = <v, W_j>/<v, v> * (<v, v>/<r, r>) with v = kappa r,
+    and the threshold takes the same factor (the operand domain likewise, with
+    v = kappa * D^T D r). Without `kappa` it is exactly trace_document."""
+
+    def __init__(self, engine, record, keys, msk, prev, epsilon=EPSILON, kappa=None):
         self.engine, self.record, self.prev = engine, record, prev
         self.n = len(keys)
-        self.W = np.array([engine.expected_watermark(record, k, msk) for k in keys])
+        self.kappa = None if kappa is None else np.asarray(kappa, dtype=float)
+        W = np.array([engine.expected_watermark(record, k, msk) for k in keys])
+        self.W = W if self.kappa is None else W * self.kappa
         self.has_chains = any(q is not None for q in prev)
         self.eps = epsilon / 2 if self.has_chains else epsilon
         if self.has_chains:
             self.DW = np.array([_chain_diff(prev, w) for w in self.W])
+
+    def _threshold(self, v: np.ndarray, norm: float) -> float:
+        """The per-trace threshold of the score <kappa v, W_j>/norm."""
+        if self.kappa is not None:
+            v = v * self.kappa
+        t = self.engine.trace_threshold(v.tolist(), self.record, self.n, self.eps)
+        return t * (float(v @ v) / norm)
 
     def score(self, r: np.ndarray) -> dict:
         rr = float(r @ r)
@@ -893,7 +909,9 @@ class Scorer:
             "scores": (self.W @ r / rr).tolist(),
             "threshold": self.engine.trace_threshold(
                 r.tolist(), self.record, self.n, self.eps
-            ),
+            )
+            if self.kappa is None
+            else self._threshold(r, rr),
         }
         if self.has_chains:
             d = _chain_diff(self.prev, r)
@@ -906,14 +924,8 @@ class Scorer:
                 out["operand_scores"] = [0.0] * self.n
                 out["operand_threshold"] = math.inf
             else:
-                scale = float(dtd @ dtd) / dd
                 out["operand_scores"] = (self.DW @ d / dd).tolist()
-                out["operand_threshold"] = (
-                    self.engine.trace_threshold(
-                        dtd.tolist(), self.record, self.n, self.eps
-                    )
-                    * scale
-                )
+                out["operand_threshold"] = self._threshold(dtd, dd)
         return out
 
 
@@ -932,34 +944,97 @@ def _ensure_store(path: Path, users: int):
     return store, ids
 
 
-def run_document(store, ids, keys, name, pdf, records, attacks, check=True) -> dict:
-    """Every attack on `records` fresh copies of one document."""
-    from ldw import Payload, decrypt_document, encrypt_document, signal, trace_document
+class Encoding:
+    """How the broadcaster protects a document, for the attack harness.
 
-    engine, msk = store.engine, store.master_key
-    credentials = store.credentials()
+    `encrypt(store, pdf)` returns the payload; `shape(copy, view, w, manifest,
+    orig_view)` turns the leaker's decrypted copy into the copy this encoding
+    would publish and returns (copy, kappa) with kappa the public per-value
+    scale (None: unscaled). The baseline is the current pipeline; subclasses
+    simulate a defence before (or instead of) implementing it in `ldw`."""
+
+    name = "baseline"
+    trace_check = True  # trace_document traces this encoding's copies
+
+    def encrypt(self, store, pdf: bytes):
+        from ldw import encrypt_document
+
+        return encrypt_document(store, pdf)
+
+    def shape(self, copy, view, w, manifest, orig_view):
+        return copy, None
+
+
+CURRENT = Encoding()  # the current pipeline
+
+
+class CopyCase:
+    """One record of one document: the leaker's (encoded) copy and everything
+    the attacks and the scorer need."""
+
+    def __init__(self, store, ids, keys, pdf, orig_view, rec, encoding):
+        from ldw import Payload, decrypt_document, signal
+
+        engine, msk = store.engine, store.master_key
+        M = orig_view.M
+        self.leaker = ids[rec % len(ids)]
+        self.li = ids.index(self.leaker)
+        payload = Payload.from_bytes(encoding.encrypt(store, pdf).to_bytes())
+        self.doc_id = payload.doc_id.hex
+        self.record, original, self.manifest = store.document(self.doc_id)
+        copy = decrypt_document(payload, store.credential(self.leaker))
+        view = View(signal.signal_values(copy))
+        self.offsets = np.array(
+            [float(self.manifest["offsets"].get(str(i), 0.0)) for i in range(M)]
+        )
+        self.orig = np.array(original)
+        w = np.array(view.points) - self.offsets - self.orig
+        copy, self.kappa = encoding.shape(copy, view, w, self.manifest, orig_view)
+        if self.kappa is not None:
+            view = View(signal.signal_values(copy))
+            w = np.array(view.points) - self.offsets - self.orig
+        self.copy, self.view, self.w = copy, view, w
+        self.scorer = Scorer(
+            engine, self.record, keys, msk, view.prev, kappa=self.kappa
+        )
+
+
+def run_document(
+    store,
+    ids,
+    keys,
+    name,
+    pdf,
+    records,
+    attacks,
+    check=True,
+    encoding=CURRENT,
+    catalogue=None,
+) -> dict:
+    """Every attack on `records` fresh copies of one document, protected by
+    `encoding` (default: the current pipeline). `catalogue` maps attack names
+    to specs (default: X11's sweep)."""
+    from ldw import signal, trace_document
+
     orig_view = View(signal.signal_values(pdf))
     M = orig_view.M
     surface = predictable(orig_view)
-    catalogue = _sweep()
+    catalogue = catalogue or _sweep()
     rows = []
     start = time.time()
+    check = check and encoding.trace_check
     for rec in range(records):
-        leaker = ids[rec % len(ids)]
-        li = ids.index(leaker)
-        payload = Payload.from_bytes(encrypt_document(store, pdf).to_bytes())
-        doc_id = payload.doc_id.hex
-        record, original, manifest = store.document(doc_id)
-        copy = decrypt_document(payload, credentials[leaker])
-        view = View(signal.signal_values(copy))
-        preds = metric_predictions(copy, view)
-        offsets = np.array(
-            [float(manifest["offsets"].get(str(i), 0.0)) for i in range(M)]
+        case = CopyCase(store, ids, keys, pdf, orig_view, rec, encoding)
+        li, doc_id, manifest = case.li, case.doc_id, case.manifest
+        copy, view, offsets, orig, w = (
+            case.copy,
+            case.view,
+            case.offsets,
+            case.orig,
+            case.w,
         )
-        orig = np.array(original)
-        copy_sig = np.array(view.points) - offsets
-        w = copy_sig - orig
-        scorer = Scorer(engine, record, keys, msk, view.prev)
+        preds = metric_predictions(copy, view)
+        scorer = case.scorer
         Dw = _chain_diff(view.prev, w)
         orig_pts = np.array(orig_view.points)
         orig_ops = orig_view.written
@@ -991,6 +1066,7 @@ def run_document(store, ids, keys, name, pdf, records, attacks, check=True) -> d
             r = P - offsets - orig
             row = {
                 "document": name,
+                "encoding": encoding.name,
                 "record": rec,
                 "attack": attack,
                 "family": spec["family"],
@@ -1021,6 +1097,8 @@ def run_document(store, ids, keys, name, pdf, records, attacks, check=True) -> d
                 disp_copy_max=float(np.max(np.abs(P - np.array(view.points)))),
                 disp_orig_rms=_rms(P - orig_pts),
                 disp_orig_max=float(np.max(np.abs(P - orig_pts))),
+                # Eq 12's budget is on the 99.7% quantile (G9)
+                disp_orig_q997=float(np.quantile(np.abs(P - orig_pts), 0.997)),
                 rel_copy_rms=_rms(_seq_diff(view, P) - copy_seq),
                 rel_orig_rms=_rms(_seq_diff(view, P) - orig_seq),
                 rel_copy_vs_orig_rms=_rms(copy_seq - orig_seq),

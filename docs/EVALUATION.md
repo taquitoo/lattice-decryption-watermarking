@@ -369,7 +369,7 @@ At ≤ 0.3 pt every PIC record was caught (C3: 0.53 / 1.70, by the operand domai
 **Conclusions.**
 - **The scheme does not resist an informed leaker** who snaps the layout back to its regularity, on documents of a few hundred values and on whole-number or regular producers' output, at a relative-layout cost below the watermark's own. It resists careless leakers (rounding, noise, averaging: X2–X4) everywhere, and snapping on long TeX documents only at a visible cost.
 - **The per-trace threshold held** under every attack: snapping never made an innocent user look guilty.
-- **What would help (Phase 3, TODO.md):** a structure-preserving watermark (shift whole lines or blocks coherently, so there is nothing regular to restore; costs M), watermarking only unpredictable values or weighting them (TeX's fine grid is what saved the long documents), and watermarking levels by document size (exempt predictable values only where M allows).
+- **What would help (Phase 3, TODO.md):** a structure-preserving watermark (shift whole lines or blocks coherently, so there is nothing regular to restore; costs M; checked and rejected on 2026-11-09, DECISIONS.md C12), watermarking only unpredictable values or weighting them (TeX's fine grid is what saved the long documents), and watermarking levels by document size (exempt predictable values only where M allows).
 
 ## X12. Detectability: recognizing a protected copy
 
