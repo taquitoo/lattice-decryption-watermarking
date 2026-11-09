@@ -1000,16 +1000,26 @@ class CopyCase:
 
 
 def run_document(
-    store, ids, keys, name, pdf, records, attacks, check=True, encoding=CURRENT
+    store,
+    ids,
+    keys,
+    name,
+    pdf,
+    records,
+    attacks,
+    check=True,
+    encoding=CURRENT,
+    catalogue=None,
 ) -> dict:
     """Every attack on `records` fresh copies of one document, protected by
-    `encoding` (default: the current pipeline)."""
+    `encoding` (default: the current pipeline). `catalogue` maps attack names
+    to specs (default: X11's sweep)."""
     from ldw import signal, trace_document
 
     orig_view = View(signal.signal_values(pdf))
     M = orig_view.M
     surface = predictable(orig_view)
-    catalogue = _sweep()
+    catalogue = catalogue or _sweep()
     rows = []
     start = time.time()
     check = check and encoding.trace_check
@@ -1087,6 +1097,8 @@ def run_document(
                 disp_copy_max=float(np.max(np.abs(P - np.array(view.points)))),
                 disp_orig_rms=_rms(P - orig_pts),
                 disp_orig_max=float(np.max(np.abs(P - orig_pts))),
+                # Eq 12's budget is on the 99.7% quantile (G9)
+                disp_orig_q997=float(np.quantile(np.abs(P - orig_pts), 0.997)),
                 rel_copy_rms=_rms(_seq_diff(view, P) - copy_seq),
                 rel_orig_rms=_rms(_seq_diff(view, P) - orig_seq),
                 rel_copy_vs_orig_rms=_rms(copy_seq - orig_seq),
