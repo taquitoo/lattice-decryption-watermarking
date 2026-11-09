@@ -29,6 +29,8 @@ uv run python evaluation/figures.py          # docs/evaluation/*.png from the re
 - `figures.py`: the figures in `docs/evaluation/`.
 - `detectability.py`: X12's features, simulated copies, sandboxed wild workers and analysis (`--wild`, `--analyse` run its parts alone).
 - `multiblock.py`: X13, the a-priori estimate on documents of several blocks.
+- `bench.py`: X14, the robustness benchmark: X5's rounding and X11's snapping attacks on copies made by any `snapping.Encoding`, with displacements in units of the B0 budget (Eq 12).
+- `shaping.py`: Track A1, perceptual shaping simulated offline (a public per-value scale κ; the `grid` and `line` rules at κσ_w = 0.1–0.3 pt) on X14, the κ scorer checked by brute force; `grid_values` classifies grid-valued originals (`build/evaluation/A1.json`; docs/dev-logs/shaping-a1-2026-11-09.md).
 - `exposure.py`: per corpus document, how many Signal values are predictable without keys (grids, shared line starts, constant leading) and the decimals written by producer and client (EVALUATION.md, "Exposure").
 - `scale.py`: a manual scale test (not in `run.py`): a 5,000-user store (about 10 GB of keys, deleted afterwards), the time and peak memory of tracing with several batch sizes.
 - `security_estimate.py`: the lattice-estimator run (SageMath, in Docker; instructions in its docstring), reported in EVALUATION.md, "Security estimate".
