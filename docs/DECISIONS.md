@@ -274,6 +274,7 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Alternatives:** Per-operand (relative) encoding, accepting the drift (gaps perturbed by only σ_w, but absolute positions off by up to ~1–1.5 pt (3σ) at the bottom of long blocks). Leaving `Td` in the Syntax (no drift, but most text-heavy documents would lose most of their Signal).
 
 ### C9. Optional secret grid dither against rounding to round originals *(2026-10-07; off by default, decided by the user the same day)*
+- **Deprecated (2026-11-09, the user):** the dither is kept but no longer developed. At equal visible cost the enlarged watermark (G9) gets leakers accused with larger margins (X5's whole-number document: margin 3.9 at 3× BUDGET0 against the dither's 2.9 at 5.9×), because the dither moves every copy alike and only the 0.05 pt watermark differs per user. The `off | all | grid` modes measured on the unmerged branch `experiment/dither-modes` are suspended with it.
 - **Decision:** `encrypt_document(..., dither=A)` and `ldw encrypt --dither A` add a secret offset d ~ U(−A/2, A/2) pt (from the system CSPRNG) to every Signal value before encryption. The store keeps m + d as the original (and `dither` in `meta.json`), so tracing is unchanged; d itself is never stored. A is limited to [0, 10] pt. **The default is 0 (off)**: at A = 1 pt the shift is visible on close inspection (ragged line starts, uneven line spacing; rendered comparison 2026-10-07), so the user kept it off; integer-coordinate documents are a known limitation until a better defense exists (TODO.md).
 - **Why:** When a document's coordinates are integers (common: `72 740 Td`, `0 -13 Td`), rounding a copy back to whole units restores the clean original exactly (|w| < 0.5 pt) and removes the watermark; Eq 9 assumes a grid unrelated to the originals. With A ≥ 1 pt (one grid cell), the rounding error becomes independent of the watermark (subtractive dither), and the attack degrades to X2's unrelated grid at δ = 1 pt. A = 0.75 pt suffices against operand rounding only (the operand-domain dither d_i − d_{i−1} is twice as wide).
 - **Limitation lifted (2026-10-22):** A15 now accuses with a per-trace bound, which narrows with the attacker's noise, and the dither gets the leaker accused. On the test document (A = 1 pt, N = 2048, σ_w = 0.05), rounding the operands to whole units accuses the leaker at 2.32 ± 0.165× the operand threshold over 200 runs with 3,672 operands (`test_broadcast` asserts it), and at 1.34 ± 0.16× with 1,224 operands (1 miss in 150 runs): the margin grows as √M. (Measured first at σ_w = 0.0825: 2.17 ± 0.15× with 1,224 operands.) The X5 rerun is in EVALUATION.md. The dither is still off by default, because of its visible cost (decided by the user on 2026-10-07, unchanged).
@@ -300,6 +301,18 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Alternatives:** Shifting the xref offsets when the original lines have another length (the earlier TODO plan): needs rewriting classic tables, compressed cross-reference streams and linearization hint tables, and covers only the 11% of files where the padding does not reach. Writing the copy as in-place replacements in the original's byte layout (keeps object numbers, order and filters too, the next step in TODO.md), but an incremental update or any kept orphan would break the invariant above. Keeping ASCII85 and other filters with `stream_decode_level` none (qpdf replaces them by Flate whenever `compress_streams` is on, and off it leaves the object and cross-reference streams uncompressed). Compressing originally uncompressed content streams stays (same reason).
 
 ---
+
+### C12. No structure-preserving watermark *(rejected 2026-11-09, after the D0 check; the user decided)*
+- **Decision:** the watermark stays independent per Signal value. Neither structure-preserving variant is pursued:
+  - *D-only:* one watermark value per exact alignment group, shared by its members.
+  - *D+complement:* today's per-value watermark plus a group-coherent component from extra secret slots.
+- **Why:** the D0 check (`evaluation/structure.py`, branch `experiment/structure-check`, `docs/dev-logs/structure-check-2026-11-09.md`; X14's quick documents, 2 records, 20 users; no false accusation) found that neither beats the per-value design on any document class.
+  - **D-only** cuts M to the number of groups (4,960 → 59 on X5's whole-number document, 1,908 → 676 on the LaTeX article). Its clean margins fall (11.2 → 1.2, 7.0 → 4.2), and X6's anchor snap erases it on whole-number documents.
+  - **D+complement** behaves as designed: its group component survives alignment and repeat snapping, because a cluster's median keeps the shared offset. But step snapping, C2–C4 and rounding remove the group component too, and those are exactly the attacks that already beat the per-value design. At equal visibility it costs 10–25% of the per-value margin, and it needs a second record per document.
+  - The attacks the design targets (alignment snapping) are the ones the per-value watermark already survives; the ones that beat it remove a coherent component as well.
+- **Alternatives:**
+  - Group components on secret random partitions: not tested. X6's argument suggests they only add noise, since the attacker snaps the layout's real groups.
+  - Larger coherent amplitudes: the one escape it prevented (rounding to 0.5 pt on whole-number documents) came from the larger amplitude, not from the structure. That is what perceptual shaping does per value (TODO.md, "Resist rounding…").
 
 ## D. Payload, keys and storage
 
@@ -520,6 +533,29 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Why:** The correction rests on a derivation and a slot-domain simulation with idealized offsets; the user asked for a measurement at production N with B = 2, 3, 5 and with coalitions and noisy leaks, not only PIC.pdf or N = 2048. Synthetic layouts suffice: the scores do not depend on the values, only on e1 and the offsets. One record traces four leaks so that the comparisons share e1.
 - **Alternatives:** Real long documents (the corpus has none above 2 blocks; the wild files cannot be committed, and their structure does not matter here). Scoring every leak through `trace_scores` (exact by construction, about 4× slower). A larger pool (n changes only z, which X13 does not test).
 - **Companion probe:** `docs/dev-logs/apriori-multiblock-2026-10-28/offset_probe.cpp` measures, at production, whether an offset's ℓ components are uncorrelated slot by slot (A15's assumption); see the dev log.
+
+### G9. X14, the robustness benchmark, and the visibility budgets BUDGET0 and BUDGET1 *(2026-11-09; BUDGET1 = 0.2 pt chosen by the user)*
+- **Decision:** every defence against an informed leaker is measured with one benchmark and judged against two visibility budgets.
+  - **X14** (`evaluation/bench.py`) applies two families of attacks to copies made by any `snapping.Encoding`: X5's rounding (operands to 1 and 0.1, positions to 1 and 0.5 pt) and X11's blind snapping. Documents: quick (X5's whole-number document, `reportlab-integer`, `writer-report`, `chromium-page`, `xelatex-cjk`, `latex-article`) or full (+ the corpus and PIC.pdf). Scores come from X11's cached-watermark `Scorer`, which also takes a public per-value scale κ. Displacements are reported in units of BUDGET0.
+  - **BUDGET0 = Eq 12**, the hard default: 99.7% of the shifts within 0.15 pt (RMS 0.05 pt), for every coordinate of every copy. It is reported as RMS/0.05 and 99.7% quantile/0.15.
+  - **BUDGET1 = 0.2 pt RMS (4× BUDGET0)**: the budget of line-level values in opt-in, *visible* modes (the enlarged watermark, the deprecated dither), chosen by the user from the render study. It must be one configurable setting, not a constant spread through the code. Visible modes are never a default.
+- **Why BUDGET0:**
+  - It is the only quantitative tolerance in the paper (§7.2: "arbitrary spatial deviations exceeding 0.1 to 0.2 points disrupt sub-pixel font rendering and critical kerning pairs", hence 3σ_w ≤ 0.15 pt).
+  - σ_w is calibrated to it.
+  - X5 already used it.
+  - It applies to the attacker as well: an attack within BUDGET0 of the copy is invisible by the paper's own standard.
+- **Why a second budget for line-level values:**
+  - Eq 12's reason is collisions between neighbouring glyphs. The Signal moves whole lines and blocks (`Td`, `Tm`, `cm` translations) and never the glyph spacing inside a line (C9), so that reason does not bound these values.
+  - Their limit is how visible misaligned line starts and uneven line gaps are, which the paper does not quantify.
+  - The render study (`evaluation/render.py`, 2026-11-09) showed copies at 0.05–0.3 pt RMS, each value on its own or aligned groups together, at 100% and 400%. The user judged 0.15 and 0.2 pt "a little noticeable" but acceptable for an opt-in mode and chose 0.2 pt for its larger margin: the enlarged watermark at 0.2 pt keeps the leaker accused against every rounding attack on whole-number documents with margins ≥ 3.7 (dev log `shaping-a1-2026-11-09.md`).
+  - Earlier evidence: C9's render of 2026-10-07 found 0.29 pt RMS visible on close inspection.
+  - BUDGET1 bounds the visible modes only; defaults stay within BUDGET0. PAPER_CORRECTIONS item 29 says that Eq 12 bounds glyph spacing and that line positions need a budget of their own.
+- **Alternatives:**
+  - BUDGET0 alone: no defence against rounding of whole-number originals exists within it, because the watermark already uses all of it (rounding returns the true original unless values cross a half point).
+  - A perceptual metric (SSIM, a user study): costlier, and not needed to rank defences that all move the same values.
+  - Render-based costs for every attack: X11's coordinate costs suffice for ranking; the renders are for setting the budget.
+  - 0.15 pt: margins 1.4–1.8 under position rounding, too thin.
+- **Naming:** a single scale κ for every value is the *enlarged watermark*, an optionally visible watermark for enhanced tracing. *Perceptual shaping* is the per-coordinate κ sized by each coordinate's own visibility, under study (TODO.md, "Resist rounding…"). The two must not be confused.
 
 ---
 

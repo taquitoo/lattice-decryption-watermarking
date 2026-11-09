@@ -43,7 +43,7 @@ Who the system protects against, what it trusts, and what it does not try to do.
 ## Out of scope
 
 - **Leaks not derived from a copy:** re-typesetting, retyping, OCR, print-and-scan. The leak carries no watermark; tracing accuses nobody (TODO.md "Report leaks that are not derived from a watermarked copy", "Print-and-scan leaks").
-- **An informed leaker who repairs the layout's regularity** from their own copy (EVALUATION.md X11): defeats tracing on small and regular documents while making the layout more regular, not less. A structure-preserving watermark (TODO.md) is the planned defence.
+- **An informed leaker who repairs the layout's regularity** from their own copy (EVALUATION.md X11): defeats tracing on small and regular documents while making the layout more regular, not less. A structure-preserving watermark was checked and rejected (DECISIONS.md C12); the research continues with perceptual shaping and with countering the drift attack, a smooth coherent displacement of whole runs of lines (TODO.md, "Resist rounding to round originals without visible cost").
 - **Non-frameability:** the broadcaster can frame any user.
 - **Revocation and forward secrecy:** no user can be revoked and no key rotated; a compromised key stays compromised for every past and future document (TODO.md "Store security").
 - **A compromised broadcaster host**, and side channels and memory disclosure on any host (keys are not zeroized).
