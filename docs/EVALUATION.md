@@ -8,6 +8,32 @@ Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ 
 - **No coalition size.** The tracer is never told c. The a-priori estimate `AccusationThreshold(M, n, ε, c)` = √(2 ln(n/ε)) · √((1 + 1/ℓ) f c/M) is recorded next to it for the predictions, with the cross-block factor f = 1 + Σ_k B_k(B_k − 1)/(2(ℓ + 1)M) (1 on one block; added 2026-10-28, X13); for a clean leak the two agree to within 1% (X3, X7, X13).
 - **Until 2026-10-22** the tracer accused with that estimate's first version, √(2 ln(2n/ε)) · √(c_max/M), fixed before the leak. Where the change matters, the old results are quoted for comparison (from `build/evaluation-results-pre-per-trace/`).
 
+## Contents
+
+- [Summary](#summary): the conclusions of every experiment in one list.
+- **Experiments** (X1, X2, …; there is no X9; DECISIONS.md G2):
+  - [X1. Separation as the document grows](#x1-separation-as-the-document-grows): how the leaker's score separates from innocent users' as the number of Signal values M grows.
+  - [X2. Quantization and noise](#x2-quantization-and-noise-eq-9): rounding a copy to a coarser grid or adding noise, against the predicted limit δ\* (Eq 9). Includes rounding whole-number originals back to their grid.
+  - [X3. Averaging coalitions](#x3-averaging-coalitions-eq-10): leaks averaged from c copies, against the collusion bounds (Eq 10).
+  - [X4. Attacks on a real PDF](#x4-attacks-on-a-real-pdf-the-corpuss-latex-article): the corpus's LaTeX article through the real pipeline, its operands rounded to fewer decimals or copies averaged, scored in both domains.
+  - [X5. Rounding round originals, and the dither](#x5-rounding-back-to-the-grid-of-round-originals-and-the-dither): whole-number documents rounded back to their grid, and what the dither (C9) keeps.
+  - [X6. An invisible offset?](#x6-can-an-invisible-offset-do-the-same): whether a per-block offset that keeps alignments survives snapping (it does not).
+  - [X7. Calibration](#x7-calibration-false-accusations-over-10⁵-innocent-scores): the per-trace threshold's false accusations over 10⁵ innocent scores (1,000 users).
+  - [X8. Coalitions near both bounds](#x8-coalitions-near-both-bounds-c4-and-c): coalitions near c\*/4 (every member caught) and c\* (about half caught).
+  - [X10. Written precision](#x10-written-precision-fewer-decimals): candidate rules for the decimals a copy writes (C7), measured on the corpus and PIC.pdf; the rule adopted and its limits.
+  - [X11. Blind regularity snapping](#x11-blind-regularity-snapping): the informed leaker who snaps the layout back to its regularity (alignment, steps, grids) or drowns the watermark in a coherent drift; corpus, PIC.pdf and one wild file per producer family.
+  - [X12. Detectability](#x12-detectability-recognizing-a-protected-copy): whether a single file reveals that it is a protected copy (value and file-structure features, corpus and wild sample).
+  - [X13. Documents of several blocks](#x13-the-a-priori-estimate-on-documents-of-several-blocks): the a-priori threshold estimate with the cross-block factor f, on 1 to 5 blocks.
+  - X14, the robustness benchmark (`evaluation/bench.py`, G9): its section is not written yet (TODO.md).
+- **Other measurements:**
+  - [Exposure](#exposure-how-predictable-real-layouts-are): how many of a document's values an attacker can predict without any key.
+  - [Wild corpus survey](#wild-corpus-survey): sizes, units, decimals and predictability of 2,000 web PDFs by producer family.
+  - [Scale: 5,000 users](#scale-5000-users): key generation, storage, tracing time and memory with a large store.
+  - [The operand domain's threshold](#the-operand-domains-threshold): why the rescaled engine bound applies to chain differences.
+  - [False accusations against ε](#false-accusations-against-ε): the bound against the measured rates.
+  - [Security estimate](#security-estimate): the lattice estimator on every instance at production parameters.
+- [Reproducing](#reproducing): the commands that regenerate every number and figure.
+
 ## Summary
 
 - **No false accusation in any trace**: 0 in X1–X6 (including the concentrated-residual attack that used to accuse 6–12 of 50 innocent users per trace, X2) and 0 in X7's 119,760 innocent scores at ε = 10⁻², 10⁻³ and 10⁻⁶.
