@@ -97,6 +97,15 @@ if(BUILD_ENGINE_TESTS)
     # tests/test_util.hpp. Each exits 0 when all its checks pass.
     # Tiers (DECISIONS.md F8): `ctest -L fast` (the default run, a few
     # seconds) and `ctest -L slow` (production-size statistics).
+    # gcov instrumentation (LDW_COVERAGE, Debug) makes the fast areas several
+    # times slower, and scripts/coverage.py runs them with ctest -j4, so the
+    # fast tier gets 300 s there instead of 60 (the serialization area timed
+    # out at 60 s in the nightly of 2026-11-09; TODO.md)
+    if(LDW_COVERAGE)
+        set(LDW_FAST_TIMEOUT 300)
+    else()
+        set(LDW_FAST_TIMEOUT 60)
+    endif()
     foreach(area config scheme tracing serialization production statistics)
         add_executable(test_${area} tests/test_${area}.cpp)
         target_compile_options(test_${area} PRIVATE -Wall -Wextra)
@@ -105,7 +114,7 @@ if(BUILD_ENGINE_TESTS)
         if(area STREQUAL "statistics")
             set_tests_properties(${area} PROPERTIES TIMEOUT 600 LABELS slow)
         else()
-            set_tests_properties(${area} PROPERTIES TIMEOUT 60 LABELS fast)
+            set_tests_properties(${area} PROPERTIES TIMEOUT ${LDW_FAST_TIMEOUT} LABELS fast)
         endif()
     endforeach()
 endif()
