@@ -5,18 +5,31 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import warnings
 from pathlib import Path
 
 from ldw_engine import Engine
-from .broadcast import encrypt_document
+from .broadcast import UntraceableDocumentWarning, encrypt_document
 from .client import decrypt_document
 from .payload import Payload
 from .store import Store, _write_private
 from .trace import NoAccusation, trace_document
 
 
+# Below this ring size encryption is under 128 bits at the 58-bit modulus
+# (DECISIONS.md A22: 239 bits at 4,096, 93 at 2,048)
+MIN_SECURE_N = 4096
+
+
 def _init(args) -> None:
     config = {"N": args.n}
+    if args.n < MIN_SECURE_N:
+        print(
+            f"ldw: warning: N = {args.n} is below {MIN_SECURE_N}: encryption is "
+            "under 128 bits (about 93 bits at N = 2048; DECISIONS.md A22). Use "
+            "it for tests only.",
+            file=sys.stderr,
+        )
     if args.n != Engine().config["N"] or args.calibrate:
         print(f"Calibrating the scale for N = {args.n}...", file=sys.stderr)
         config["scale"] = Engine.calibrate_scale(N=args.n)
@@ -52,9 +65,16 @@ def _add_user(args) -> None:
 
 def _encrypt(args) -> None:
     source = Path(args.pdf)
-    payload = encrypt_document(
-        Store(args.store), source.read_bytes(), source.name, dither=args.dither
-    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", UntraceableDocumentWarning)
+        payload = encrypt_document(
+            Store(args.store), source.read_bytes(), source.name, dither=args.dither
+        )
+    for w in caught:
+        if issubclass(w.category, UntraceableDocumentWarning):
+            print(f"ldw: warning: {w.message}", file=sys.stderr)
+        else:  # not ours: show it as Python would have
+            warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
     Path(args.output).write_bytes(payload.to_bytes())
     print(f"Document {payload.doc_id.hex}: payload written to {args.output}")
 
@@ -156,8 +176,9 @@ def main(argv: list[str] | None = None) -> int:
         type=float,
         default=0.0,
         metavar="PT",
-        help="secret per-coordinate offset width in points against rounding "
-        "to the original grid (default 0: off; see DECISIONS.md C9)",
+        help="deprecated (DECISIONS.md C9): secret per-coordinate offset width "
+        "in points against rounding to the original grid; visible (default "
+        "0: off)",
     )
     p.set_defaults(func=_encrypt)
 

@@ -20,6 +20,7 @@ from __future__ import annotations
 import os
 import random
 import uuid
+import warnings
 
 from . import signal
 from .payload import KEY_BYTES, NONCE_BYTES, Payload, seal_syntax
@@ -29,12 +30,23 @@ from .store import Store
 # Largest accepted dither amplitude (pt): far beyond any sensible setting,
 # and well inside the no-wrap margin above the coarse offsets (C3)
 MAX_DITHER = 10.0
+# The false-accusation bound the encrypt-time warning assumes (trace's default)
+DEFAULT_EPSILON = 1e-6
+
+
+class UntraceableDocumentWarning(UserWarning):
+    """The document has too few layout values for a leaked copy ever to
+    accuse anyone (DECISIONS.md D14)."""
 
 
 def encrypt_document(
     store: Store, pdf_bytes: bytes, name: str = "", dither: float = 0.0
 ) -> Payload:
     """Split the PDF, encrypt Syntax, K and Signal, and record the document.
+
+    Warns (UntraceableDocumentWarning, D14) when the document has too few
+    layout values for a leak ever to accuse anyone; it is encrypted all the
+    same.
 
     The SignalRecord, the original Signal (dithered, if `dither` > 0) and the
     manifest are kept in the store for tracing. `dither` is the width A in
@@ -56,6 +68,22 @@ def encrypt_document(
             "scanned page (an image only), an empty document, or text drawn "
             "without positioning operators cannot carry a watermark, so its "
             "copies could never be traced"
+        )
+    # A-priori estimate for a single leaker among the store's users (A15):
+    # at 1 or more, not even a clean leak could accuse them (D14). An
+    # estimate for planning, so a warning, never a refusal: the document is
+    # still confidential, and the tracer reports such leaks as untraceable
+    n = max(store.user_count(), 1)
+    estimate = engine.accusation_threshold(len(values), n, DEFAULT_EPSILON, 1)
+    if estimate >= 1:
+        warnings.warn(
+            UntraceableDocumentWarning(
+                f"this document has only {len(values)} layout values: with {n} "
+                f"user(s) the estimated accusation threshold is {estimate:.2f}, "
+                "at or above the score of a single leaker (1), so a leaked copy "
+                "could never accuse anyone"
+            ),
+            stacklevel=2,
         )
     if dither > 0:
         # Secret: from the system CSPRNG, never stored apart from m + d (which

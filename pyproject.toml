@@ -32,6 +32,9 @@ cache_dir = "build/pytest_cache"   # keep generated files under build/
 markers = ["slow: long statistical or production-size tests, excluded by default"]
 addopts = ["-m", "not slow", "--strict-markers"]
 xfail_strict = true
+# Many tests encrypt a few-value document on purpose; the tests of the warning
+# itself use pytest.warns, which this filter does not affect
+filterwarnings = ["ignore::ldw.broadcast.UntraceableDocumentWarning"]
 
 [tool.ruff]
 cache-dir = "build/ruff_cache"
