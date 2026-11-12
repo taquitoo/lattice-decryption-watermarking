@@ -4,7 +4,7 @@
 
 A short entry point; every item points to its full section below. Update it when the work in hand changes.
 
-- **In hand: the shaping-map study (X15)**, on `experiment/perceptual-render`: the tables, candidate maps and experiment plan are prepared, the run waits for the user's go. Section: "Resist rounding to round originals without visible cost", *Perceptual shaping as intended*.
+- **In hand: the shaping-map study (X15)**, on `experiment/perceptual-render`: the tables, candidate maps and experiment plan are prepared, and the run was made on 2026-11-12 (raw data, a measures file and a report under that worktree's `build/`, with the study's scripts still untracked there); its analysis and the choice of the map are in progress. Section: "Resist rounding to round originals without visible cost", *Perceptual shaping as intended*.
 - **Waiting for a decision of the user:**
   - the review of `store/wave1` (parked 2026-11-11; "Store security");
   - the small-document rule and the configuration location for shaping (same section as X15);
