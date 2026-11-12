@@ -4,14 +4,15 @@ Measurements of tracing against the paper's §6 bounds, at production parameters
 
 Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ / ⟨w_leak, w_leak⟩ (DECISIONS.md A14). A user is accused when S_j exceeds the per-trace threshold τ = D · √(2 ln(n/ε)), ε = 10⁻⁶ (A15):
 - **D = `TraceDeviation`** = s‖Lᵀw_leak‖/‖w_leak‖², computed from the leak and its record. It is the sub-Gaussian parameter of an innocent user's score, because the user offsets are MP12 discrete Gaussians with spread s.
-- **What it guarantees.** The probability of accusing any innocent user is at most ε per trace, whatever the leakers did (any coalition, noise, rounding, any number of values), *given that OpenFHE's sampler meets its specification* (A15, "Assumption"; checked empirically, e.g. X7).
+- **What it guarantees.** The probability of accusing any innocent user is at most ε per trace, whatever the leakers did (any coalition, noise, rounding, any number of values), *given that OpenFHE's sampler meets its specification* (A15, "Assumption"; checked empirically, e.g. X7). The measurements found one deviation: in two of the offset's eight components the variance follows the trapdoor slot by slot (DECISIONS.md A15, "Slot by slot"; THREAT_MODEL.md, trust assumptions). It averages out over a leak's values (variance at most 1.0008× the assumed one on 4,096 values, 1.27× for a single slot in its worst direction), so the bound holds for every leak large enough to accuse to within a fraction of a percent, not as a strict worst case; the fix (a patched OpenFHE) is known and not applied yet (TODO.md).
 - **No coalition size.** The tracer is never told c. The a-priori estimate `AccusationThreshold(M, n, ε, c)` = √(2 ln(n/ε)) · √((1 + 1/ℓ) f c/M) is recorded next to it for the predictions, with the cross-block factor f = 1 + Σ_k B_k(B_k − 1)/(2(ℓ + 1)M) (1 on one block; added 2026-10-28, X13); for a clean leak the two agree to within 1% (X3, X7, X13).
 - **Until 2026-10-22** the tracer accused with that estimate's first version, √(2 ln(2n/ε)) · √(c_max/M), fixed before the leak. Where the change matters, the old results are quoted for comparison (from `build/evaluation-results-pre-per-trace/`).
 
 ## Contents
 
+- [Claims and evidence](#claims-and-evidence): what is claimed, where it is measured, and whether it holds.
 - [Summary](#summary): the conclusions of every experiment in one list.
-- **Experiments** (X1, X2, …; there is no X9; DECISIONS.md G2):
+- **Experiments** (X1, X2, …; DECISIONS.md G2. There is no X9, X14 or X15 here: X9 is on an unmerged branch, X14 was the first name of the robustness harness, which is a shared module and not an experiment (G9), and X15 is the shaping study in preparation):
   - [X1. Separation as the document grows](#x1-separation-as-the-document-grows): how the leaker's score separates from innocent users' as the number of Signal values M grows.
   - [X2. Quantization and noise](#x2-quantization-and-noise-eq-9): rounding a copy to a coarser grid or adding noise, against the predicted limit δ\* (Eq 9). Includes rounding whole-number originals back to their grid.
   - [X3. Averaging coalitions](#x3-averaging-coalitions-eq-10): leaks averaged from c copies, against the collusion bounds (Eq 10).
@@ -24,7 +25,7 @@ Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ 
   - [X11. Blind regularity snapping](#x11-blind-regularity-snapping): the informed leaker who snaps the layout back to its regularity (alignment, steps, grids) or drowns the watermark in a coherent drift; corpus, PIC.pdf and one wild file per producer family.
   - [X12. Detectability](#x12-detectability-recognizing-a-protected-copy): whether a single file reveals that it is a protected copy (value and file-structure features, corpus and wild sample).
   - [X13. Documents of several blocks](#x13-the-a-priori-estimate-on-documents-of-several-blocks): the a-priori threshold estimate with the cross-block factor f, on 1 to 5 blocks.
-  - X14, the robustness benchmark (`evaluation/bench.py`, G9): its section is not written yet (TODO.md).
+  - [X16. Performance](#x16-performance): the time of every operation, the sizes, and the document pipeline against the same PDF handling without the scheme.
 - **Other measurements:**
   - [Exposure](#exposure-how-predictable-real-layouts-are): how many of a document's values an attacker can predict without any key.
   - [Wild corpus survey](#wild-corpus-survey): sizes, units, decimals and predictability of 2,000 web PDFs by producer family.
@@ -33,6 +34,25 @@ Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ 
   - [False accusations against ε](#false-accusations-against-ε): the bound against the measured rates.
   - [Security estimate](#security-estimate): the lattice estimator on every instance at production parameters.
 - [Reproducing](#reproducing): the commands that regenerate every number and figure.
+
+## Claims and evidence
+
+What the project claims about the implementation, where each claim is measured, and how it stands (drawn up in the project review of 2026-11-12 from the sections below; a claim's status changes only with its evidence).
+
+| # | Claim | Evidence | Status |
+|---|---|---|---|
+| 1 | Every recipient decrypts the same payload to a correct, personally watermarked PDF | `test_client.py`, `test_corpus.py` (nine real PDFs; TESTS.md); the wild corpus survey (the Signal walk exact on 1,974 of 2,000 web PDFs) | Holds. Limit: memory on very large content streams |
+| 2 | The watermark has the size Eq 12 asks for (σ_w = 0.05 pt) | `test_production`, `test_statistics` (TESTS.md); PIC.pdf: σ = 0.050 pt (x), 0.052 pt (y), largest shift 0.19 pt | Holds |
+| 3 | The watermark is invisible | The render study and the user's judgements (DECISIONS.md G9) | **Not established by this report.** A methodical study is to be designed (TODO.md, "A methodical visibility study") |
+| 4 | A single leaker is identified | X1 (from M = 64 values), X4 | Holds for leaks that keep the watermark's statistics (see 10) |
+| 5 | No innocent user is accused, whatever the leakers do | The per-trace bound (A15); X7 (119,760 innocent scores); no false accusation in any experiment | Holds given the sampler assumption, which has one measured deviation (the introduction above; THREAT_MODEL.md) |
+| 6 | Tracing survives quantization up to δ\* | X2, X4 | Holds with the corrected δ\* (Eq 9 is about 6× too optimistic) |
+| 7 | Averaging coalitions are caught: every member up to c\*/4, half at c\* | X3, X8, X13 | Holds; c\* levels off on long documents (X13) |
+| 8 | Publishing copies does not reveal the user's key | Written precision (C7) and signed payloads (D8); "Security estimate" | Holds by estimate; key recovery from unrounded values is not demonstrated at a small N (TODO.md) |
+| 9 | The scheme is secure at 128 bits | "Security estimate" (A22) | Holds against outsiders by estimate; the analysis for users and coalitions is not written (TODO.md, "Apply the paper corrections") |
+| 10 | Tracing resists a leaker who knows the scheme | X5, X6, X11 | **Does not hold** on small or regular documents (X11), nor on whole-number documents under rounding (X5) |
+| 11 | A protected copy cannot be told from an unprotected file | X12 | **Does not hold**; not a goal (the user, 2026-10-28) |
+| 12 | The cost is practical | X16; "Scale: 5,000 users" | Measured: see X16 for what it costs over handling the same PDF without the scheme |
 
 ## Summary
 
@@ -468,6 +488,53 @@ The members' spread carries the same factor: at 5 blocks A14's model was 10% low
 
 **What changes in the planning numbers** (production, ε = 10⁻⁶, n = 3): c\* = M/(z²(1 + 1/ℓ) f) is 925 instead of 976 at 2 blocks, 1,318 instead of 1,465 at 3 and 1,997 instead of 2,441 at 5; c\*/4 likewise. For long documents c\* levels off at 2(ℓ + 1)(N/2)/(z²(1 + 1/ℓ)) ≈ 8,800 (6,300 at n = 1,000), because innocent scores are linear in an offset of fixed dimension; 1.6% of the wild sample's files exceed 5 blocks and 0.4% exceed 18. δ\* changes by less than 0.01%. A prototype on `experiment/per-block-keys` shows that one key per group of blocks lifts the ceiling as derived (TODO.md, "Collusion ceiling of long documents").
 
+## X16. Performance
+
+`evaluation/performance.py` (DECISIONS.md G10; run of 2026-11-12, 208 s): the time of every operation and the size of every object at production parameters, and the whole pipeline on four documents next to the same PDF handling without the lattice scheme. Every time is a median in milliseconds with its 10% and 90% quantiles in brackets, over 30 repetitions (5 for a trace). Machine: 12 logical cores under WSL2, where timings are noisy; read the figures to about 10–20%.
+
+**Engine operations**, on one full block (16,384 values), through the Python bindings:
+
+| operation | 1 OpenMP thread | default (12 threads) |
+|---|---:|---:|
+| Setup | 124 (106–137) | 208 (189–275) |
+| UserKeyGen | 1.09e+03 (987–1.14e+03) | 902 (868–957) |
+| Encrypt (K, one block) | 65.1 (55.4–72.5) | 89 (81.1–102) |
+| EncryptSignal (16,384 values) | 61.8 (55–69.7) | 85.3 (81–92.8) |
+| DecryptKey | 8.52 (6.68–11.3) | 13.1 (11.9–14.5) |
+| DecryptSignal (one block) | 7.66 (6.61–10.3) | 12.4 (11.2–14.8) |
+| ExpectedWatermark (one block) | 10.7 (8.53–15.7) | 15.5 (14.3–16.4) |
+| TraceScores, per user | 13.5 (10.2–15.2) | 16.3 (14.6–18.6) |
+| TraceThreshold | 46.2 (35.6–54.5) | 62.5 (55.8–74.7) |
+| user key to bytes | 1.31 (1.09–1.62) | 1.05 (0.958–1.28) |
+| user key from bytes | 2.08 (1.76–3.63) | 1.85 (1.7–2.58) |
+
+**Sizes:**
+
+| object | size |
+|---|---:|
+| public key | 2.36 MB |
+| master key (s and the trapdoor) | 5.24 MB |
+| user key | 2.10 MB |
+| ciphertext block (c_key) | 2.36 MB |
+| Signal ciphertext, one block | 2.36 MB |
+| encryption record, one block | 2.10 MB |
+
+**Documents**, through `ldw.encrypt_document`, `decrypt_document` and `trace_document` with default threads and a store of 5 users:
+
+| document | PDF | M | payload | payload / PDF | encrypt | decrypt | trace (5 users) | split + inject alone | AES-GCM of the PDF |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `xelatex-cjk` | 94 kB | 82 | 4.81 MB | 51× | 248 (228–318) | 87.3 (78.7–100) | 300 (287–351) | 11 (9.22–15.8) | 0.04 |
+| `writer-report` | 33 kB | 324 | 4.75 MB | 144× | 275 (252–413) | 108 (93.2–121) | 235 (225–262) | 51.6 (35–82.6) | 0.03 |
+| `latex-article` | 176 kB | 1,908 | 4.89 MB | 28× | 418 (358–512) | 169 (137–223) | 780 (415–846) | 186 (122–232) | 0.06 |
+| PIC.pdf | 486 kB | 4,532 | 5.20 MB | 11× | 670 (577–812) | 323 (267–407) | 427 (375–455) | 474 (407–631) | 0.19 |
+
+- **Key generation dominates provisioning:** about 1 s per user, the only operation that gains from threads (0.9 s against 1.1 s). Every other operation is slower with 12 threads than with one, by 20–70% (OpenMP's overhead on small work; TODO.md, "Benchmark and tune OpenMP threading").
+- **Decryption is the cheap side:** 8–13 ms per block for the client, against 60–90 ms to encrypt one.
+- **The payload has a floor of about 4.7 MB** whatever the document: one 2.36 MB block for K and one per 16,384 Signal values. That is 11× the PDF for PIC.pdf and 144× for a 33 kB report; every document here fits one Signal block.
+- **What the scheme adds to handling the PDF:** `split` + `inject` alone (parsing and rewriting the content streams with pikepdf, no cryptography) take 11 ms to 0.47 s on these documents and grow with the document; the lattice operations add a roughly constant 0.2–0.3 s to encrypt and 0.1 s to decrypt. For PIC.pdf the PDF handling is the larger part.
+- **Tracing** costs about 15 ms per user and domain on top of reading the leak, so it scales with the store, not the document ("Scale: 5,000 users": 110 s for 5,000 users). Its figures here are from 5 repetitions and spread widely (`latex-article`: 415–846 ms).
+- **Not measured here:** other ring sizes (only N = 2^15 is a parameter set in use), documents of several blocks, and memory (see "Scale" and TODO.md, "Hostile inputs", for the Signal walk's memory).
+
 ## Exposure: how predictable real layouts are
 
 `evaluation/exposure.py` (2026-10-12; no keys, no engine) measures, for each corpus document, how many Signal values an attacker could predict without any key, and so restore by snapping a copy (TODO.md, "Resist rounding to round originals without visible cost"). It also measures how many decimals the producer wrote against what the client writes after decryption (TODO.md, "The protection is still detectable from the content streams").
@@ -544,7 +611,7 @@ In the operand domain the scores are ⟨D r, D w_j⟩ / ⟨D r, D r⟩ = ⟨Dᵀ
 
 ## False accusations against ε
 
-- **The bound is a bound, not a calibration**: P(any innocent accused) ≤ ε per trace, given that the sampler meets its specification (A15). X7 shows the normalized innocent scores to be N(0, 1) as far as 10⁵ scores can see, an order of magnitude inside the sub-Gaussian tail the threshold uses. So the true rate is somewhat below ε (for Gaussian scores, about ε/(z√(2π)) ≈ ε/15 at ε = 10⁻⁶).
+- **The bound is a bound, not a calibration**: P(any innocent accused) ≤ ε per trace, given that the sampler meets its specification (A15; the one measured deviation, per slot, is at the top of this report). X7 shows the normalized innocent scores to be N(0, 1) as far as 10⁵ scores can see, an order of magnitude inside the sub-Gaussian tail the threshold uses. So the true rate is somewhat below ε (for Gaussian scores, about ε/(z√(2π)) ≈ ε/15 at ε = 10⁻⁶).
 - **No false accusation was observed** in X1–X6 or in X7 at any ε, which is what both the bound and the Gaussian model predict.
 - **What the first threshold got wrong** (runs of 2026-10-12): it assumed a spread of √(c/M), 6% too small; it broke for concentrated residuals (29 false accusations in 3 traces, X2) and small documents (the corpus scan); and it broke for a c_max below the true coalition size (X3). None of these applies to the per-trace bound.
 
@@ -574,6 +641,7 @@ uv run python evaluation/run.py --only X8   # coalitions near c*/4 and c*, ~15 m
 uv run python evaluation/run.py --only X10  # written precision on the corpus and PIC.pdf, ~15–20 min (users kept in build/evaluation/X10-store)
 uv run python evaluation/run.py --only X11  # blind snapping on the corpus and PIC.pdf, ~35 min (users kept in build/evaluation/X11-store)
 uv run python evaluation/run.py --only X13  # the a-priori estimate on 1 to 5 blocks, ~1 h
+uv run python evaluation/run.py --only X16  # performance, ~10 min, on a quiet machine
 uv run python evaluation/snapping.py --wild --subset build/wild-corpus/standard-subset.json  # X11 on the wild subset, ~40 min
 uv run python evaluation/scale.py     # manual: 5,000 users, ~10 GB of keys, deleted afterwards
 uv run python evaluation/figures.py   # regenerates docs/evaluation/*.png
@@ -584,4 +652,4 @@ docker run --rm -v "$PWD":/repo:ro sagemath/sagemath:latest \
     "sage -python /repo/evaluation/security_estimate.py" > build/evaluation/security.log
 ```
 
-The results land in `build/evaluation/*.json`: one record per trace, including the predictions next to each measurement and the false accusations.
+The results land in `build/evaluation/*.json` (git-ignored): one record per trace, including the predictions next to each measurement and the false accusations. `scripts/freeze_results.py` keeps a compressed copy of a finished run in `docs/evaluation/data/` with a manifest (size, hash, date, note), and `figures.py` reads it when there is no local result. Frozen today: X1–X7 (the run of 2026-10-22), X10 (result file of 2026-10-28) and X16. **The raw results of X8, X11, X12 and X13 were lost** with removed worktrees before results were kept in git, so their figures cannot be redrawn until they are rerun (X13's are in `docs/dev-logs/apriori-multiblock-2026-10-28/X13.json`); a rerun of everything from one commit is planned (TODO.md, "Evaluation: results, rerun and missing viewpoints").
