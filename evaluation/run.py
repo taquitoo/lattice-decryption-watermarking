@@ -9,12 +9,13 @@
     uv run python evaluation/run.py --only X11      # blind snapping (~35 min)
     uv run python evaluation/run.py --only X12      # detectability (~4 h with the wild sample)
     uv run python evaluation/run.py --only X13      # multi-block estimate (~1 h)
+    uv run python evaluation/run.py --only X16      # performance (~10 min)
     uv run python evaluation/figures.py             # figures from the results
 
 Results go to build/evaluation/<experiment>.json. The default run takes about
 20 minutes, mostly the 306 user keys (~0.75 s each at N = 2^15) and X2's three
 datasets. X7 keeps its 1,000 users in build/evaluation/X7-store between runs.
-X7, X8, X10, X11 and X13 run only when named (X8, X10, X11 and X13 are in
+X7, X8, X10, X11, X13 and X16 run only when named (X8, X10, X11, X13 and X16 are in
 the default --quick run, so the nightly smoke test covers them). X10 and X11 keep their
 20 users in build/evaluation/X10-store and X11-store. X12 runs only when
 named, not even in --quick (it needs the wild corpus, corpus/wild/fetch.py;
@@ -37,6 +38,7 @@ from ldw_engine import Engine  # noqa: E402
 import detectability  # noqa: E402
 import experiments  # noqa: E402
 import multiblock  # noqa: E402
+import performance  # noqa: E402
 import snapping  # noqa: E402
 from common import RESULTS, Population, log, save  # noqa: E402
 
@@ -83,6 +85,14 @@ FULL = {
     "X12": {"users": 3, "wild_jobs": 2},
     # Not in the default run (about 1 hour): run with --only X13
     "X13": {"blocks": [1, 1.5, 2, 3, 5], "users": 128, "records": 100, "coalition": 16},
+    # Not in the default run (about 10 minutes, and timings want a quiet
+    # machine): run with --only X16
+    "X16": {
+        "repeats": 30,
+        "users": 5,
+        "documents": ["xelatex-cjk", "writer-report", "latex-article", "PIC"],
+        "threads": [1, None],
+    },
 }
 QUICK = {
     "X1": {"Ms": [64, 1024], "innocents": 5, "records": 1},
@@ -119,8 +129,14 @@ QUICK = {
         "wild_limit": 20,
     },
     "X13": {"blocks": [1.5], "users": 6, "records": 2, "coalition": 3},
+    "X16": {
+        "repeats": 2,
+        "users": 2,
+        "documents": ["writer-report"],
+        "threads": [None],
+    },
 }
-DEFAULT = [x for x in FULL if x not in ("X7", "X8", "X10", "X11", "X12", "X13")]
+DEFAULT = [x for x in FULL if x not in ("X7", "X8", "X10", "X11", "X12", "X13", "X16")]
 QUICK_DEFAULT = [x for x in FULL if x not in ("X7", "X12")]
 
 
@@ -188,6 +204,9 @@ def main() -> None:
         )
     if "X13" in args.only:
         save("X13" + suffix, multiblock.multiblock(pop, **sizes["X13"]))
+    if "X16" in args.only:
+        store = RESULTS / ("X16-store" + suffix)
+        save("X16" + suffix, performance.performance(store, **sizes["X16"]))
     log(f"total {time.time() - start:.0f} s")
 
 
