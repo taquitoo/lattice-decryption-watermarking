@@ -19,13 +19,19 @@ The tracer recognizes the leaked document by its structural fingerprint
 documents can share a fingerprint (the same PDF broadcast twice, or documents
 built from one template); the leak is then traced against each of them, and
 only the one whose records produce an accusation is reported.
+
+A shaped document (DECISIONS.md C13) carries a public scale kappa per value:
+user j's watermark there is kappa W_j, so a score is <r, kappa W_j>/<r, r>
+(about 1 for the leaker): the engine's score of v = kappa r times <v, v>/<r, r>,
+and the per-trace threshold of v takes the same factor (trace_deviation holds
+for any v, A15); likewise in the operand domain with v = kappa D^T D r.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from . import signal
+from . import shaping, signal
 from .store import Store
 
 
@@ -47,6 +53,8 @@ class TraceResult:
     # Stored documents whose structure matches the leak (just doc_id when the
     # caller named the document)
     candidates: list[str] = field(default_factory=list)
+    # The document's shaping map (DECISIONS.md C13), None when it is not shaped
+    shaping: str | None = None
 
 
 @dataclass
@@ -83,6 +91,16 @@ def _operand_residual(residual: list[float], prev: list[int | None]):
         if q is not None:
             dtd[q] -= d[i]
     return d, dtd
+
+
+def _weighted(
+    x: list[float], kappas: list[float] | None, norm: float
+) -> tuple[list[float], float]:
+    """(v, <v, v>/norm), v = kappa x (C13): the engine scores <v, W_j>/<v, v>,
+    so times <v, v>/norm the score is <x, kappa W_j>/norm, and the threshold
+    takes the same factor. Without shaping v = x."""
+    v = x if kappas is None else [k * a for k, a in zip(kappas, x)]
+    return v, sum(a * a for a in v) / norm
 
 
 def trace_document(
@@ -178,29 +196,35 @@ def _trace(
         )
 
     engine, msk = store.engine, store.master_key
+    kappas = shaping.kappa_of(manifest)  # None: not shaped
     prev = layout.chains
     has_chains = any(q is not None for q in prev)
     eps = epsilon / 2 if has_chains else epsilon
 
+    # Shaped: the engine scores v = kappa r, rescaled by <v, v>/<r, r>; without
+    # shaping v = r and the factor is 1, so an unshaped trace is unchanged
+    v, factor = _weighted(residual, kappas, sum(x * x for x in residual))
     # The thresholds depend on the leak, the record and the number of users,
     # not on the keys (A15)
-    threshold = engine.trace_threshold(residual, record, n, eps)
+    threshold = engine.trace_threshold(v, record, n, eps) * factor
     operand_threshold = operand_scores = None
     if has_chains:
         d, dtd = _operand_residual(residual, prev)
         # Rescale to <D r, D w_j> / <D r, D r>: ~1 for a leaker, as in A14.
-        # The engine scores D^T D r, and the deviation of those scores scales
-        # with them, so the threshold takes the same factor
-        scale = sum(x * x for x in dtd) / sum(x * x for x in d)
-        operand_threshold = engine.trace_threshold(dtd, record, n, eps) * scale
+        # The engine scores D^T D r (kappa D^T D r when shaped), and the
+        # deviation of those scores scales with them, so the threshold takes
+        # the same factor
+        dv, scale = _weighted(dtd, kappas, sum(x * x for x in d))
+        operand_threshold = engine.trace_threshold(dv, record, n, eps) * scale
         operand_scores = {}
 
     by_user: dict[str, float] = {}
     for batch in store.iter_users(batch_size):
         ids, keys = [u for u, _ in batch], [k for _, k in batch]
-        by_user.update(zip(ids, engine.trace_scores(residual, record, keys, msk)))
+        raw = engine.trace_scores(v, record, keys, msk)
+        by_user.update((u, s * factor) for u, s in zip(ids, raw))
         if has_chains:
-            raw = engine.trace_scores(dtd, record, keys, msk)
+            raw = engine.trace_scores(dv, record, keys, msk)
             operand_scores.update((u, s * scale) for u, s in zip(ids, raw))
         del batch, keys  # release these keys before the next batch is loaded
 
@@ -224,4 +248,5 @@ def _trace(
         threshold >= 1 and (operand_threshold is None or operand_threshold >= 1),
         operand_scores,
         operand_threshold,
+        shaping=manifest["shaping"]["map"] if kappas is not None else None,
     )

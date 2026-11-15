@@ -12,11 +12,11 @@ References in the tables are to `docs/DECISIONS.md` (A1, C7, …), `docs/THREAT_
 |---|---|---|---|---|
 | C++ engine tests | `engine/tests/test_*.cpp` | CTest | the scheme, tracing, serialization and configuration, white-box where useful | 6 executables, 141 checks |
 | Python engine tests | `engine/python/tests/` | pytest | the `ldw_engine` bindings: objects, bytes, parameter checks, errors; a large threshold calibration | 2 files, 24 functions, 55 collected tests |
-| Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, the statistics helpers, and the maintenance scripts | 11 files, 168 functions, 247 collected tests |
+| Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, the statistics helpers, and the maintenance scripts | 12 files, 189 functions, 282 collected tests |
 | Corpus checks | `middleware/tests/test_corpus.py` with `corpus/` | pytest | nine real PDFs pinned by `corpus/manifest.json` and run through the whole pipeline | part of the middleware tests (38 collected tests) |
 | Wild corpus | `corpus/wild/run.py` with a fetched sample | `standard` by hand; `small` weekly in CI (`wild.yml`) | the Signal traversal on a producer-stratified sample of web PDFs (SafeDocs), and a survey of what they contain | 200 (`small`) or 2,000 (`standard`) files |
 
-In total: 141 C++ checks and 199 Python test functions (315 collected tests once parametrized: 304 in the fast tier, 11 in the slow one).
+In total: 141 C++ checks and 213 Python test functions (337 collected tests once parametrized: 326 in the fast tier, 11 in the slow one).
 
 The rules behind the layout are DECISIONS.md F6 (module tests: one executable or file per module, shared helpers in one place, no monolith), F7 (the corpus), F8 (tiers), F9 (statistical bounds), F10 (coverage), F11 (CI) and F12 (development logs: the reasoning behind many of the bounds below is in `docs/dev-logs/`).
 
@@ -387,7 +387,7 @@ The Signal/Syntax split (`ldw.signal`, C1–C10, D5): which values are Signal, t
 | `test_rewrite_signal_with_a_manifest_writes_like_inject` | with the manifest, rewriting with None or the copy's own values changes nothing; shifted floats get the matched decimals and land within half a step of the intended positions (error feedback); without a manifest or with a legacy one, `decimals_for(k)` and no feedback | exact | fast | C7, C10 |
 | `test_rewrite_signal_checks_the_manifest` | a manifest of another count, or without the document's classes, raises | error path | fast | C7, C10 |
 | `test_malformed_decimals_raise_value_error` (8 cases: missing, a list, negative, float, string, boolean, a missing class, an unknown class) | `inject` and `rewrite_signal` raise "malformed Signal manifest", never fall back to another rule | error path | fast | C7 |
-| `test_both_manifest_formats_are_read_and_others_rejected` | `extract` reads formats 1 and 2 alike; formats 0, 3, None, "2" and true are refused | error path | fast | C7, D4 |
+| `test_every_manifest_format_is_read_and_others_rejected` | `extract` reads formats 1, 2 and 3 (shaped, C13) alike; formats 0, 4, None, "2" and true are refused | error path | fast | C7, C13, D4 |
 | `test_no_private_signal_name_is_used_outside_signal_py` | no file in `middleware/`, `evaluation/`, `corpus/` or `scripts/` uses a private `signal._*` name (the pattern is checked against probes first) | exact | fast | C10 |
 | `test_fingerprint_definition` | the fingerprint is the SHA-256 of the documented per-slot lines (format 1) | exact | fast | D5 |
 | `test_layout_and_manifest_round_trip` | manifest format 2 (count, offsets, decimals) round-trips through `dump_manifest`/`load_manifest`; `Layout.signal` equals `extract` | exact | fast | C6 |
@@ -492,6 +492,25 @@ The broadcaster (`encrypt_document`): the grid dither (C9), input checks and the
 | `test_ordinary_document_does_not_warn` | the standard document (M = 1,224) raises no such warning | exact | fast | D14 |
 | `test_warning_counts_at_least_one_user` | in a store without users the estimate uses n = 1 and says so | exact | fast | D14 |
 
+### `test_shaping.py` (fast, 12 functions, 20 collected)
+
+Perceptual shaping (`shaping.py`, C13): the classifier, the maps, a shaped copy and its trace. Conftest's store (a shaped copy of the standard-sized document for bob is a module fixture).
+
+| Test | What it checks | Kind | Tier | Protects |
+|---|---|---|---|---|
+| `test_the_classes_are_x15s_on_the_corpus` (9 documents: the corpus but `scan`, and PIC.pdf) | the SHA-256 of each document's classes equals the one of the classes X15 measured (saved on `experiment/perceptual-render`), so X15's results hold for the module | exact | fast | C13, X15 |
+| `test_glyph_positioned_lines_and_the_other_classes` | on a page with a 12 pt leading, a line positioned glyph by glyph (6 pt steps) has its baselines in glyph-y and a word-positioned one (40 pt) in inline-y; aligned line starts, inline positions and a `cm` block get their classes | exact | fast | C13 |
+| `test_named_and_custom_maps` | `map9`'s amplitudes (0.15, line spacing 0.1, glyph baselines 0.05), a returned copy; a custom map keeps 0.05 elsewhere; unknown names and classes, empty maps, amplitudes below 0.05 or above 1, booleans, strings and NaN are refused | exact, error path | fast | C13 |
+| `test_kappa_and_the_effective_count` | κ = amplitude / 0.05; M_eff = (Σκ²)²/Σκ⁴ (M for uniform κ, 2500/410 for five values at 1 and five at 3, 0 for none) | exact | fast | C13 |
+| `test_a_manifests_scales_are_checked` | format 2 has no scales; a format-3 manifest returns its κ; shaping in format 2, a missing or short κ list, κ outside [1, 20], infinite, NaN, boolean or a string are refused | error path | fast | C13 |
+| `test_a_shaped_copy_carries_kappa_times_the_watermark` | the stored manifest is map9's with κ from the classes; every written position equals the original plus κ times bob's expected watermark within half a 0.001 pt step plus 1e-8 (dividing by κ and multiplying back distorts nothing), and the unshaped writer given m + κw writes the same layout within one step | exact | fast | C13, C7 |
+| `test_values_at_the_edges_survive_shaping` | at κ = 20 (1 pt RMS), `cm` values at ±1023.999 (the coarse offsets' edge, C3), 1024.5, 5000.25, 0 and 0.001 come back as original + 20w within half a step plus 1e-7 | exact | fast | C13, C3, A12 |
+| `test_the_leaker_of_a_shaped_copy_is_accused` | the trace of bob's shaped copy names the shaped map, accuses only bob, whose scores in both domains are 1 within `leaker_score_band`, and keeps every innocent under both thresholds | statistical, end-to-end | fast | C13, A15, E3 |
+| `test_unshaped_documents_are_unchanged` | without a map the stored manifest is format 2 without shaping and the trace reports none | exact | fast | C13 |
+| `test_shaping_with_the_dither_warns_and_encrypts` | `ShapingWithDitherWarning` with both (the document is still shaped), none with either alone | exact | fast | C13, C9 |
+| `test_the_untraceable_warning_counts_what_a_shaped_document_is_worth` | a 44-value document shaped unevenly is worth 4 values and warns (D14 with M_eff), the same document unshaped does not | exact | fast | C13, D14 |
+| `test_a_bad_map_is_refused_before_anything_is_stored` | an unknown class is refused and no document is added | error path | fast | C13 |
+
 ### `test_trace.py` (fast, 25 functions, 29 collected)
 
 Tracing a leaked PDF (`trace_document`; §6, A15, D5, E3): conftest's store and copies, and a `twice` fixture (the same PDF encrypted twice in a two-user store).
@@ -524,7 +543,7 @@ Tracing a leaked PDF (`trace_document`; §6, A15, D5, E3): conftest's store and 
 | `test_rounding_operands_to_one_decimal_is_traced` | rounding every operand to 0.1 still accuses the leaker (measured margin over 60 std) | statistical, end-to-end | fast | E3, X4 |
 | `test_epsilon_outside_the_unit_interval_is_rejected` (0, 1, 1.5, −10⁻³, NaN) | ε outside (0, 1) is refused before any tracing | error path | fast | A15 (fix in c031353) |
 
-### `test_cli.py` (9 functions, 10 collected; 1 slow)
+### `test_cli.py` (11 functions, 12 collected; 1 slow)
 
 The `ldw` command line, end to end (D7), each test with its own store at N = 2048.
 
@@ -539,6 +558,8 @@ The `ldw` command line, end to end (D7), each test with its own store at N = 204
 | `test_cli_encrypt_decrypt_and_trace_options` | `encrypt` prints the doc id and stores `--dither`; a tampered payload gives `ldw: error:` without a traceback or output; `trace --doc-id --epsilon` reports the bound; no-match, missing-file, ε outside (0, 1), `--c-max` (usage error) and an invalid user id fail cleanly | end-to-end, error path | fast | D7, D8, A15 |
 | `test_init_warns_about_a_small_ring` | `init --n 2048` exits 0 and warns on stderr, not stdout, that N is below 4096 and for tests only | end-to-end | fast | D15, A22 |
 | `test_encrypt_warns_about_an_untraceable_document` | `encrypt` of a two-value PDF exits 0, writes the payload and prints `ldw: warning:` with the reason on stderr | end-to-end | fast | D14 |
+| `test_cli_shaping` | `encrypt --shape` says the document is shaped with map9, the trace report says so and its first ACCUSED line is the leaker; `--shape-map FILE` stores a custom map; a map file that is not JSON, not an object or out of range exits 1 with its reason; `--shape` with `--shape-map` is a usage error | end-to-end, error path | fast | C13, D7 |
+| `test_cli_warns_on_shaping_with_the_dither` | `encrypt --shape --dither 1` exits 0 and prints the `ldw: warning:` that the pair is not advised | end-to-end | fast | C13, C9 |
 
 ### `test_corpus.py` (8 functions, 38 collected; 4 slow)
 
