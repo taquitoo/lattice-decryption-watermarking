@@ -7,6 +7,7 @@ randomness (grid offsets, noise) is seeded per experiment.
 
 from __future__ import annotations
 
+import gzip
 import json
 import math
 import sys
@@ -18,6 +19,7 @@ from ldw_engine import Engine, MasterKey, PublicKey, SignalRecord, UserKey
 ROOT = Path(__file__).resolve().parent.parent
 RESULTS = ROOT / "build" / "evaluation"
 FIGURES = ROOT / "docs" / "evaluation"
+FROZEN = FIGURES / "data"  # results kept in git (scripts/freeze_results.py)
 CORPUS = ROOT / "corpus"  # the test corpus (DECISIONS.md F7)
 
 EPSILON = 1e-6  # false-accusation bound used throughout
@@ -230,4 +232,15 @@ def save(name: str, data: dict) -> Path:
 
 
 def load(name: str) -> dict:
-    return json.loads((RESULTS / f"{name}.json").read_text())
+    """A result by name: the one in build/evaluation/ if there is one, else
+    the copy frozen in git by scripts/freeze_results.py (DECISIONS.md G1)."""
+    path = RESULTS / f"{name}.json"
+    if path.is_file():
+        return json.loads(path.read_text())
+    frozen = FROZEN / f"{name}.json.gz"
+    if frozen.is_file():
+        return json.loads(gzip.decompress(frozen.read_bytes()))
+    raise FileNotFoundError(
+        f"no result {name}: neither {path} nor {frozen} (run the experiment, "
+        "evaluation/run.py --only ...)"
+    )

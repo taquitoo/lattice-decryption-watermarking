@@ -4,7 +4,7 @@ Traitor tracing for PDF documents, where **the decryption noise is the watermark
 
 A broadcaster encrypts a document once and sends every user the same payload. Each user decrypts with a personal secret key, and the lattice decryption error leaves a unique, invisible spread-spectrum watermark in the document's layout coordinates: shifts of about 0.05 pt. If a copy leaks, correlating its layout against each user's expected watermark identifies who leaked it.
 
-> **Status: research prototype.** The C++ engine, the Python bindings and the PDF middleware work end to end: encrypt a PDF, decrypt a personally watermarked copy, and trace a leaked copy back to its user. Tracing has been measured against the paper's bounds ([docs/EVALUATION.md](docs/EVALUATION.md)); hardening is still open (see [docs/TODO.md](docs/TODO.md)). The code has not been audited; do not use it to protect real documents.
+> **Status: research prototype.** The C++ engine, the Python bindings and the PDF middleware work end to end: encrypt a PDF, decrypt a personally watermarked copy, and trace a leaked copy back to its user. Tracing has been measured against the paper's bounds ([docs/EVALUATION.md](docs/EVALUATION.md)); hardening is still open (see [docs/TODO.md](docs/TODO.md)). Known limits, all measured: a leaker who knows the scheme can remove the watermark from small or regular documents (EVALUATION.md X11), rounding erases it from documents with whole-number coordinates (X5), and a copy is recognizable as protected (X12); see [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). The code has not been audited; do not use it to protect real documents.
 
 ## How it works
 
@@ -26,8 +26,8 @@ Default parameters: N = 2^15 (16,384 coordinates per ciphertext), a 58-bit modul
 | `dev` | Opens the development container |
 | `docker/` | The container setup: Dockerfile (OpenFHE build, dev and runtime images), the corpus generator image, Compose file, editor-mount template |
 | `evaluation/` | Experiments measuring tracing against the paper's §6 bounds at production parameters ([report](docs/EVALUATION.md)) |
-| `corpus/` | Real PDFs from eight producers (LaTeX, LibreOffice, Chromium, ReportLab, Ghostscript), with their sources and a manifest, used by the tests and the evaluation |
-| `docs/` | `DECISIONS.md` (every design decision and its alternatives), `TODO.md` (remaining work), `EVALUATION.md` (measured tracing results and security estimate), `PAPER_CORRECTIONS.md` (what the paper must change), and the paper (`PIC.pdf`) |
+| `corpus/` | Nine real PDFs (LaTeX, XeLaTeX, LuaLaTeX, LibreOffice, Chromium, ReportLab, Ghostscript, cairo, a scan), with their sources and a manifest, used by the tests and the evaluation |
+| `docs/` | `DECISIONS.md` (every design decision and its alternatives), `THREAT_MODEL.md` (what is and is not guaranteed), `TESTS.md` (what every test checks), `TODO.md` (remaining work), `EVALUATION.md` (measured tracing results and security estimate), `PAPER_CORRECTIONS.md` (what the paper must change), and the paper (`PIC.pdf`) |
 | `pyproject.toml`, `uv.lock` | uv workspace tying the two Python packages together, with pinned dependencies |
 | `CLAUDE.md` | Detailed design notes, parameters and implementation gotchas |
 | `build/` | All generated output (git-ignored): `host/` and `container/` C++ builds, wheel builds, caches |
@@ -60,7 +60,7 @@ These work inside the container and on the host. The only difference is the C++ 
 | Task | Command |
 |---|---|
 | Sync the Python environment (rebuilds the engine after C++ edits) | `uv sync --all-packages` |
-| Python tests | `uv run pytest` (fast tier, about 10 s); `uv run pytest -m slow` for the slow tier |
+| Python tests | `uv run pytest` (fast tier, about 15–25 s); `uv run pytest -m slow` for the slow tier |
 | The command line tool | `uv run ldw --help` (in the container also just `ldw`) |
 | Python with the packages | `uv run python` → `from ldw_engine import Engine`, `import ldw` |
 | Configure + build the C++ engine, test and examples | `cmake -S engine -B build/container && cmake --build build/container -j` |
@@ -69,7 +69,7 @@ These work inside the container and on the host. The only difference is the C++ 
 | Format and lint | `uv run pre-commit run --all-files` (once: `uv run pre-commit install`) |
 | Add a Python dependency | `uv add --package ldw <pkg>` (or `--package ldw-engine`, or `--dev`) |
 | Build the two wheels | `uv build --all-packages --wheel -o build/dist` |
-| Clean all generated output | `rm -rf build` |
+| Clean generated output | `rm -rf build/host build/container build/wheel build/coverage build/pytest_cache build/ruff_cache` (never `rm -rf build`: it also holds git worktrees and evaluation results) |
 
 C++ build options: `-DCMAKE_BUILD_TYPE=Debug`, `-DBUILD_ENGINE_TESTS=OFF`, `-DBUILD_EXAMPLES=OFF`, `-DLDW_BUILD_PYTHON=ON` (also build the Python module).
 
@@ -96,8 +96,8 @@ ldw decrypt report.ldw --key alice.key -o alice.pdf   # client: Alice's watermar
 ldw trace store leaked.pdf                      # tracer: scores every user, accuses the leaker
 ```
 
-- `ldw trace` recognizes the document by the structure of the leaked file; protected PDFs carry no id or other marker. If several stored documents share a structure (the same PDF sent twice), it traces against each and reports the one that produces an accusation. The probability of accusing any innocent user is at most `--epsilon` (default 1e-6), whatever the leakers did: the threshold is computed for each leak (DECISIONS.md A15), so no coalition size has to be declared. That bound assumes OpenFHE's key sampler meets its specification, which the tests check by measurement. When a leak is too small or too noisy for even a single leaker to be accused, the report says so. For coalitions that averaged their copies, at least one member is accused whenever the threshold is below 1; every member is reliably accused only while it stays below about 1/2, since each member's score fluctuates around 1.
-- If a document's coordinates are round numbers (many generators write `72 740 Td`), rounding a copy back to whole points removes the watermark. `ldw encrypt --dither 1` keeps the watermark in that case by adding a secret offset of up to ±0.5 pt to every coordinate, but the shift is visible on close inspection, so it is off by default. With it, the leaker of a rounded copy is accused (see [docs/EVALUATION.md](docs/EVALUATION.md), X5–X6).
+- `ldw trace` recognizes the document by the structure of the leaked file; protected PDFs carry no id or other marker. If several stored documents share a structure (the same PDF sent twice), it traces against each and reports the one that produces an accusation. The probability of accusing any innocent user is at most `--epsilon` (default 1e-6), whatever the leakers did: the threshold is computed for each leak (DECISIONS.md A15), so no coalition size has to be declared. That bound assumes OpenFHE's key sampler meets its specification, which is checked by measurement, not proven; one small measured deviation is described in [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). When a leak is too small or too noisy for even a single leaker to be accused, the report says so. For coalitions that averaged their copies, at least one member is accused whenever the threshold is below 1; every member is reliably accused only while it stays below about 1/2, since each member's score fluctuates around 1.
+- If a document's coordinates are round numbers (many generators write `72 740 Td`), rounding a copy back to whole points removes the watermark. No invisible defence exists for that case yet (see [docs/EVALUATION.md](docs/EVALUATION.md), X5–X6). `ldw encrypt --dither 1` adds a secret offset of up to ±0.5 pt to every coordinate, which gets the leaker of a rounded copy accused, but the shift is visible on close inspection: it is off by default and deprecated (DECISIONS.md C9), kept for the experiments that measure it.
 - For a different ring size, run `ldw init store --n 16384`, which recalibrates Δ.
 - Every payload is signed by the broadcaster, and `ldw decrypt` refuses a payload whose signature doesn't match the broadcaster key in the user's credential.
 - The store directory holds the master key, the signing key and every user key unencrypted, so protect it. `ldw` creates its files 0600 and its directories 0700, and refuses to use a store whose directories others can write to.

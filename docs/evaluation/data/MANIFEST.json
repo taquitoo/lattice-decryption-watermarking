@@ -1,0 +1,67 @@
+{
+ "files": {
+  "X1": {
+   "bytes": 11151,
+   "sha256": "a397bf85c2b6344d5ecf28a394ef2bd1431996aa9e100a25031022e5f5e367f7",
+   "result_written": "2026-10-22",
+   "frozen_at_commit": "4c2be4f",
+   "note": "the run of 2026-10-22 reported in EVALUATION.md (per-trace threshold); frozen later from build/evaluation, not at the run's commit"
+  },
+  "X10": {
+   "bytes": 1525693,
+   "sha256": "cb8890761c31de55817809014097bda3cda9eb3402bb5a47e518093e790023df",
+   "result_written": "2026-10-28",
+   "frozen_at_commit": "4c2be4f",
+   "note": "the written-precision results reported in EVALUATION.md (result file written 2026-10-28); frozen later from build/evaluation, not at the run's commit"
+  },
+  "X16": {
+   "bytes": 6845,
+   "sha256": "0c57cc7e3d1838df6e28a31fb539fbb113521ef4ba2ea6c04433f5d539426edc",
+   "result_written": "2026-11-12",
+   "frozen_at_commit": "4c2be4f",
+   "note": "the run of 2026-11-12 reported in EVALUATION.md X16; working tree of chore/review-fixes on top of the commit recorded"
+  },
+  "X2": {
+   "bytes": 215406,
+   "sha256": "f3f97699b176f353823153edf2b9e2c82966bb4927d8c37cbb9eb916eef8b901",
+   "result_written": "2026-10-22",
+   "frozen_at_commit": "4c2be4f",
+   "note": "the run of 2026-10-22 reported in EVALUATION.md (per-trace threshold); frozen later from build/evaluation, not at the run's commit"
+  },
+  "X3": {
+   "bytes": 14544,
+   "sha256": "4a9ad57bc66683478afc29efe9b7b9cc6513918d3f24885f245089ec5fb7267f",
+   "result_written": "2026-10-22",
+   "frozen_at_commit": "4c2be4f",
+   "note": "the run of 2026-10-22 reported in EVALUATION.md (per-trace threshold); frozen later from build/evaluation, not at the run's commit"
+  },
+  "X4": {
+   "bytes": 3976,
+   "sha256": "efbdd862d14e0f3b36cdc135aa93c5e53b2edbcf8961fde9ff27c9da2d42dae8",
+   "result_written": "2026-10-22",
+   "frozen_at_commit": "4c2be4f",
+   "note": "the run of 2026-10-22 reported in EVALUATION.md (per-trace threshold); frozen later from build/evaluation, not at the run's commit"
+  },
+  "X5": {
+   "bytes": 22356,
+   "sha256": "f187ba2d1a934e535413e0db4e55983c48f62c0c0376e6f83d310a11c8b9c288",
+   "result_written": "2026-10-22",
+   "frozen_at_commit": "4c2be4f",
+   "note": "the run of 2026-10-22 reported in EVALUATION.md (per-trace threshold); frozen later from build/evaluation, not at the run's commit"
+  },
+  "X6": {
+   "bytes": 849,
+   "sha256": "e084067c42b0136284490088f286e13661b931719bcdec14665d007ef5338c34",
+   "result_written": "2026-10-22",
+   "frozen_at_commit": "4c2be4f",
+   "note": "the run of 2026-10-22 reported in EVALUATION.md (per-trace threshold); frozen later from build/evaluation, not at the run's commit"
+  },
+  "X7": {
+   "bytes": 3037227,
+   "sha256": "9096f9f4f3bfae98b3d7c446273fd0a032d072062555193a00e8be68d0db0461",
+   "result_written": "2026-10-22",
+   "frozen_at_commit": "4c2be4f",
+   "note": "the run of 2026-10-22 reported in EVALUATION.md (per-trace threshold); frozen later from build/evaluation, not at the run's commit"
+  }
+ }
+}

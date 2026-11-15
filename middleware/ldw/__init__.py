@@ -3,7 +3,7 @@
 The cryptography comes from the `ldw-engine` package (module `ldw_engine`).
 """
 
-from .broadcast import encrypt_document
+from .broadcast import UntraceableDocumentWarning, encrypt_document
 from .client import decrypt_document
 from .credential import Credential
 from .payload import Payload
@@ -16,6 +16,7 @@ __all__ = [
     "Payload",
     "Store",
     "TraceResult",
+    "UntraceableDocumentWarning",
     "decrypt_document",
     "encrypt_document",
     "trace_document",

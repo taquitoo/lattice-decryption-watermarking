@@ -304,7 +304,7 @@ Then, in place of Eqs 26–27, keep the a-priori estimate for design:
 
 Update the example of §6.3 ("on the order of 10³ malicious users"): with M = 10⁵, n = 10⁴, ε = 10⁻⁶, **c\* ≈ 1,930** for coordinates in one ciphertext (as the paper's model implicitly assumes), and Eq 27 gives **c ≈ 480**. At N = 2¹⁵, 10⁵ coordinates span 6.1 ciphertexts (f = 1.28), which gives **c\* ≈ 1,500** and **c ≈ 380**.
 
-**State the assumption wherever the bound is claimed** (the abstract, §6.3, the conclusion): "a bound, given that the trapdoor sampler meets its specification (checked empirically)", never "exact" alone. A sampler whose spread exceeds s by a factor 1 + δ raises the real ε by about a factor (n/ε)^(2δ).
+**State the assumption wherever the bound is claimed** (the abstract, §6.3, the conclusion): "a bound, given that the trapdoor sampler meets its specification (checked empirically)", never "exact" alone. A sampler whose spread exceeds s by a factor 1 + δ raises the real ε by about a factor (n/ε)^(2δ). **State the measured deviation too** (found 2026-10-28, after this replacement text was drafted; the text above still says only "we verify this empirically"): with OpenFHE 1.5.1 the offsets are exact pooled over slots, but in the two components the trapdoor enters, a slot's variance follows the trapdoor's (up to 1.27× in the worst direction of one slot, at most 1.0008× over 4,096 values), so the bound holds to within a fraction of a percent for leaks large enough to accuse, and strictly only with a corrected sampler (DECISIONS.md A15, "Slot by slot"; TODO.md, "OpenFHE sampler").
 
 **Why:** C_B was never specified, so Eq 25 could not be evaluated. The first concrete threshold (√(2 ln(2n/ε))·√(c_max/M), C_B = √2) was a calibration. It was about 6% optimistic in z, it failed for small documents and for residuals concentrated on a few values, and it did not narrow with the attacker's noise. It also needed c_max fixed in advance; a smaller c_max than the real coalition accused 2–33% of innocent users. The per-trace bound has none of these problems. Keep the margin of Eq 26: a member's score spreads around 1 with standard deviation √((1 + 1/ℓ)(c − 1)/M), about the innocent spread (DECISIONS.md A14, "Guilty users").
 
@@ -459,7 +459,7 @@ With N = 2^15, ℓ = 8, σ_err = 3.19, σ_g = 2.72·10⁷ (the standard deviatio
 
 **Replace with:** "This reduces the gadget from $k = 58$ to $k = 6$ digits; with the two extra columns of the ring trapdoor, the mask vector shrinks from $60$ to $\ell = 8$ polynomials and a ciphertext block from $61$ to $9$, an 85\% reduction (a block is 2.4\,MB at $N = 2^{15}$ and a 58-bit modulus). The larger $\sigma_g$ costs about $5.7$ bits of modulus (Section~7.2)."
 
-**Evidence:** `Width()`; payload sizes in CLAUDE.md (5.2 MB for this paper's PDF: c_key and c_sig, one block each).
+**Evidence:** `Width()`; payload sizes in middleware/CLAUDE.md (5.2 MB for this paper's PDF: c_key and c_sig, one block each).
 
 ## 22. §7.1, new paragraph: concrete security [Gap]
 

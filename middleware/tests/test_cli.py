@@ -243,3 +243,24 @@ def test_cli_encrypt_decrypt_and_trace_options(tmp_path, capsys):
     assert main(["add-user", store, "dave\n"]) == 1
     assert "invalid user id" in capsys.readouterr().err
     assert Store(store).user_ids() == ["ann", "ben"]
+
+
+def test_init_warns_about_a_small_ring(tmp_path, capsys):
+    # N = 2048 is the test ring: under 128 bits (A22), said on stderr only
+    assert main(["init", str(tmp_path / "store"), "--n", "2048"]) == 0
+    captured = capsys.readouterr()
+    assert "below 4096" in captured.err and "tests only" in captured.err
+    assert "warning" not in captured.out
+
+
+def test_encrypt_warns_about_an_untraceable_document(tmp_path, capsys):
+    store = str(tmp_path / "store")
+    source, payload = tmp_path / "tiny.pdf", tmp_path / "tiny.ldw"
+    source.write_bytes(make_pdf([b"BT /F1 12 Tf 72 700 Td (x) Tj ET"]))
+    assert main(["init", store, "--n", "2048"]) == 0
+    assert main(["add-user", store, "ann"]) == 0
+    capsys.readouterr()
+    assert main(["encrypt", store, str(source), "-o", str(payload)]) == 0
+    err = capsys.readouterr().err
+    assert "ldw: warning:" in err and "could never accuse" in err
+    assert payload.is_file()

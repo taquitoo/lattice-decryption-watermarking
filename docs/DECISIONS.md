@@ -371,6 +371,23 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Why:** The client must get the verification key from somewhere other than the payload (an attacker would just replace it). Bundling it with the secret key means one file per user, as before, and a client cannot hold a key without the means to check payloads: the check cannot be skipped by forgetting a flag.
 - **Alternatives:** A separate `broadcaster.pub` file and a `--broadcaster` flag (keeps the user key file as the raw engine blob, but one more file to distribute, and an optional flag invites skipping the check). Embedding the verification key in the payload (useless: the forger substitutes their own).
 
+### D14. `encrypt` warns when a document could never accuse anyone *(2026-11-12)*
+*(D10–D13 are taken by the store work on the branch `store/wave1`.)*
+- **Decision:** `encrypt_document` computes the a-priori estimate `AccusationThreshold(M, n, ε, 1)` for the document's M values, the store's n users (at least 1) and ε = 10⁻⁶ (`DEFAULT_EPSILON`, the tracer's default). At 1 or more it raises the Python warning `UntraceableDocumentWarning`, which the CLI prints on stderr as `ldw: warning: …`. The document is encrypted all the same.
+- **Why:** above 1 not even a clean copy from a single leaker can be accused (A15). The tracer says so (`untraceable`), but only after a leak; the broadcaster should know when sending. The wild corpus puts such documents at about 12% of web PDFs, mostly scans and short generated forms (EVALUATION.md, "Wild corpus survey").
+- **Alternatives:**
+  - Refusing to encrypt: confidentiality (guarantee 1) still holds for such a document, and the broadcaster may accept an untraceable one.
+  - A second level at 1/2 (every member of a two-copy coalition): left for later; one level keeps the message unambiguous.
+  - The per-document simulated estimate (TODO.md, "Per-document estimate at encrypt time"): more exact for the operand domain, and may replace this check when it exists.
+  - A larger n than the store's current count (users added later raise the threshold): the estimate is for planning, and the tracer's own report stays exact.
+
+### D15. `init` warns below N = 4,096 *(2026-11-12)*
+- **Decision:** `ldw init --n N` with N < 4,096 (`MIN_SECURE_N`) prints a warning on stderr that encryption is under 128 bits and the store is for tests only. Nothing is refused, and the exit status does not change.
+- **Why:** A22 puts encryption and the trapdoor at 239 bits at N = 4,096 and 93 bits at N = 2,048 with the 58-bit modulus. `--n` is the documented way to choose another ring, every test uses N = 2,048, and nothing told the two uses apart.
+- **Alternatives:**
+  - Named parameter sets, with any other combination behind `--insecure-parameters` (TODO.md, "Parameter sets instead of free parameters"): the fuller design, kept for later; this warning is its smallest part.
+  - A check in the engine: it stays permissive, because the tests need small rings (the check belongs to the middleware).
+
 ---
 
 ## E. Tracing model
@@ -486,6 +503,7 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Attack models:** X2 applies attacks to the Signal values (absolute positions in page points), which is what the tracer compares, with three variants: rounding to a grid with a random offset per value (Eq 9's model, where quantization noise is independent of the watermark), rounding to multiples of δ (a grid that contains round originals), and Gaussian noise with the same variance δ²/12. X4 applies attacks to the PDF file itself (fewer decimals in every operand, averaging PDFs), to check that the value-level model carries over.
 - **Threshold:** every trace accuses with `AccusationThreshold` (A15): c_max = 1 for a single leaker (X1, X2), the true coalition size in X3 (which also records what the c_max = 1 threshold would have done to innocent users), and the number of copies combined in X4. Every trace records its false accusations. The threshold assumes an innocent spread of √(c/M) while √((1 + 1/ℓ) c/M) is measured, so the predictions use the measured spread and the report compares false accusations with ε.
 - **Why:** The §6 bounds have unspecified constants (C_B) and heuristic steps (Eq 9 equates a standard deviation with the signal). Measured curves with closed-form predictions next to them show what holds, what the constants are, and where the paper's statements need correcting. Scripts rather than a notebook keep the runs reproducible from the command line and reviewable in git.
+- **Results kept in git (2026-11-12):** `build/evaluation/` is git-ignored, and the raw results of X8, X11, X12 and X13 were lost with removed worktrees and a cleaned build directory. `scripts/freeze_results.py` compresses a result into `docs/evaluation/data/<X>.json.gz` and records its size, hash, date, the commit checked out and a note in `MANIFEST.json`; `common.load` reads the frozen copy when `build/evaluation/` has none, so `figures.py` works on a fresh clone. Freeze each experiment right after its run. Rejected: committing the plain JSON (about 5 MB, against 1 MB compressed), and git LFS or an external archive (one more thing to keep alive for a few megabytes).
 - **Alternatives:** A Jupyter notebook (interactive, but outputs in git and hidden state). Experiments in C++ (faster, but the Python API is the interface meant for this, B4). Smaller rings for speed (the numbers would not be the paper's).
 
 ### G2. Experiments are numbered X1, X2, …, not E1, E2, … *(2026-10-12)*
@@ -534,9 +552,9 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Alternatives:** Real long documents (the corpus has none above 2 blocks; the wild files cannot be committed, and their structure does not matter here). Scoring every leak through `trace_scores` (exact by construction, about 4× slower). A larger pool (n changes only z, which X13 does not test).
 - **Companion probe:** `docs/dev-logs/apriori-multiblock-2026-10-28/offset_probe.cpp` measures, at production, whether an offset's ℓ components are uncorrelated slot by slot (A15's assumption); see the dev log.
 
-### G9. X14, the robustness benchmark, and the visibility budgets BUDGET0 and BUDGET1 *(2026-11-09; BUDGET1 = 0.2 pt chosen by the user)*
+### G9. The robustness harness (formerly X14) and the visibility budgets BUDGET0 and BUDGET1 *(2026-11-09; BUDGET1 = 0.2 pt chosen by the user; the label X14 retired by the user on 2026-11-10)*
 - **Decision:** every defence against an informed leaker is measured with one benchmark and judged against two visibility budgets.
-  - **X14** (`evaluation/bench.py`) applies two families of attacks to copies made by any `snapping.Encoding`: X5's rounding (operands to 1 and 0.1, positions to 1 and 0.5 pt) and X11's blind snapping. Documents: quick (X5's whole-number document, `reportlab-integer`, `writer-report`, `chromium-page`, `xelatex-cjk`, `latex-article`) or full (+ the corpus and PIC.pdf). Scores come from X11's cached-watermark `Scorer`, which also takes a public per-value scale κ. Displacements are reported in units of BUDGET0.
+  - **The robustness harness** (`evaluation/bench.py`; first called the experiment X14, a label retired on 2026-11-10 and not reused: it is a shared module for the studies that need it, not an experiment with a report section; its rename to `robustness.py` waits for the branches that import it, TODO.md) applies two families of attacks to copies made by any `snapping.Encoding`: X5's rounding (operands to 1 and 0.1, positions to 1 and 0.5 pt) and X11's blind snapping. Documents: quick (X5's whole-number document, `reportlab-integer`, `writer-report`, `chromium-page`, `xelatex-cjk`, `latex-article`) or full (+ the corpus and PIC.pdf). Scores come from X11's cached-watermark `Scorer`, which also takes a public per-value scale κ. Displacements are reported in units of BUDGET0.
   - **BUDGET0 = Eq 12**, the hard default: 99.7% of the shifts within 0.15 pt (RMS 0.05 pt), for every coordinate of every copy. It is reported as RMS/0.05 and 99.7% quantile/0.15.
   - **BUDGET1 = 0.2 pt RMS (4× BUDGET0)**: the budget of line-level values in opt-in, *visible* modes (the enlarged watermark, the deprecated dither), chosen by the user from the render study. It must be one configurable setting, not a constant spread through the code. Visible modes are never a default.
 - **Why BUDGET0:**
@@ -556,6 +574,14 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
   - Render-based costs for every attack: X11's coordinate costs suffice for ranking; the renders are for setting the budget.
   - 0.15 pt: margins 1.4–1.8 under position rounding, too thin.
 - **Naming:** a single scale κ for every value is the *enlarged watermark*, an optionally visible watermark for enhanced tracing. *Perceptual shaping* is the per-coordinate κ sized by each coordinate's own visibility, under study (TODO.md, "Resist rounding…"). The two must not be confused.
+
+### G10. X16 measures performance: every operation and the document pipeline, with medians and a no-lattice baseline *(2026-11-12)*
+- **Decision:** `evaluation/performance.py` (X16; X15 is the shaping study in preparation) measures at production parameters: every engine operation on a full block, 30 repetitions each, at one OpenMP thread and at the default (each setting in a child process, because OpenMP reads `OMP_NUM_THREADS` when it starts); the size of every key, ciphertext block and record; and, for four documents from 82 to 4,532 values through the `ldw` API, the payload against the PDF and the encrypt, decrypt and trace times, next to the PDF handling alone (`signal.split` + `signal.inject`) and AES-256-GCM of the PDF. Every figure is a median with its 10% and 90% quantiles, and the result records the machine. Not in the default run (`--only X16`, about 10 minutes); in `--quick`.
+- **Why:** performance is one of the viewpoints the thesis studies, and until now the figures were informal ranges noted during development (CLAUDE.md), marked as noisy under WSL2. The baselines show what the lattice scheme costs over handling the same PDF without it.
+- **Alternatives:**
+  - A C++ benchmark (Google Benchmark): the bindings are what the middleware and a user run, and their overhead belongs in the figure.
+  - A sweep over N: only N = 2^15 is a parameter set in use; the test ring is insecure (D15).
+  - Optimizing what it finds: deferred (A21). X16 measures and changes nothing.
 
 ---
 

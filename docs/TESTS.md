@@ -12,11 +12,11 @@ References in the tables are to `docs/DECISIONS.md` (A1, C7, …), `docs/THREAT_
 |---|---|---|---|---|
 | C++ engine tests | `engine/tests/test_*.cpp` | CTest | the scheme, tracing, serialization and configuration, white-box where useful | 6 executables, 141 checks |
 | Python engine tests | `engine/python/tests/` | pytest | the `ldw_engine` bindings: objects, bytes, parameter checks, errors; a large threshold calibration | 2 files, 24 functions, 55 collected tests |
-| Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, and the statistics helpers | 10 files, 155 functions, 234 collected tests |
+| Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, the statistics helpers, and the maintenance scripts | 11 files, 168 functions, 247 collected tests |
 | Corpus checks | `middleware/tests/test_corpus.py` with `corpus/` | pytest | nine real PDFs pinned by `corpus/manifest.json` and run through the whole pipeline | part of the middleware tests (38 collected tests) |
 | Wild corpus | `corpus/wild/run.py` with a fetched sample | `standard` by hand; `small` weekly in CI (`wild.yml`) | the Signal traversal on a producer-stratified sample of web PDFs (SafeDocs), and a survey of what they contain | 200 (`small`) or 2,000 (`standard`) files |
 
-In total: 141 C++ checks and 186 Python test functions (302 collected tests once parametrized: 291 in the fast tier, 11 in the slow one).
+In total: 141 C++ checks and 199 Python test functions (315 collected tests once parametrized: 304 in the fast tier, 11 in the slow one).
 
 The rules behind the layout are DECISIONS.md F6 (module tests: one executable or file per module, shared helpers in one place, no monolith), F7 (the corpus), F8 (tiers), F9 (statistical bounds), F10 (coverage), F11 (CI) and F12 (development logs: the reasoning behind many of the bounds below is in `docs/dev-logs/`).
 
@@ -29,8 +29,8 @@ The rules behind the layout are DECISIONS.md F6 (module tests: one executable or
 | Python, everything | `uv run pytest -m ""` | |
 | One file or test | `uv run pytest middleware/tests/test_trace.py -k coalition` | |
 | C++ build | `cmake -S engine -B build/host && cmake --build build/host -j` (`build/container` in the dev container) | |
-| C++, fast tier | `ctest --test-dir build/host -L fast --output-on-failure` (`-j` runs the areas in parallel processes) | 8–10 s |
-| C++, slow tier | `ctest --test-dir build/host -L slow --output-on-failure` | 25 s |
+| C++, fast tier | `ctest --test-dir build/host -L fast --output-on-failure` (`-j` runs the areas in parallel processes; each runs with one OpenMP thread) | 2–3 s |
+| C++, slow tier | `ctest --test-dir build/host -L slow --output-on-failure` | 40 s |
 | One C++ area | `ctest --test-dir build/host -R tracing`, or run `build/host/test_tracing` directly (it prints every check) | |
 | Coverage | `uv run python scripts/coverage.py` (`--all`: the slow tiers too) | |
 | Wild corpus (F13) | `uv run python corpus/wild/fetch.py --sample small`, then `uv run python corpus/wild/run.py --sample small` (`standard`: 2,000 files, 3.7 GB) | 5 min small, about 1.5 h standard (3 jobs) |
@@ -43,9 +43,9 @@ Each C++ executable prints `[PASS]` or `[FAIL]` and the message for every check,
 ### What CI runs (F11)
 
 - **Every push** (`lint.yml`): `pre-commit run --all-files` (clang-format, ruff, ruff-format, whitespace, YAML).
-- **Every push that touches more than `docs/**` and `*.md`** (`ci.yml`, in the dev container, `scripts/ci.sh fast`): `uv run pytest -q` (fast tier), the CMake build (tests and `end_to_end`), `ctest -L fast`.
+- **Every push that touches more than `docs/**` and `*.md`** (`ci.yml`, in the dev container, `scripts/ci.sh fast`): `scripts/check_docs.py` (the documents against the code), `uv run pytest -q` (fast tier), the CMake build (tests and `end_to_end`), `ctest -L fast`.
 - **Nightly**, 03:00 UTC, only when `main` moved (`nightly.yml`, `scripts/ci.sh nightly`): `uv run pytest -q -m slow`, `ctest -L slow`, `evaluation/run.py --quick`, `scripts/coverage.py`.
-- **By hand only:** the full evaluation (X1–X8, X10), `evaluation/scale.py`, the lattice estimator, corpus regeneration. `engine/examples/end_to_end.cpp` is built by CI but not run by any test.
+- **By hand only:** the full evaluation (X1–X8, X10–X13, X16), `evaluation/scale.py`, the lattice estimator, corpus regeneration. `engine/examples/end_to_end.cpp` is built by CI but not run by any test.
 
 ### The statistical rule (F9)
 
@@ -476,9 +476,9 @@ Client decryption (§5.2): conftest's store, payload and the four users' copies.
 | `test_a_signed_payload_with_a_corrupt_syntax_fails_authentication` | a correctly signed payload with a corrupt C_syn is refused by AES-GCM | error path | fast | D2 |
 | `test_documents_encrypted_before_the_precision_change_keep_the_c7_rule` | a payload and stored document with a format-1 manifest (an old broadcaster's split) decrypt with the former rule (6 decimals at k = 1, `decimals_for(k)` at most) and the copy accuses its user (ε = 10⁻⁷, score 1 within 10⁻⁴) | statistical, end-to-end | fast | C7, D4 |
 
-### `test_broadcast.py` (fast, 6 functions)
+### `test_broadcast.py` (fast, 9 functions)
 
-The broadcaster (`encrypt_document`): the grid dither (C9) and input checks.
+The broadcaster (`encrypt_document`): the grid dither (C9), input checks and the untraceable-document warning (D14).
 
 | Test | What it checks | Kind | Tier | Protects |
 |---|---|---|---|---|
@@ -488,6 +488,9 @@ The broadcaster (`encrypt_document`): the grid dither (C9) and input checks.
 | `test_dither_is_off_by_default` | without a dither the stored original is the Signal itself | exact | fast | C9 |
 | `test_dither_offsets_are_fresh_and_not_stored` | two encryptions draw different offsets, and no stored file contains them (binary or text) | exact | fast | C9 |
 | `test_dither_limits` | NaN and infinity are rejected, 10 pt is accepted | error path | fast | C9 |
+| `test_tiny_document_warns_and_still_round_trips` | a two-value document raises `UntraceableDocumentWarning` (estimate 4.1 ≥ 1 at n = 4), and is still encrypted and decrypted with both values | exact | fast | D14, A15 |
+| `test_ordinary_document_does_not_warn` | the standard document (M = 1,224) raises no such warning | exact | fast | D14 |
+| `test_warning_counts_at_least_one_user` | in a store without users the estimate uses n = 1 and says so | exact | fast | D14 |
 
 ### `test_trace.py` (fast, 25 functions, 29 collected)
 
@@ -521,7 +524,7 @@ Tracing a leaked PDF (`trace_document`; §6, A15, D5, E3): conftest's store and 
 | `test_rounding_operands_to_one_decimal_is_traced` | rounding every operand to 0.1 still accuses the leaker (measured margin over 60 std) | statistical, end-to-end | fast | E3, X4 |
 | `test_epsilon_outside_the_unit_interval_is_rejected` (0, 1, 1.5, −10⁻³, NaN) | ε outside (0, 1) is refused before any tracing | error path | fast | A15 (fix in c031353) |
 
-### `test_cli.py` (7 functions, 8 collected; 1 slow)
+### `test_cli.py` (9 functions, 10 collected; 1 slow)
 
 The `ldw` command line, end to end (D7), each test with its own store at N = 2048.
 
@@ -534,6 +537,8 @@ The `ldw` command line, end to end (D7), each test with its own store at N = 204
 | `test_cli_init_recalibrates_a_non_default_ring` | `init --n 2048` calibrates its own scale, within the spread of a second calibration | statistical | fast | A10 |
 | `test_cli_init_at_production` | `init` keeps the production scale; `--calibrate` recalibrates within 1% plus one calibration's spread | statistical | slow | A10 |
 | `test_cli_encrypt_decrypt_and_trace_options` | `encrypt` prints the doc id and stores `--dither`; a tampered payload gives `ldw: error:` without a traceback or output; `trace --doc-id --epsilon` reports the bound; no-match, missing-file, ε outside (0, 1), `--c-max` (usage error) and an invalid user id fail cleanly | end-to-end, error path | fast | D7, D8, A15 |
+| `test_init_warns_about_a_small_ring` | `init --n 2048` exits 0 and warns on stderr, not stdout, that N is below 4096 and for tests only | end-to-end | fast | D15, A22 |
+| `test_encrypt_warns_about_an_untraceable_document` | `encrypt` of a two-value PDF exits 0, writes the payload and prints `ldw: warning:` with the reason on stderr | end-to-end | fast | D14 |
 
 ### `test_corpus.py` (8 functions, 38 collected; 4 slow)
 
@@ -577,6 +582,21 @@ The Python statistics helpers (`stat_bounds.py`, F9), against seeded simulations
 | `test_leaker_score_band_covers_a_rounded_copy` | a seeded simulation (originals on a 0.001 pt grid, copies rounded back, M = 56 and 300, both domains): the band's std is 1–2× the simulated spread and no score leaves the band | exact (seeded) | fast | F9, C7 |
 | `test_slot_tail_in_the_deep_tail` | `slot_tail` matches a 100,000-step reference at 8 and 10 σ (10⁻⁶), and `max_abs_bound(1, 1000)` has exactly probability 10⁻⁷ by the reference | exact | fast | F9 |
 
+### `test_scripts.py` (fast, 8 functions)
+
+The maintenance scripts: `scripts/check_docs.py`, which checks the documents against the code (every pytest function and C++ test area named in this file, every DECISIONS id used in the code and the guidance files an entry of DECISIONS.md, every experiment label a section of EVALUATION.md or in its `RETIRED` list), and `scripts/freeze_results.py`, which keeps evaluation results in git (G1). The scripts are loaded by path; the freeze tests use directories of their own.
+
+| Test | What it checks | Kind | Tier | Protects |
+|---|---|---|---|---|
+| `test_repository_documents_match_the_code` | `check_docs.problems` finds nothing in this repository | exact | fast | this file, DECISIONS, EVALUATION |
+| `test_check_docs_reports_an_undescribed_test` | in a small tree, a pytest function and a C++ area missing from TESTS.md are each reported, and the described ones are not | exact | fast | F6 |
+| `test_check_docs_reports_unknown_ids_and_labels` | an id and a label with no entry are reported; existing ones, and look-alikes (`Z9`, `A4-size`, `x.B2`), are not | exact | fast | G2 |
+| `test_check_docs_runs_from_any_directory` | `main()` returns 0 and prints nothing from another working directory (the root is the script's own location) | exact | fast | F11 |
+| `test_freeze_keeps_the_exact_bytes_and_is_reproducible` | the frozen file decompresses to the result's bytes; the manifest records size, SHA-256 and the note; freezing again gives identical bytes | exact | fast | G1 |
+| `test_freeze_keeps_other_experiments_entries` | freezing one experiment leaves the manifest entries of the others | exact | fast | G1 |
+| `test_freeze_refuses_a_missing_result` | a missing result raises `FileNotFoundError` and nothing is written | error path | fast | G1 |
+| `test_evaluation_load_prefers_build_and_falls_back_to_frozen` | `evaluation/common.load` reads `build/evaluation/` first, the frozen copy otherwise, and names both paths when neither exists | exact | fast | G1 |
+
 ---
 
 ## Wild corpus (`corpus/wild/`, F13)
@@ -610,4 +630,4 @@ From `docs/TODO.md` ("Review and improve the tests", "Middleware coverage gaps")
 
 ## Keeping this file current
 
-Update this file in the same change that adds, removes or renames a test, changes what a test checks, moves a test between tiers, or changes a fixture or helper listed above. Keep the counts in the overview and in each section heading in step (for Python, `uv run pytest --collect-only -q -m ""` lists every collected test; for C++, count the `Check(` calls, two of which run in loops and print two lines each).
+Update this file in the same change that adds, removes or renames a test, changes what a test checks, moves a test between tiers, or changes a fixture or helper listed above. `uv run python scripts/check_docs.py` (in CI's fast step, and `test_scripts.py`) fails when a test function or C++ area is not named here; what a test checks, and the counts, it cannot see. Keep the counts in the overview and in each section heading in step (for Python, `uv run pytest --collect-only -q -m ""` lists every collected test; for C++, count the `Check(` calls, two of which run in loops and print two lines each).
