@@ -36,7 +36,7 @@ The rules behind the layout are DECISIONS.md F6 (module tests: one executable or
 | Wild corpus (F13) | `uv run python corpus/wild/fetch.py --sample small`, then `uv run python corpus/wild/run.py --sample small` (`standard`: 2,000 files, 3.7 GB) | 5 min small, about 1.5 h standard (3 jobs) |
 | What CI runs | `./dev sh scripts/ci.sh fast` or `./dev sh scripts/ci.sh nightly` | |
 
-Tiers (F8): pytest's `slow` marker is excluded by default (`addopts = ["-m", "not slow", "--strict-markers"]` in `pyproject.toml`, so a misspelled marker is an error; `xfail_strict = true`, so an xfail that passes fails the run). The C++ areas carry the CTest label `fast` (60 s timeout) or `slow` (600 s timeout); only `statistics` is slow. A test that takes more than about a second is marked slow.
+Tiers (F8): pytest's `slow` marker is excluded by default (`addopts = ["-m", "not slow", "--strict-markers"]` in `pyproject.toml`, so a misspelled marker is an error; `xfail_strict = true`, so an xfail that passes fails the run). The C++ areas carry the CTest label `fast` (60 s timeout, 300 s in the coverage build) or `slow` (600 s timeout); only `statistics` is slow. A test that takes more than about a second is marked slow.
 
 Each C++ executable prints `[PASS]` or `[FAIL]` and the message for every check, plus diagnostics (measured values next to their windows), and exits 0 only when all its checks pass.
 

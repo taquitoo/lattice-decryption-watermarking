@@ -43,6 +43,7 @@ Notation used below: k = ⌈log_b q⌉ is the number of gadget digits (the paper
 | 26 | §2.4 | Clarify | the CKKS background uses the opposite sign convention to §4 |
 | 27 | §6 (new) | Gap | the threat model: tracing assumes the leaked layout is derived from the leaker's copy; re-typesetting defeats it |
 | 28 | §2.5 | Error | describes MP12's statistical (uniform Ā, LHL) instantiation; OpenFHE uses the Ring-LWE one, Ā = [1, â], R = [e; r] |
+| 29 | §7.2, Eq 12 | Clarify | the 0.15 pt envelope bounds glyph spacing; the Signal moves whole lines, whose tolerance (alignment) is a separate budget |
 
 ---
 
@@ -579,3 +580,24 @@ costs only two extra columns.
 **Why:** The paper's justification (statistical masking) is not what is instantiated, and the trapdoor's secrecy rests on Ring-LWE in (r, e). The 2-column Ā is where the "+2" of ℓ = k + 2 comes from: §4.1 (item 3), §7.3 / Eq 15 (item 21, which counts only G's k columns) and §8 (item 23) describe the same structure from the other side, so this item does not repeat them. The code matches OpenFHE: `Width()` = ⌈log₂q/log₂b⌉ + 2, `Setup` checks it against `TrapdoorGen`, and the stored trapdoor rows r, e are 1 × (ℓ − 2).
 
 **Evidence:** OpenFHE v1.5.1 `RLWETrapdoorUtility<DCRTPoly>::TrapdoorGen`; `engine/src/engine.cpp` (`Width`, `Setup`), `engine/src/serialization.cpp` (master key loader); DECISIONS.md A22 and EVALUATION.md "Security estimate" (the trapdoor instance is Ring-LWE in rᵢ).
+
+## 29. §7.2, Eq 12: what the 0.15 pt envelope bounds [Clarify]
+
+**Paper:** "arbitrary spatial deviations exceeding 0.1 to 0.2 points disrupt sub-pixel font rendering and critical kerning pairs, leading to visual degradation such as overlapping characters [36]. … we bound the physical watermark noise such that 99.7% of the spatial shifts do not exceed a maximum tolerance of 0.15 points."
+
+The justification concerns glyphs that sit next to each other: kerning pairs and overlapping characters. The Signal never moves a glyph against its neighbour within a line. It moves whole lines and blocks (the translations of `Td`, `Tm` and `cm`), and glyph spacing inside a line is untouched. For those values the limit is how visible misaligned line starts and uneven line gaps are, and the paper does not quantify that.
+
+The implementation keeps Eq 12 as the default for every value (σ_w = 0.05 pt). It also allows a separate, configurable budget for line-level values in opt-in, visible modes, 0.2 pt RMS, chosen from rendered copies (DECISIONS.md G9, BUDGET1).
+
+**Add after Eq 12:**
+
+```latex
+The envelope of Eq.~(12) protects glyph spacing. The watermarked values,
+however, are the translations of whole text lines and blocks, which leave
+the spacing within a line unchanged; for them the binding constraint is the
+visibility of misaligned line starts and uneven line gaps. We keep
+Eq.~(12) as the default for every coordinate; an optional, larger and possibly
+visible amplitude for line positions is discussed in Section~6.
+```
+
+**Evidence:** DECISIONS.md G9 (the budgets and the render study, `evaluation/render.py`), C9 (the dither's visibility at 0.29 pt RMS); TODO.md, "Resist rounding to round originals without visible cost".

@@ -30,6 +30,9 @@ Attacks (all blind; each takes the copy's values in walk order):
               constant x) projected onto a least-squares progression
   metric      a run's start predicted from the previous run's start plus its
               advance width (font /Widths or /W, Tf, Tc, Tw, Tz, TJ kerning)
+  drift       step snapping followed by a smooth coherent displacement of
+              at most d pt, a function of the position (or the drift alone):
+              noise that drowns the watermark and keeps the layout regular
   combined    pipelines of the above
 
 Scoring shortcut (as X8, G4): each user's expected watermark is computed once
@@ -209,32 +212,124 @@ def step_snap(
     """Cluster the steps T_i - T_seq(i) per (class, axis, unit) and set each
     clustered step to its cluster's median (rounded to the copy's
     decimals). Chained values carry their step as their operand, so the
-    lines after them follow; unchained ones (absolute lines) move alone."""
+    lines after them follow. Unchained ones (absolute lines) are placed by
+    `_place_runs`: anchored to the copy's own positions, with no drift."""
     groups = defaultdict(list)
     for i in range(view.M):
         q = view.seq[i]
         if q is not None and view.axis[i] in axes:
             groups[(view.cls[i], view.axis[i], round(view.k[i], 9))].append(i)
     new_step: dict[int, float] = {}
+    cluster_of: dict[int, int] = {}
     for idx in groups.values():
         steps = [T[i] - T[view.seq[i]] for i in idx]
         for c in clusters(steps, gap, m, method):
             med = view.round_pt(idx[c[0]], _median([steps[j] for j in c]))
+            cid = len(set(cluster_of.values()))
             for j in c:
                 new_step[idx[j]] = med
+                cluster_of[idx[j]] = cid
     if not new_step:
         return T
+    placed = _place_runs(view, T, new_step, cluster_of)
     ops_pt = view.operands(T)
     out: list[float] = []
     for i in range(view.M):
-        q, p = view.prev[i], view.seq[i]
-        if i in new_step:
-            if q is not None:  # a chained operand: the step itself
-                out.append(out[q] + new_step[i])
-            else:  # an absolute line: placed from its snapped predecessor
-                out.append(out[p] + new_step[i])
+        q = view.prev[i]
+        if i in placed:  # an absolute line
+            out.append(placed[i])
+        elif i in new_step:  # a chained operand: the step itself
+            out.append(out[q] + new_step[i])
         else:
             out.append(ops_pt[i] + (out[q] if q is not None else 0.0))
+    return out
+
+
+def _place_runs(view: View, T, new_step, cluster_of) -> dict[int, float]:
+    """The absolute (unchained) lines whose step was snapped, placed.
+
+    A run is a value of a sequence followed by the values whose steps were
+    snapped, so its positions are c_r + (the sum of its snapped steps so
+    far). Each step cluster's value d_k and each run's offset c_r are fitted
+    jointly by least squares to the copy's own positions (d_k as the
+    median plus the smallest correction that fits). The attacker writes
+    absolute positions, so it need not chain them: before 2026-11-09 each
+    line was placed from its snapped predecessor, without limit, and the
+    medians' rounding errors accumulated along the whole document (seq
+    links absolute lines across pages, page breaks included): 6.8 pt on
+    reportlab-integer from a median of -13.999 for -14. Returns only the
+    values of runs of two or more; the write rounds the positions."""
+    run_of: dict[int, int] = {}
+    runs: list[list[int]] = []
+    for i in range(view.M):
+        if view.prev[i] is not None:
+            continue
+        p = view.seq[i]  # unchained values follow unchained ones
+        if i in new_step and p is not None:
+            run_of[i] = run_of[p]
+            runs[run_of[i]].append(i)
+        else:
+            run_of[i] = len(runs)
+            runs.append([i])
+    runs = [r for r in runs if len(r) > 1]
+    if not runs:
+        return {}
+    ids = sorted({cluster_of[i] for r in runs for i in r[1:]})
+    col = {k: j for j, k in enumerate(ids)}
+    med = np.zeros(len(ids))
+    for r in runs:
+        for i in r[1:]:
+            med[col[cluster_of[i]]] = new_step[i]
+    rows = [i for r in runs for i in r]
+    N = np.zeros((len(rows), len(ids)))  # snapped steps of each cluster so far
+    y = np.array([T[i] for i in rows], dtype=float)
+    spans, at = [], 0
+    for r in runs:
+        count = np.zeros(len(ids))
+        for t, i in enumerate(r):
+            if t:
+                count[col[cluster_of[i]]] += 1
+            N[at + t] = count
+        spans.append((at, at + len(r)))
+        at += len(r)
+    # Eliminate the offsets: center each run
+    target = y - N @ med
+    Nc, tc = N.copy(), target.copy()
+    for a, b in spans:
+        Nc[a:b] -= Nc[a:b].mean(axis=0)
+        tc[a:b] -= tc[a:b].mean()
+    corr = np.linalg.lstsq(Nc, tc, rcond=None)[0]
+    fitted = N @ (med + corr)
+    out: dict[int, float] = {}
+    for (a, b), r in zip(spans, runs):
+        c = float(np.mean(y[a:b] - fitted[a:b]))
+        for t, i in enumerate(r):
+            out[i] = c + float(fitted[a + t])
+    return out
+
+
+DRIFT_WAVELENGTH = 250.0  # pt: about a third of a page, so neighbours move alike
+
+
+def drift(view: View, T, d: float, axes: str = "y") -> list[float]:
+    """A smooth, coherent displacement of every value of the given axes, at
+    most d pt: T + d sin(2 pi T / DRIFT_WAVELENGTH + phase), the same
+    function of the position on every page. Neighbouring lines move almost
+    alike (a 14 pt leading changes by at most 0.35 d), values at the same
+    position move exactly alike (alignments and repeated elements stay
+    shared), and the displacement is unrelated to the watermark: noise that
+    drowns it without making the layout less regular. Not a prediction of
+    the original, so it is no stage of the combined pipelines (2026-11-09:
+    the unbounded chaining of absolute lines in step_snap produced this
+    by accident; it is measured here on purpose)."""
+    phase = {"x": 0.7, "y": 0.0}  # fixed: the attack is deterministic
+    out = list(T)
+    for i in range(view.M):
+        a = view.axis[i]
+        if a in axes:
+            out[i] = T[i] + d * math.sin(
+                2 * math.pi * T[i] / DRIFT_WAVELENGTH + phase[a]
+            )
     return out
 
 
@@ -690,6 +785,31 @@ def _sweep() -> dict[str, dict]:
             )
     for t in [0.05, 0.1, 0.2, 0.5]:
         add("metric", f"metric t={t}", [("metric", {"t": t})], t=t)
+    # Step snapping followed by a coherent drift (and the drift alone): the
+    # attacker hides the watermark under a smooth displacement instead of
+    # restoring the original
+    for axes in ("y", "xy"):
+        for d in (0.05, 0.1, 0.2, 0.3):
+            add(
+                "drift",
+                f"drift {axes} d={d}",
+                [
+                    ("step", {"gap": 0.15, "m": 3, "axes": axes}),
+                    ("drift", {"d": d, "axes": axes}),
+                ],
+                d=d,
+                axes=axes,
+                gap=0.15,
+                m=3,
+            )
+    for d in (0.1, 0.2):
+        add(
+            "drift",
+            f"drift-only y d={d}",
+            [("drift", {"d": d, "axes": "y"})],
+            d=d,
+            axes="y",
+        )
     for name, steps in COMBINED.items():
         add("combined", name, steps)
     return out
@@ -734,7 +854,7 @@ STRONGEST = "C3 strong"  # checked against trace_document on every record
 
 QUICK_ATTACKS = ["none", "zero t=0.1", "step y g=0.15 m=3", "align x g=0.15 m=3"]
 QUICK_ATTACKS += ["grid operand g=1.0 t=0.2", "repeat g=0.2 m=3", "prog tol=0.2 m=3"]
-QUICK_ATTACKS += ["metric t=0.2", "C1 light", STRONGEST]
+QUICK_ATTACKS += ["metric t=0.2", "drift y d=0.1", "C1 light", STRONGEST]
 
 
 def apply(view: View, steps, predictions) -> list[float]:
@@ -754,6 +874,8 @@ def apply(view: View, steps, predictions) -> list[float]:
             T = repeat_snap(view, T, p["gap"], p["m"])
         elif attack == "prog":
             T = prog_fit(view, T, p["tol"], p["m"])
+        elif attack == "drift":
+            T = drift(view, T, p["d"], p["axes"])
         elif attack == "metric":
             if predictions is not None:
                 T = metric_snap(view, T, predictions, p["t"])
