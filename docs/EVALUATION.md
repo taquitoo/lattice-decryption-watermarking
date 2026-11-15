@@ -12,7 +12,7 @@ Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ 
 
 - [Claims and evidence](#claims-and-evidence): what is claimed, where it is measured, and whether it holds.
 - [Summary](#summary): the conclusions of every experiment in one list.
-- **Experiments** (X1, X2, …; DECISIONS.md G2. There is no X9, X14 or X15 here: X9 is on an unmerged branch, X14 was the first name of the robustness harness, which is a shared module and not an experiment (G9), and X15 is the shaping study in preparation):
+- **Experiments** (X1, X2, …; DECISIONS.md G2. There is no X9 or X14 here: X9 is on an unmerged branch, and X14 was the first name of the robustness harness, which is a shared module and not an experiment (G9)):
   - [X1. Separation as the document grows](#x1-separation-as-the-document-grows): how the leaker's score separates from innocent users' as the number of Signal values M grows.
   - [X2. Quantization and noise](#x2-quantization-and-noise-eq-9): rounding a copy to a coarser grid or adding noise, against the predicted limit δ\* (Eq 9). Includes rounding whole-number originals back to their grid.
   - [X3. Averaging coalitions](#x3-averaging-coalitions-eq-10): leaks averaged from c copies, against the collusion bounds (Eq 10).
@@ -25,6 +25,7 @@ Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ 
   - [X11. Blind regularity snapping](#x11-blind-regularity-snapping): the informed leaker who snaps the layout back to its regularity (alignment, steps, grids) or drowns the watermark in a coherent drift; corpus, PIC.pdf and one wild file per producer family.
   - [X12. Detectability](#x12-detectability-recognizing-a-protected-copy): whether a single file reveals that it is a protected copy (value and file-structure features, corpus and wild sample).
   - [X13. Documents of several blocks](#x13-the-a-priori-estimate-on-documents-of-several-blocks): the a-priori threshold estimate with the cross-block factor f, on 1 to 5 blocks.
+  - [X15. Perceptual shaping maps](#x15-perceptual-shaping-maps-against-rounding): ten maps of a public scale per value, against rounding a copy to whole points (both domains), on 84 documents; the map of the opt-in feature (C13) and the render checks behind it.
   - [X16. Performance](#x16-performance): the time of every operation, the sizes, and the document pipeline against the same PDF handling without the scheme.
 - **Other measurements:**
   - [Exposure](#exposure-how-predictable-real-layouts-are): how many of a document's values an attacker can predict without any key.
@@ -50,7 +51,7 @@ What the project claims about the implementation, where each claim is measured, 
 | 7 | Averaging coalitions are caught: every member up to c\*/4, half at c\* | X3, X8, X13 | Holds; c\* levels off on long documents (X13) |
 | 8 | Publishing copies does not reveal the user's key | Written precision (C7) and signed payloads (D8); "Security estimate" | Holds by estimate; key recovery from unrounded values is not demonstrated at a small N (TODO.md) |
 | 9 | The scheme is secure at 128 bits | "Security estimate" (A22) | Holds against outsiders by estimate; the analysis for users and coalitions is not written (TODO.md, "Apply the paper corrections") |
-| 10 | Tracing resists a leaker who knows the scheme | X5, X6, X11 | **Does not hold** on small or regular documents (X11), nor on whole-number documents under rounding (X5) |
+| 10 | Tracing resists a leaker who knows the scheme | X5, X6, X11, X15 | **Does not hold** on small or regular documents (X11), nor on whole-number documents under rounding without shaping (X5); with the opt-in shaping (C13) the leaker survives rounding to 1 pt on 64 of 84 documents (X15), at a visible cost |
 | 11 | A protected copy cannot be told from an unprotected file | X12 | **Does not hold**; not a goal (the user, 2026-10-28) |
 | 12 | The cost is practical | X16; "Scale: 5,000 users" | Measured: see X16 for what it costs over handling the same PDF without the scheme |
 
@@ -69,6 +70,7 @@ What the project claims about the implementation, where each claim is measured, 
 - **Blind snapping (X11, 2026-10-28; step snapping fixed 2026-11-09): the watermark does not survive an informed leaker on small or regular documents.** With only their own copy, an attacker who snaps the layout back to its regularity removes tracing at 0.03–0.10 pt RMS of displacement on every corpus document of a few hundred values, mostly leaving a layout *more* regular than the copy, and erases whole-number originals; a smooth, coherent drift of at most 0.1–0.2 pt added after snapping does the same on every corpus document up to about 2,000 values; long TeX documents need 0.13 pt (latex-article) and 0.8 pt (PIC.pdf). In the wild, 31 of 34 producer families' leakers escaped, 10 of them below 0.2 pt. No false accusation in 6,763 attacked traces.
 - **Real web PDFs (wild corpus, 2026-10-27):** the Signal walk returned every value exactly in all 1,974 of 2,000 sampled web PDFs that it could process; 5 were damaged and 5 needed more than 6 GB of memory, the one limitation found. About 12% of web PDFs are too small to trace (mostly scans); 31% of values are written with 0–2 decimals, which a copy (at least 3 at k = 1) cannot match ("Wild corpus survey").
 - **Documents of several blocks (X13, 2026-10-28): the a-priori model needed the cross-block factor.** Every block is decrypted with the same offset, so innocent scores spread by √f more, f = 1 + (B − 1)/18 for B full blocks. Measured at production on 1 to 5 blocks: the per-trace deviation matches the closed form with f to within 0.1% (without f it was 2.8% off at 2 blocks and 10.6% at 5), for clean leaks, 16-member coalitions and noisy leaks; the corrected estimate matches τ to 0.1%; members' spread follows √f too. c\* and c\*/4 shrink by f (18% at 5 blocks) and level off for long documents (TODO.md, "Collusion ceiling of long documents"); δ\* does not move. Accusations were always right: the per-trace threshold had the cross terms.
+- **Perceptual shaping (X15, 2026-11-12 to 15): a larger watermark where the layout hides it survives rounding.** With `map9` (0.15 pt RMS on most coordinates, regular line spacing 0.1, baselines of glyph-positioned lines 0.05) the leaker is caught in every record after every position or operand is rounded to 1 pt on 64 of 84 documents (41 with the plain watermark), keeping 97% of the clean margin, with no clean leaker lost and no false accusation. Uniform 0.2 catches 77 but moves line spacing visibly. Implemented opt-in (C13).
 - **Detectability (X12, 2026-10-28): every copy is recognizable from one file.** qpdf's re-serialization alone flags 100% of copies at 0.8–1.9% false alarms on 1,966 web PDFs; the Signal values alone, with every cosmetic tell fixed, still detect 92% at 1% false alarms (AUC 0.997), from about 30 values on. The values are noise where producers write repeats, grids and zeros; leaving zeros unwatermarked lowers detection only to 83%.
 
 ## X1. Separation as the document grows
@@ -487,6 +489,31 @@ At ≤ 0.34 pt every PIC record was caught (C3: 0.51 / 1.69, by the operand doma
 The members' spread carries the same factor: at 5 blocks A14's model was 10% low, the corrected one is exact.
 
 **What changes in the planning numbers** (production, ε = 10⁻⁶, n = 3): c\* = M/(z²(1 + 1/ℓ) f) is 925 instead of 976 at 2 blocks, 1,318 instead of 1,465 at 3 and 1,997 instead of 2,441 at 5; c\*/4 likewise. For long documents c\* levels off at 2(ℓ + 1)(N/2)/(z²(1 + 1/ℓ)) ≈ 8,800 (6,300 at n = 1,000), because innocent scores are linear in an offset of fixed dimension; 1.6% of the wild sample's files exceed 5 blocks and 0.4% exceed 18. δ\* changes by less than 0.01%. A prototype on `experiment/per-block-keys` shows that one key per group of blocks lifts the ceiling as derived (TODO.md, "Collusion ceiling of long documents").
+
+## X15. Perceptual shaping maps against rounding
+
+`evaluation/shaping_maps.py` on `experiment/perceptual-render` (not in `run.py`; DECISIONS.md G11). Run of 2026-11-12, about 70 min with 8 workers; maps 8 (2026-11-12) and 9–10 (2026-11-15) added on the saved records. A map gives each class of coordinate (`ldw.shaping.classify`, the same classifier: identical classes on all 84 documents) an amplitude in pt RMS, and every value the public scale κ = amplitude / 0.05 (C13). 84 documents: the corpus with PIC.pdf and X5's whole-number report (10, "local"), X11's wild file per producer family (34), and 40 wild files stratified by the share of positions on a whole point (none, below 5%, 5–30%, 30% or more; from the population run of `grid_population.py`), each with at least 50 values. Paired: each of 5 records is encrypted once and decrypted by one leaker (rotating among 20 users), and every map is applied to that same copy; each shaped copy is traced clean, with every position rounded to 1 pt, and with every operand rounded to one unit, in both domains (E3) at ε = 10⁻⁶. "Caught after rounding": the leaker accused in every record against both roundings.
+
+| map | caught after rounding | median margin after rounding | median clean margin (% of no map) | clean leaker lost | 99.7% displacement (pt) |
+|---|---:|---:|---:|---:|---:|
+| 1 no map (0.05) | 41/84 | 1.15 | 100% | 0 | 0.16 |
+| 2 uniform 0.15 | 69/84 | 3.21 | 100% | 0 | 0.48 |
+| 3 uniform 0.2 | 77/84 | 3.83 | 100% | 0 | 0.64 |
+| 4 the user's v2 (0.05–0.3 by class) | 71/84 | 3.05 | 80% | 3 | 0.66 |
+| 5 four classes at 0.2 | 65/84 | 2.78 | 75% | 4 | 0.58 |
+| 6 two classes at 0.2 | 54/84 | 1.67 | 68% | 2 | 0.38 |
+| 7 four classes at 0.15 | 58/84 | 2.34 | 78% | 3 | 0.44 |
+| 8 A: 0.15, line spacing 0.1 | 65/84 | 2.87 | 99% | 0 | 0.48 |
+| **9 A, glyph baselines 0.05 (`map9`)** | **64/84** | **2.81** | **97%** | **0** | **0.47** |
+| 10 A, glyph baselines 0.1 | 64/84 | 2.83 | 98% | 0 | 0.47 |
+
+- **No false accusation** in any trace (84 documents × 5 records × 10 maps × 3 attacks, both domains).
+- **Rounding erases the plain watermark only where positions sit on the grid, but enlarging helps everywhere:** off the grid, rounding to 1 pt adds about 0.29 pt RMS of noise, and an amplitude a keeps about a/√(a² + 1/12) of the clean margin (7618240.pdf: 0.89 predicted, 0.74 measured without a map; 2.41 against 2.59 at uniform 0.15). So the maps 5–7, which enlarge only the classes with the most whole-point coordinates, were chosen on a wrong premise; and uneven maps cost clean margin (√(M_eff/M)) and, on small documents, the clean leaker (`xelatex-cjk`, 82 values: lost by map 6).
+- **By group, map 9** (caught after rounding): local 4/10, wild families 34/34, no whole point 6/10, low 7/10, medium 9/10, high 4/10.
+- **Visibility (the user's checks).** Per class (2026-11-10, `evaluation/perceptual.py`): every class unnoticeable read alone at 0.2 pt RMS except regular line spacing (0.1 acceptable). Blind, by RMS alone (2026-11-12, 30 documents, 0–0.25 pt): answers bimodal, following how finely the producer positions text (characters per positioned unit, Spearman +0.72), not RMS. Map 8 on the same 30 documents (2026-11-13, `map_viewer.py`): 27 acceptable; the 3 rejected (pdfium, Canva, Skia/Chrome) position every glyph, whose baselines then jitter; four of the six files that had rejected even 0.05 pt in the blind study accepted it, so that study's strict answers came from its framing. Map 9 keeps those baselines at 0.05 (its visual check is pending, TODO.md). Graphics (technical drawings, table rules, chart lines) show the shift most.
+- **The glyph rule** (map 9, `glyph-y`): a line of at least 3 positions whose median x step is below one leading. On the 30 render documents it flags 99–100% of the baselines inside a line on the three rejected ones, and parts of documents accepted at 0.15 (print drivers 88%, Chromium 73%, PIC.pdf's formulas 31%). Its cost: one document (a 210-value one at a margin near 1); on the three rejected documents the rounding margin falls 4–18% (pdfium 7.46 → 6.15) and the clean margin about 20%.
+- **At production through the CLI pipeline** (PIC.pdf, 5 users, 2026-11-15): clean margin 11.11 without a map and 10.41 with `map9`; operands rounded to whole units 3.54 and 5.02; only the leaker accused.
+- The raw data (per coordinate, record, map and attack) and the report are in that worktree's `build/evaluation/X15/` and `X15-report.txt`; not frozen yet.
 
 ## X16. Performance
 
