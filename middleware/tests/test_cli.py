@@ -243,3 +243,101 @@ def test_cli_encrypt_decrypt_and_trace_options(tmp_path, capsys):
     assert main(["add-user", store, "dave\n"]) == 1
     assert "invalid user id" in capsys.readouterr().err
     assert Store(store).user_ids() == ["ann", "ben"]
+
+
+def test_init_warns_about_a_small_ring(tmp_path, capsys):
+    # N = 2048 is the test ring: under 128 bits (A22), said on stderr only
+    assert main(["init", str(tmp_path / "store"), "--n", "2048"]) == 0
+    captured = capsys.readouterr()
+    assert "below 4096" in captured.err and "tests only" in captured.err
+    assert "warning" not in captured.out
+
+
+def test_encrypt_warns_about_an_untraceable_document(tmp_path, capsys):
+    store = str(tmp_path / "store")
+    source, payload = tmp_path / "tiny.pdf", tmp_path / "tiny.ldw"
+    source.write_bytes(make_pdf([b"BT /F1 12 Tf 72 700 Td (x) Tj ET"]))
+    assert main(["init", store, "--n", "2048"]) == 0
+    assert main(["add-user", store, "ann"]) == 0
+    capsys.readouterr()
+    assert main(["encrypt", store, str(source), "-o", str(payload)]) == 0
+    err = capsys.readouterr().err
+    assert "ldw: warning:" in err and "could never accuse" in err
+    assert payload.is_file()
+
+
+def test_cli_shaping(tmp_path, capsys):
+    """--shape (the default map) and --shape-map FILE (C13): the payload's
+    document is shaped, the trace says so and accuses the leaker; the two
+    options exclude each other, and a bad map file is an error."""
+    source = tmp_path / "doc.pdf"
+    source.write_bytes(text_document(pages=8))
+    store = str(tmp_path / "store")
+    assert main(["init", store, "--n", "2048"]) == 0
+    for user in ("ann", "ben"):
+        assert main(["add-user", store, user, "-o", str(tmp_path / f"{user}.key")]) == 0
+    payload = str(tmp_path / "doc.ldw")
+    assert main(["encrypt", store, str(source), "-o", payload, "--shape"]) == 0
+    assert "Shaped with the map9 map" in capsys.readouterr().out
+    copy = str(tmp_path / "ben.pdf")
+    assert (
+        main(["decrypt", payload, "--key", str(tmp_path / "ben.key"), "-o", copy]) == 0
+    )
+    capsys.readouterr()
+    assert main(["trace", store, copy]) == 0
+    report = capsys.readouterr().out
+    assert "shaped with the map9 map" in report
+    assert [line for line in report.splitlines() if "ACCUSED" in line][0].split()[
+        0
+    ] == "ben"
+
+    custom = tmp_path / "map.json"
+    custom.write_text('{"block": 0.2, "aligned-x": 0.1}')
+    out = str(tmp_path / "custom.ldw")
+    assert (
+        main(["encrypt", store, str(source), "-o", out, "--shape-map", str(custom)])
+        == 0
+    )
+    assert "Shaped with the custom map" in capsys.readouterr().out
+    manifests = [Store(store).document(d)[2] for d in Store(store).documents()]
+    assert sorted(m["shaping"]["map"] for m in manifests) == ["custom", "map9"]
+
+    for text, message in [
+        ("{", "not a JSON shaping map"),
+        ('"map9"', "a shaping map is a JSON object"),
+        ('{"block": 2}', "must be a number"),
+    ]:
+        custom.write_text(text)
+        assert (
+            main(["encrypt", store, str(source), "-o", out, "--shape-map", str(custom)])
+            == 1
+        )
+        assert message in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        main(
+            [
+                "encrypt",
+                store,
+                str(source),
+                "-o",
+                out,
+                "--shape",
+                "--shape-map",
+                str(custom),
+            ]
+        )
+    assert "not allowed with" in capsys.readouterr().err
+
+
+def test_cli_warns_on_shaping_with_the_dither(tmp_path, capsys):
+    source = tmp_path / "doc.pdf"
+    source.write_bytes(text_document(pages=2))
+    store = str(tmp_path / "store")
+    assert main(["init", store, "--n", "2048"]) == 0
+    assert main(["add-user", store, "ann"]) == 0
+    out = str(tmp_path / "doc.ldw")
+    args = ["encrypt", store, str(source), "-o", out, "--shape", "--dither", "1"]
+    assert main(args) == 0
+    assert "ldw: warning: shaping and the dither together are not advised" in (
+        capsys.readouterr().err
+    )

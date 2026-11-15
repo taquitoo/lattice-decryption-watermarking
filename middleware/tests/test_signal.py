@@ -894,14 +894,18 @@ def test_malformed_decimals_raise_value_error(decimals):
         signal.rewrite_signal(pdf, lambda v: v.value, bad)
 
 
-def test_both_manifest_formats_are_read_and_others_rejected():
+def test_every_manifest_format_is_read_and_others_rejected():
     """Tracing a document stored before C7's revision reads its format 1
-    manifest (only count and offsets matter for reading); unknown formats
-    are refused."""
+    manifest (only count and offsets matter for reading), and a shaped
+    document's format 3 (C13) reads like format 2; unknown formats are
+    refused."""
     pdf = make_pdf([LAYOUT])
     _, manifest, values = signal.split(pdf)
     assert signal.extract(pdf, legacy(manifest)) == signal.extract(pdf, manifest)
-    for fmt in (0, 3, None, "2", True):
+    shaped = {**manifest, "format": signal.SHAPED_MANIFEST_FORMAT}
+    assert signal.extract(pdf, shaped) == signal.extract(pdf, manifest)
+    assert signal.MANIFEST_FORMATS == (1, 2, 3)
+    for fmt in (0, 4, None, "2", True):
         with pytest.raises(ValueError, match="unsupported Signal manifest format"):
             signal.extract(pdf, {**manifest, "format": fmt})
 

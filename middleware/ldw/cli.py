@@ -3,20 +3,39 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
+import warnings
 from pathlib import Path
 
 from ldw_engine import Engine
-from .broadcast import encrypt_document
+from . import shaping
+from .broadcast import (
+    ShapingWithDitherWarning,
+    UntraceableDocumentWarning,
+    encrypt_document,
+)
 from .client import decrypt_document
 from .payload import Payload
 from .store import Store, _write_private
 from .trace import NoAccusation, trace_document
 
 
+# Below this ring size encryption is under 128 bits at the 58-bit modulus
+# (DECISIONS.md A22: 239 bits at 4,096, 93 at 2,048)
+MIN_SECURE_N = 4096
+
+
 def _init(args) -> None:
     config = {"N": args.n}
+    if args.n < MIN_SECURE_N:
+        print(
+            f"ldw: warning: N = {args.n} is below {MIN_SECURE_N}: encryption is "
+            "under 128 bits (about 93 bits at N = 2048; DECISIONS.md A22). Use "
+            "it for tests only.",
+            file=sys.stderr,
+        )
     if args.n != Engine().config["N"] or args.calibrate:
         print(f"Calibrating the scale for N = {args.n}...", file=sys.stderr)
         config["scale"] = Engine.calibrate_scale(N=args.n)
@@ -50,13 +69,49 @@ def _add_user(args) -> None:
     )
 
 
+_OURS = (UntraceableDocumentWarning, ShapingWithDitherWarning)
+
+
+def _shape_option(args) -> str | dict | None:
+    """--shape: the default map; --shape-map FILE: a JSON map {class: pt RMS}."""
+    if args.shape_map is None:
+        return shaping.DEFAULT_MAP if args.shape else None
+    try:
+        custom = json.loads(Path(args.shape_map).read_text())
+    except json.JSONDecodeError as e:
+        raise ValueError(f"{args.shape_map}: not a JSON shaping map ({e})") from e
+    if not isinstance(custom, dict):
+        raise ValueError(f"{args.shape_map}: a shaping map is a JSON object")
+    return custom
+
+
 def _encrypt(args) -> None:
     source = Path(args.pdf)
-    payload = encrypt_document(
-        Store(args.store), source.read_bytes(), source.name, dither=args.dither
-    )
+    shape = _shape_option(args)
+    with warnings.catch_warnings(record=True) as caught:
+        for category in _OURS:
+            warnings.simplefilter("always", category)
+        payload = encrypt_document(
+            Store(args.store),
+            source.read_bytes(),
+            source.name,
+            dither=args.dither,
+            shape=shape,
+        )
+    for w in caught:
+        if issubclass(w.category, _OURS):
+            print(f"ldw: warning: {w.message}", file=sys.stderr)
+        else:  # not ours: show it as Python would have
+            warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
     Path(args.output).write_bytes(payload.to_bytes())
     print(f"Document {payload.doc_id.hex}: payload written to {args.output}")
+    if shape is not None:
+        name = shape if isinstance(shape, str) else "custom"
+        print(
+            f"Shaped with the {name} map: copies show a larger watermark where the "
+            "layout hides it, and resist rounding better; an uneven map also "
+            "lowers the coalition size that can be traced (DECISIONS.md C13)"
+        )
 
 
 def _decrypt(args) -> None:
@@ -91,6 +146,8 @@ def _trace(args) -> None:
             print(_UNTRACEABLE)
         return
     print(f"Document {result.doc_id}, {result.coordinates} layout values")
+    if result.shaping is not None:
+        print(f"(shaped with the {result.shaping} map; scores weighted by its scales)")
     if len(result.candidates) > 1:
         print(
             f"(the structure matches {len(result.candidates)} stored documents; "
@@ -156,8 +213,27 @@ def main(argv: list[str] | None = None) -> int:
         type=float,
         default=0.0,
         metavar="PT",
-        help="secret per-coordinate offset width in points against rounding "
-        "to the original grid (default 0: off; see DECISIONS.md C9)",
+        help="deprecated (DECISIONS.md C9): secret per-coordinate offset width "
+        "in points against rounding to the original grid; visible (default "
+        "0: off)",
+    )
+    shape = p.add_mutually_exclusive_group()
+    shape.add_argument(
+        "--shape",
+        action="store_true",
+        help=f"perceptual shaping with the default map ({shaping.DEFAULT_MAP}): "
+        "a larger watermark (0.15 pt RMS on most coordinates, three times the "
+        "plain one) where the layout hides it, so the leaker stays traceable "
+        "after a copy is rounded back to round coordinates; more visible on "
+        "some documents, and an uneven map lowers the coalition size that can "
+        "be traced (DECISIONS.md C13). Off by default",
+    )
+    shape.add_argument(
+        "--shape-map",
+        metavar="FILE",
+        help="perceptual shaping with a custom map: a JSON object {class: pt "
+        f"RMS}} ({shaping.MIN_AMPLITUDE} to {shaping.MAX_AMPLITUDE}); other "
+        f"classes keep {shaping.SIGMA_W}. Classes: " + ", ".join(shaping.CLASSES),
     )
     p.set_defaults(func=_encrypt)
 

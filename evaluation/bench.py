@@ -36,6 +36,7 @@ from snapping import CURRENT, Encoding  # noqa: E402,F401  (re-exported)
 
 B0_RMS = 0.05  # pt: Eq 12, sigma_w
 B0_Q997 = 0.15  # pt: Eq 12, the 3-sigma envelope
+B1_RMS = 0.2  # pt: the line-level budget chosen for shaping (A1, 4 B0 RMS)
 
 # Rounding back to a grid (X5): every value rounded, in the operand domain
 # (operands; chained lines follow) or the absolute one (positions; written
@@ -54,6 +55,57 @@ ROUNDING = {
     )
 }
 CATALOGUE = {**snapping._sweep(), **ROUNDING}
+
+# X11's tolerances (t, gap, tol) in pt, per attack; the grid size g is not
+# a tolerance and is never scaled (a 1 pt grid stays 1 pt)
+TOLERANCES = {
+    "zero": ("t",),
+    "step": ("gap",),
+    "align": ("gap",),
+    "grid": ("t",),
+    "repeat": ("gap",),
+    "prog": ("tol",),
+    "metric": ("t",),
+}
+
+
+def scale_factor(amplitude: float) -> float:
+    """s = amplitude / sigma_w: the factor an attacker who reads the public
+    kappa sigma_w applies to X11's tolerances (calibrated at 0.05 pt)."""
+    return round(amplitude / B0_RMS, 6)
+
+
+def scaled_attack(name: str, s: float, catalogue=None) -> tuple[str, dict]:
+    """X11's attack `name` with every tolerance multiplied by s (gaps g,
+    thresholds t, progression tolerances): ("<name> x<s>", spec). Rounding
+    attacks and "none" have no tolerance and are rejected."""
+    spec = (catalogue or CATALOGUE)[name]
+    if spec["family"] in ("none", "round"):
+        raise ValueError(f"{name} has no tolerance to scale")
+
+    def scale(attack, params):
+        keys = TOLERANCES[attack]
+        return {k: v * s if k in keys else v for k, v in params.items()}
+
+    steps = [(attack, scale(attack, p)) for attack, p in spec["steps"]]
+    params = dict(spec["params"])
+    if spec["family"] != "combined":
+        params = scale(spec["steps"][0][0], params)
+    params["scale"] = s
+    return f"{name} x{s:g}", {
+        "family": spec["family"],
+        "steps": steps,
+        "params": params,
+    }
+
+
+def scaled_attacks(amplitude: float, attacks=None) -> dict[str, dict]:
+    """The scaled variants of `attacks` (default: X14's ATTACKS without
+    "none" and the rounding attacks) for a watermark of RMS `amplitude`."""
+    s = scale_factor(amplitude)
+    names = [a for a in (attacks or ATTACKS) if a != "none" and a not in ROUNDING]
+    return dict(scaled_attack(a, s) for a in names)
+
 
 ATTACKS = ["none", *ROUNDING]
 ATTACKS += [a for a in snapping.QUICK_ATTACKS if a not in ("none", snapping.STRONGEST)]
@@ -86,8 +138,12 @@ def run(
     users: int = 20,
     store_path: Path | None = None,
     attacks=ATTACKS,
+    catalogue=None,
 ) -> dict:
-    """Every attack on `records` copies of each document under each encoding."""
+    """Every attack on `records` copies of each document under each encoding.
+    `catalogue` maps attack names to specs (default: CATALOGUE; add
+    `scaled_attacks(...)` to it for amplitude-scaled variants)."""
+    catalogue = catalogue or CATALOGUE
     store_path = store_path or RESULTS / "X14-store"
     store, ids = snapping._ensure_store(store_path, users)
     keys = [k for batch in store.iter_users(64) for _, k in batch]
@@ -105,7 +161,7 @@ def run(
                 records,
                 attacks,
                 encoding=enc,
-                catalogue=CATALOGUE,
+                catalogue=catalogue,
             )
             out["docs"].setdefault(name, {"M": r["M"], "surface": r["surface"]})
             out["docs"][name][enc.name] = r["rows"]
@@ -114,10 +170,13 @@ def run(
     return out
 
 
-def summarize(result: dict) -> list[dict]:
+def summarize(result: dict, budget: float = B1_RMS) -> list[dict]:
     """One line per (document, encoding, attack): leaker caught/records, the
     mean of the best margin, false accusations, and the displacement from the
-    original in B0 units (the encoding's own cost is the 'none' row)."""
+    original in B0 units (the encoding's own cost is the 'none' row).
+    `escaped_within`: the records where the leaker escaped with an attack
+    that moved the copy by at most `budget` pt RMS (disp_copy_rms); an
+    escape that wrecks the layout does not count."""
     lines = []
     for doc, entry in result["docs"].items():
         for enc, rows in entry.items():
@@ -141,6 +200,12 @@ def summarize(result: dict) -> list[dict]:
                         "caught": sum(r["caught"] for r in rs),
                         "records": len(rs),
                         "erased": sum(r["erased"] for r in rs),
+                        "escaped_within": sum(
+                            1
+                            for r in rs
+                            if not r["caught"] and r["disp_copy_rms"] <= budget
+                        ),
+                        "budget": budget,
                         "margin": statistics.fmean(margins) if margins else None,
                         "false": sum(r["false_accusations"] for r in rs),
                         "rms_b0": statistics.fmean(r["disp_orig_rms"] for r in rs)
@@ -157,14 +222,17 @@ def summarize(result: dict) -> list[dict]:
 
 def table(lines: list[dict]) -> str:
     """A plain-text table of `summarize`'s lines."""
-    head = f"{'document':18} {'encoding':22} {'attack':28} caught  margin  false  rms/B0  q997/B0"
+    head = (
+        f"{'document':18} {'encoding':22} {'attack':28} caught  margin  false  "
+        "esc<=B  rms/B0  q997/B0"
+    )
     out = [head]
     for x in lines:
         m = "erased" if x["margin"] is None else f"{x['margin']:.2f}"
         out.append(
             f"{x['document'][:18]:18} {x['encoding'][:22]:22} {x['attack'][:28]:28} "
             f"{x['caught']}/{x['records']:<4} {m:>6}  {x['false']:5}  "
-            f"{x['rms_b0']:6.2f}  {x['q997_b0']:7.2f}"
+            f"{x['escaped_within']:6}  {x['rms_b0']:6.2f}  {x['q997_b0']:7.2f}"
         )
     return "\n".join(out)
 

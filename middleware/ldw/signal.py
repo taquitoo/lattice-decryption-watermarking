@@ -56,12 +56,18 @@ from decimal import Decimal
 import pikepdf
 import pikepdf.settings
 
-# Signal manifest: {"format", "count", "offsets" (C3), "decimals" (C7)}.
+# Signal manifest: {"format", "count", "offsets" (C3), "decimals" (C7), "shaping"}.
 # Format 2 (2026-10-27) added "decimals", the original's decimals per operator
 # class; format 1 manifests (documents encrypted before) have none and are
 # written with the C7 step and no error feedback, as they were then.
+# Format 3 (2026-11-15) is format 2 plus "shaping" (perceptual shaping, shaping.py: the
+# map and a scale kappa per value, which the client applies); split writes format 2, and
+# only shaped documents carry 3, so a client from before shaping refuses them instead of
+# writing every value divided by its kappa.
 MANIFEST_FORMAT = 2
 LEGACY_MANIFEST_FORMAT = 1
+SHAPED_MANIFEST_FORMAT = 3
+MANIFEST_FORMATS = (LEGACY_MANIFEST_FORMAT, MANIFEST_FORMAT, SHAPED_MANIFEST_FORMAT)
 # Version of the fingerprint's definition; stored next to each fingerprint
 FINGERPRINT_FORMAT = 1
 OFFSET_STEP = 1024.0
@@ -115,6 +121,7 @@ class _Stream:
     owner: pikepdf.Object  # page dictionary or Form XObject stream
     is_page: bool
     instructions: list  # [operands (list), operator] or inline image objects
+    page: int  # the page (0-based) whose walk reaches it (a Form at its first Do)
 
 
 @dataclass(frozen=True)
@@ -149,7 +156,7 @@ def _walk(pdf: pikepdf.Pdf) -> tuple[list[_Stream], list[_Slot]]:
         slots.append(_Slot(stream, instruction, operand, k, prev))
         return len(slots) - 1
 
-    def visit(owner, is_page, parsed, ctm, resources):
+    def visit(owner, is_page, parsed, ctm, resources, page):
         index = len(streams)
         instructions = []
         for item in parsed:
@@ -157,7 +164,7 @@ def _walk(pdf: pikepdf.Pdf) -> tuple[list[_Stream], list[_Slot]]:
                 instructions.append(item)
             else:
                 instructions.append([list(item.operands), item.operator])
-        streams.append(_Stream(owner, is_page, instructions))
+        streams.append(_Stream(owner, is_page, instructions, page))
 
         stack = []
         tlm = _IDENTITY  # linear part of the text line matrix
@@ -219,9 +226,10 @@ def _walk(pdf: pikepdf.Pdf) -> tuple[list[_Stream], list[_Slot]]:
                     pikepdf.parse_content_stream(xobj),
                     inner,
                     xobj.get("/Resources", resources),
+                    page,
                 )
 
-    for page in pdf.pages:
+    for number, page in enumerate(pdf.pages):
         unit = float(page.obj.get("/UserUnit", 1))
         visit(
             page.obj,
@@ -229,6 +237,7 @@ def _walk(pdf: pikepdf.Pdf) -> tuple[list[_Stream], list[_Slot]]:
             pikepdf.parse_content_stream(page),
             (unit, 0.0, 0.0, unit),
             _inherited(page.obj, "/Resources"),
+            number,
         )
     return streams, slots
 
@@ -514,7 +523,7 @@ def _slot_decimals(
 
 def _offsets(manifest: dict, count: int) -> list[float]:
     fmt = manifest.get("format")
-    if isinstance(fmt, bool) or fmt not in (MANIFEST_FORMAT, LEGACY_MANIFEST_FORMAT):
+    if isinstance(fmt, bool) or fmt not in MANIFEST_FORMATS:
         raise ValueError("unsupported Signal manifest format")
     if manifest.get("count") != count:
         raise ValueError(
@@ -713,6 +722,7 @@ class SignalValue:
     written: Decimal  # the number exactly as written in the file
     value: float  # the same number as a float, in its own unit
     point: float  # the value in page points, chains accumulated (C8)
+    page: int  # the page (0-based) whose walk reaches it (a Form XObject: its first Do)
 
 
 def _signal_values(streams: list[_Stream], slots: list[_Slot]) -> list[SignalValue]:
@@ -732,6 +742,7 @@ def _signal_values(streams: list[_Stream], slots: list[_Slot]) -> list[SignalVal
                 written,
                 float(written),
                 point,
+                streams[slot.stream].page,
             )
         )
     return out

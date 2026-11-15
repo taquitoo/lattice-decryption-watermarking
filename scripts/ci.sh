@@ -14,6 +14,7 @@ build_engine() {
 
 case "${1:-}" in
 fast)
+    uv run python scripts/check_docs.py
     uv run pytest -q
     build_engine
     ctest --test-dir build/container -L fast --output-on-failure

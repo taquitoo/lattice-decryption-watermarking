@@ -97,10 +97,13 @@ if(BUILD_ENGINE_TESTS)
     # tests/test_util.hpp. Each exits 0 when all its checks pass.
     # Tiers (DECISIONS.md F8): `ctest -L fast` (the default run, a few
     # seconds) and `ctest -L slow` (production-size statistics).
-    # gcov instrumentation (LDW_COVERAGE, Debug) makes the fast areas several
-    # times slower, and scripts/coverage.py runs them with ctest -j4, so the
-    # fast tier gets 300 s there instead of 60 (the serialization area timed
-    # out at 60 s in the nightly of 2026-11-09; TODO.md)
+    # Every test process runs with one OpenMP thread: under `ctest -j` each
+    # process otherwise starts one thread per core (33 s of CPU for 1 s of
+    # work in test_serialization; the fast tier takes 2 s instead of 9).
+    # gcov instrumentation (LDW_COVERAGE, Debug) makes the areas far slower
+    # by itself: test_serialization takes 70 s alone on one thread (1 s in
+    # Release), so the fast tier gets 300 s there instead of 60 (it timed out
+    # at 60 s in the nightly of 2026-11-09)
     if(LDW_COVERAGE)
         set(LDW_FAST_TIMEOUT 300)
     else()
@@ -116,6 +119,7 @@ if(BUILD_ENGINE_TESTS)
         else()
             set_tests_properties(${area} PROPERTIES TIMEOUT ${LDW_FAST_TIMEOUT} LABELS fast)
         endif()
+        set_tests_properties(${area} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1")
     endforeach()
 endif()
 

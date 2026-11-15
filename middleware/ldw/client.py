@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from ldw_engine import Engine
 
-from . import signal
+from . import shaping, signal
 from .credential import Credential
 from .payload import KEY_BYTES, Payload, open_syntax
 
 
 def decrypt_document(payload: Payload, credential: bytes) -> bytes:
     """Check the broadcaster's signature, recover K exactly (Eq 4), decrypt
-    the Syntax, and inject the Signal decrypted with its watermark kept (Eq 5).
+    the Syntax, and inject the Signal decrypted with its watermark kept (Eq 5),
+    each value times its public scale kappa when the document is shaped (C13).
 
     `credential` is the user's credential file (DECISIONS.md D9). The
     signature is checked before any lattice decryption: decrypting a crafted
@@ -35,7 +36,14 @@ def decrypt_document(payload: Payload, credential: bytes) -> bytes:
     key = bytes(slots)
 
     manifest_json, syntax_pdf = open_syntax(key, payload)
+    manifest = signal.load_manifest(manifest_json)
+    kappas = shaping.kappa_of(manifest)  # perceptual shaping (C13), or None
     values = engine.decrypt_signal(
         user_key, engine.load_signal_ciphertext(payload.c_sig)
     )
-    return signal.inject(syntax_pdf, signal.load_manifest(manifest_json), values)
+    if kappas is not None:
+        if len(kappas) != len(values):
+            raise ValueError("the shaping map does not match the encrypted Signal")
+        # the broadcaster encrypted value / kappa: the copy carries value + kappa w
+        values = [k * v for k, v in zip(kappas, values)]
+    return signal.inject(syntax_pdf, manifest, values)
