@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shaping map check</title>
+<style>
+  :root { --bg: #fcfcfb; --fg: #1b1b19; --muted: #6b6a65; --line: #e2e1dc; --accent: #2a78d6; --ok: #1baf7a; --no: #d0453a; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1a1a18; --fg: #ecebe6; --muted: #a09f99; --line: #34332f; --accent: #6aa5ee; --ok: #3fcf97; --no: #ef6a5f; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+  .group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .label { color: var(--muted); }
+  button { font: inherit; padding: 4px 10px; border: 1px solid var(--line); background: transparent; color: var(--fg); border-radius: 6px; cursor: pointer; }
+  button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  button.ok { background: var(--ok); border-color: var(--ok); color: #fff; }
+  button.no { background: var(--no); border-color: var(--no); color: #fff; }
+  input[type=text] { font: inherit; width: 22em; max-width: 100%; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); }
+  main { padding: 16px; overflow: auto; }
+  img { display: block; background: #fff; box-shadow: 0 0 0 1px var(--line); max-width: none; }
+  .help { color: var(--muted); font-size: 12px; padding: 0 16px 16px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="group"><button id="prev">←</button><strong id="pos"></strong><button id="next">→</button></div>
+  <div class="group"><span class="label">View</span><button id="v-map">__LABEL__</button><button id="v-base">Current 0.05</button><button id="v-orig">Original</button><button id="zoom">200%</button></div>
+  <div class="group"><span class="label">__LABEL__, read alone</span><button id="a-ok">Acceptable</button><button id="a-no">Not acceptable</button></div>
+  <div class="group"><input id="note" type="text" placeholder="Note (what is visible, where)"></div>
+  <div class="group"><span id="done" class="label"></span><button id="export">Export answers</button></div>
+</header>
+<main><img id="page" alt="rendered page"></main>
+<p class="help">__DESC__. "Current 0.05" is today's watermark on the same draw. Judge __LABEL__ read alone, as a reader would; use the others only to compare. Keys: ← → files, m map, b current, o original, z zoom, y acceptable, n not acceptable.</p>
+<script>
+const IDS = __IDS__, KEY = "__KEY__";
+let answers = {}; try { answers = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+let i = 0, view = "map", zoom = false;
+const $ = (id) => document.getElementById(id);
+function save() { try { localStorage.setItem(KEY, JSON.stringify(answers)); } catch (e) {} }
+function entry() { return answers[IDS[i]] || (answers[IDS[i]] = {}); }
+function draw() {
+  const id = IDS[i], a = answers[id] || {};
+  $("pos").textContent = `File ${i + 1} / ${IDS.length} (${id})`;
+  $("page").src = `${id}-${view}${zoom ? "-2x" : ""}.png`;
+  for (const v of ["map", "base", "orig"]) $("v-" + v).classList.toggle("on", view === v);
+  $("zoom").classList.toggle("on", zoom);
+  $("a-ok").classList.toggle("ok", a.verdict === "acceptable");
+  $("a-no").classList.toggle("no", a.verdict === "not acceptable");
+  $("note").value = a.note || "";
+  $("done").textContent = `${IDS.filter((k) => answers[k] && answers[k].verdict).length} / ${IDS.length} judged`;
+}
+function go(d) { i = (i + IDS.length + d) % IDS.length; view = "map"; draw(); }
+function judge(v) { entry().verdict = v; save(); draw(); }
+$("prev").onclick = () => go(-1); $("next").onclick = () => go(1);
+for (const v of ["map", "base", "orig"]) $("v-" + v).onclick = () => { view = v; draw(); };
+$("zoom").onclick = () => { zoom = !zoom; draw(); };
+$("a-ok").onclick = () => judge("acceptable"); $("a-no").onclick = () => judge("not acceptable");
+$("note").oninput = (e) => { entry().note = e.target.value; save(); };
+$("export").onclick = () => {
+  const blob = new Blob([JSON.stringify(answers, null, 1)], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "__KEY__.json".replace("map-viewer-answers", "map-answers"); a.click();
+};
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  const k = { ArrowRight: () => go(1), ArrowLeft: () => go(-1), m: () => $("v-map").click(), b: () => $("v-base").click(),
+    o: () => $("v-orig").click(), z: () => $("zoom").click(), y: () => judge("acceptable"), n: () => judge("not acceptable") }[e.key];
+  if (k) k();
+});
+draw();
+</script>
+</body>
+</html>

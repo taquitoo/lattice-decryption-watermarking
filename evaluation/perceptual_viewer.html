@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Per-Class Shift Proofing</title>
+<style>
+/* A proofing desk: controls on top, the proof (copy over original) below, the class and its measures beside it. */
+:root {
+  --paper: #f3f2ee; --sheet: #ffffff; --ink: #1d1f22; --muted: #5f6368; --rule: #d8d6cf;
+  --proof: #c0392b; --proof-soft: #f6e3df;
+  --body: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --display: Georgia, "Times New Roman", serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --paper: #18191b; --sheet: #222326; --ink: #e8e6e1; --muted: #a3a6ab; --rule: #3a3b3f;
+  --proof: #f07a6a; --proof-soft: #3a2421; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --paper: #18191b; --sheet: #222326; --ink: #e8e6e1; --muted: #a3a6ab; --rule: #3a3b3f;
+  --proof: #f07a6a; --proof-soft: #3a2421; color-scheme: dark }
+body { background: var(--paper); color: var(--ink); font: 15px/1.5 var(--body); margin: 0; padding: 20px 16px 40px; }
+main { max-width: 1200px; margin: 0 auto; display: grid; gap: 20px; }
+h1 { font: 650 1.7rem/1.2 var(--display); margin: 0; }
+h2 { font: 600 0.78rem/1.3 var(--body); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 8px; }
+p { margin: 0; max-width: 72ch; }
+.lede { display: grid; gap: 8px; }
+.lede p { color: var(--muted); }
+.lede strong { color: var(--ink); }
+.controls { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: end; }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+legend { font: 600 0.72rem var(--body); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); padding: 0; margin-bottom: 6px; }
+.seg { display: flex; flex-wrap: wrap; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; background: var(--sheet); }
+.seg button { font: 500 0.88rem var(--body); color: var(--ink); background: transparent; border: 0; border-right: 1px solid var(--rule); padding: 7px 12px; cursor: pointer; }
+.seg button:last-child { border-right: 0; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--sheet); }
+.seg button:disabled { color: var(--muted); opacity: 0.45; cursor: not-allowed; text-decoration: line-through; }
+.seg button:focus-visible, .hold:focus-visible { outline: 2px solid var(--proof); outline-offset: 2px; }
+.seg small { font: 400 0.72rem var(--mono); opacity: 0.75; margin-left: 4px; }
+.desk { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
+@media (max-width: 900px) { .desk { grid-template-columns: minmax(0, 1fr); } }
+.proof { background: var(--sheet); border: 1px solid var(--rule); border-radius: 6px; display: grid; gap: 10px; padding: 12px; min-width: 0; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.state { font: 500 0.88rem var(--mono); }
+.state b { color: var(--proof); font-weight: 500; }
+.hold { font: 600 0.88rem var(--body); background: var(--proof-soft); color: var(--proof); border: 1px solid var(--proof); border-radius: 6px; padding: 8px 14px; cursor: pointer; user-select: none; touch-action: none; }
+.stage { overflow: auto; max-height: 78vh; border: 1px solid var(--rule); background: #fff; }
+.stack { position: relative; display: inline-block; line-height: 0; }
+.stack img { display: block; max-width: none; }
+.stack img.copy { position: absolute; inset: 0; }
+.stack.showorig img.copy { visibility: hidden; }
+.note { font-size: 0.85rem; color: var(--muted); }
+aside { display: grid; gap: 16px; min-width: 0; }
+.panel { background: var(--sheet); border: 1px solid var(--rule); border-radius: 6px; padding: 12px; overflow-x: auto; display: grid; gap: 8px; }
+.what { border-left: 3px solid var(--proof); padding-left: 12px; }
+.what h3 { font: 600 1.05rem var(--display); margin: 0; }
+table { border-collapse: collapse; width: 100%; font: 0.8rem var(--mono); font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 3px 6px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { font-family: var(--body); font-weight: 600; color: var(--muted); font-size: 0.72rem; }
+tr.cur td { background: var(--proof-soft); }
+ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <section class="lede">
+    <h1>Which values can move further without showing?</h1>
+    <p>Each copy moves <strong>only one class</strong> of the document's Signal values (line and block positions) by Gaussian noise of the RMS shown; every other value stays exactly where the original has it. <strong>0.05 pt is today's watermark</strong> (BUDGET0, Eq 12); 0.2 pt is BUDGET1. Your answers decide which classes perceptual shaping may scale up, and how far.</p>
+  </section>
+
+  <section class="controls" aria-label="What to show">
+    <fieldset><legend>Document</legend><div class="seg" id="doc"></div></fieldset>
+    <fieldset><legend>Class that moves</legend><div class="seg" id="cls"></div></fieldset>
+    <fieldset><legend>Shift RMS (pt)</legend><div class="seg" id="lvl"></div></fieldset>
+    <fieldset><legend>View</legend><div class="seg" id="view"></div></fieldset>
+  </section>
+
+  <section class="desk">
+    <div class="proof">
+      <div class="bar">
+        <span class="state" id="state"></span>
+        <button class="hold" id="hold" type="button" aria-describedby="holdnote">Hold to show the original</button>
+      </div>
+      <div class="stage"><div class="stack" id="stack"><img id="orig" alt="Original page"><img class="copy" id="copy" alt="Copy"></div></div>
+      <p class="note" id="holdnote">Hold the button (or the space bar) to swap the copy for the original at the same place; release to swap back. Judge the copy alone first, as a reader would.</p>
+    </div>
+    <aside>
+      <div class="panel what">
+        <h2>What moves</h2>
+        <h3 id="ctitle"></h3>
+        <p id="cdesc"></p>
+        <p class="note" id="ccount"></p>
+      </div>
+      <div class="panel">
+        <h2>What I need from you</h2>
+        <ul>
+          <li>For each class, the largest RMS whose copy looks unchanged <b>at 100%</b>, read alone.</li>
+          <li>Whether the 400% close-up changes your answer.</li>
+          <li>Any class that should be split or merged.</li>
+        </ul>
+        <p class="note">Earlier (render.py): 0.15 and 0.2 pt RMS were "a little noticeable" when every value moved.</p>
+      </div>
+      <div class="panel">
+        <h2>Moved values on this page</h2>
+        <table id="m"><thead><tr><th>level</th><th title="realized RMS of the moved values on this page (pt)">RMS</th><th title="largest shift on this page (pt)">max</th><th title="largest shift of any other value (pt; 0 = exact)">others</th></tr></thead><tbody></tbody></table>
+        <p class="note">The draws are the same at every level, scaled, and normalized so the page's RMS is exactly the level.</p>
+      </div>
+    </aside>
+  </section>
+</main>
+
+<script>
+const R = /*RENDER*/null;
+const C = /*CLASSES*/null;
+const LVLS = /*LEVELS*/null;
+const DOCS = [["writer-report","LibreOffice report"],["latex-article","LaTeX article"],["PIC","PIC.pdf"],["integer","Whole-number report"],["chromium-page","Chromium page"],["cairo-slides","Cairo slides"],["gs-redistilled","Ghostscript re-distill"],["xelatex-cjk","XeLaTeX CJK"],["lualatex-a0","LuaLaTeX A0 poster"],["reportlab-integer","ReportLab report"]].filter(d => d[0] in R);
+const VIEWS = [["page","Page at 100%"],["zoom","Close-up at 400%"]];
+const s = { doc: DOCS[0][0], cls: "aligned-x", lvl: "0.15", view: "page" };
+try { Object.assign(s, JSON.parse(localStorage.getItem("perceptual-view") || "{}")); } catch (e) {}
+const present = (d, c) => R[d] && R[d].classes[c] && R[d].classes[c].count > 0;
+
+function seg(id, items, key, ok) {
+  const el = document.getElementById(id);
+  el.innerHTML = "";
+  for (const [v, t] of items) {
+    const b = document.createElement("button");
+    b.type = "button"; b.innerHTML = t;
+    b.setAttribute("aria-pressed", String(s[key] === v));
+    if (ok && !ok(v)) { b.disabled = true; b.title = "not present in this document"; }
+    b.addEventListener("click", () => { s[key] = v; render(); });
+    el.append(b);
+  }
+}
+function render() {
+  if (!R[s.doc]) s.doc = DOCS[0][0];
+  if (!C[s.cls]) s.cls = "aligned-x";
+  if (!present(s.doc, s.cls)) s.cls = Object.keys(C).find(c => present(s.doc, c));
+  if (!LVLS.includes(s.lvl)) s.lvl = LVLS[0];
+  try { localStorage.setItem("perceptual-view", JSON.stringify(s)); } catch (e) {}
+  seg("doc", DOCS, "doc");
+  seg("cls", Object.entries(C).map(([k, v]) => [k, v[0]]), "cls", c => present(s.doc, c));
+  seg("lvl", LVLS.map(v => [v, v === "0.05" ? v + "<small>BUDGET0</small>" : v === "0.2" ? v + "<small>BUDGET1</small>" : v]), "lvl");
+  seg("view", VIEWS, "view");
+  const z = s.view === "zoom" ? "-zoom" : "";
+  document.getElementById("orig").src = `${s.doc}-${s.cls}-original${z}.png`;
+  document.getElementById("copy").src = `${s.doc}-${s.cls}-${s.lvl}${z}.png`;
+  const r = R[s.doc].classes[s.cls];
+  document.getElementById("state").innerHTML = `copy: <b>${s.lvl} pt RMS</b> · ${C[s.cls][0].toLowerCase()} only · page ${r.page}`;
+  document.getElementById("ctitle").textContent = C[s.cls][0];
+  document.getElementById("cdesc").textContent = C[s.cls][1];
+  document.getElementById("ccount").textContent = `${r.on_page} values move on page ${r.page}; ${r.count} of the document's ${R[s.doc].M} values (${(100 * r.count / R[s.doc].M).toFixed(1)}%) are in this class.`;
+  const tb = document.querySelector("#m tbody");
+  tb.innerHTML = "";
+  for (const l of LVLS) {
+    const x = r.levels[l];
+    const tr = document.createElement("tr");
+    if (l === s.lvl) tr.className = "cur";
+    tr.innerHTML = `<td>${l} pt</td><td>${x.rms.toFixed(3)}</td><td>${x.max.toFixed(3)}</td><td>${x.others_max.toFixed(4)}</td>`;
+    tb.append(tr);
+  }
+}
+const stack = document.getElementById("stack");
+const hold = document.getElementById("hold");
+const on = () => stack.classList.add("showorig"), off = () => stack.classList.remove("showorig");
+hold.addEventListener("pointerdown", on);
+["pointerup", "pointerleave", "pointercancel"].forEach(e => hold.addEventListener(e, off));
+document.addEventListener("keydown", e => { if (e.code === "Space") { e.preventDefault(); on(); } });
+document.addEventListener("keyup", e => { if (e.code === "Space") off(); });
+render();
+</script>
+</body>
+</html>
