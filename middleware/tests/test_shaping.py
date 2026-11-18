@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CORPUS = json.loads((ROOT / "corpus" / "manifest.json").read_text())["documents"]
 
 # SHA-256 of the comma-joined classes X15 measured (the classes saved in
-# build/evaluation/X15 on experiment/perceptual-render, glyph-y from maps 9-10's
+# build/evaluation/X15 of the run in build/worktrees/perceptual-render, glyph-y from maps 9-10's
 # flags, 2026-11-15): shaping.classify must reproduce them exactly, so X15's
 # measurements hold for this module. On all 84 X15 documents it did (2026-11-15).
 X15_CLASSES = {

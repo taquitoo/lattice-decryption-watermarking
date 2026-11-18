@@ -25,19 +25,31 @@ uv run python evaluation/figures.py          # docs/evaluation/*.png from the re
 | X13 `multiblock` | Not in the default run (`--only X13`, about 1 h; in `--quick`): the a-priori model on documents of 1 to 5 blocks: the per-trace deviation against the closed form with and without the cross-block factor f, the estimate over τ, innocent S/D and coalition members' spread, for clean, noisy, rounded and averaged leaks | §6 (DECISIONS.md A14, G8) |
 | X16 `performance` | Not in the default run (`--only X16`, about 10 min, on a quiet machine; in `--quick`): the time of every engine operation (medians of 30 repetitions, at 1 and default OpenMP threads), the size of every key and ciphertext, and encrypt, decrypt and trace on four documents next to the same PDF handling without the lattice scheme and to AES-GCM (DECISIONS.md G10) | §7, §8 |
 
+Experiments come in three kinds (DECISIONS.md G12):
+
+**Evaluations of the scheme**: they measure the system as built, have a section in docs/EVALUATION.md, and most run from `run.py`.
 - `common.py`: the population of users, tracing helpers, the corpus loader, and the closed-form predictions (innocent spread, δ*, c*).
 - `experiments.py`: the experiments; `run.py` runs them and writes `build/evaluation/<X>.json` (git-ignored).
 - `figures.py`: the figures in `docs/evaluation/`.
 - `detectability.py`: X12's features, simulated copies, sandboxed wild workers and analysis (`--wild`, `--analyse` run its parts alone).
 - `multiblock.py`: X13, the a-priori estimate on documents of several blocks.
 - `performance.py`: X16, times and sizes.
-- `bench.py`: the robustness harness (DECISIONS.md G9), a shared module for studies of defences against rounding and snapping, with `render.py`, the render study behind the visibility budgets; neither is an experiment of `run.py`.
-- `shaping.py`: Track A1, perceptual shaping simulated offline (a public per-value scale κ; the `grid` and `line` rules at κσ_w = 0.1–0.3 pt) on the robustness harness, the κ scorer checked by brute force; `grid_values` classifies grid-valued originals (`build/evaluation/A1.json`; docs/dev-logs/shaping-a1-2026-11-09.md).
-- Results: `run.py` writes to the git-ignored `build/evaluation/`; `scripts/freeze_results.py` keeps a compressed copy of a finished run in `docs/evaluation/data/`, which `figures.py` reads when there is no local result.
-- `perblock.py`: the prototype behind DECISIONS.md A28 (per-block keys, not adopted): K public keys against the collusion ceiling, the per-trace deviation against the closed form with the same-key factor f_K (`build/evaluation/perblock.json`; docs/dev-logs/per-block-keys-2026-10-28.md). Not an experiment of `run.py`.
-- `structure.py`: the D0 check behind DECISIONS.md C12 (no structure-preserving watermark): two group-coherent variants against the per-value watermark on the robustness harness (`build/evaluation/D0.json`; docs/dev-logs/structure-check-2026-11-09.md). Not an experiment of `run.py`.
 - `exposure.py`: per corpus document, how many Signal values are predictable without keys (grids, shared line starts, constant leading) and the decimals written by producer and client (EVALUATION.md, "Exposure").
 - `scale.py`: a manual scale test (not in `run.py`): a 5,000-user store (about 10 GB of keys, deleted afterwards), the time and peak memory of tracing with several batch sizes.
 - `security_estimate.py`: the lattice-estimator run (SageMath, in Docker; instructions in its docstring), reported in EVALUATION.md, "Security estimate".
+- Results: `run.py` writes to the git-ignored `build/evaluation/`; `scripts/freeze_results.py` keeps a compressed copy of a finished run in `docs/evaluation/data/`, which `figures.py` reads when there is no local result.
+
+**Design studies**: evidence for a decision, kept on `main` and cited by that decision's DECISIONS.md entry, whether the decision was adopted or rejected. None runs from `run.py`.
+- `bench.py`: the robustness harness (DECISIONS.md G9), a shared module for studies of defences against rounding and snapping, with `render.py`, the render study behind the visibility budgets; neither is an experiment of `run.py`.
+- `shaping.py`: Track A1, perceptual shaping simulated offline (a public per-value scale κ; the `grid` and `line` rules at κσ_w = 0.1–0.3 pt) on the robustness harness, the κ scorer checked by brute force; `grid_values` classifies grid-valued originals (`build/evaluation/A1.json`; docs/dev-logs/shaping-a1-2026-11-09.md).
+- `perceptual.py`, `grid_population.py`: the per-class classifier and renders (the user's per-class judgement, 2026-11-10; G9's budgets) and the class × whole-point shares over every corpus (`build/perceptual-render/`).
+- `shaping_maps.py`: X15, the shaping-map study behind DECISIONS.md C13 (G11; maps 1–10, `--add-maps` resumes after an interrupted run).
+- `rms_study.py`, `rms_study_measures.py`, `rms_study_viewer.html`: the blind RMS visibility study (2026-11-12). They run on import, from the wild corpus and the study's saved answers.
+- `map_viewer.py`, `map_viewer.html`, `perceptual_viewer.html`: the viewers in which the user judges one X15 map (`--map 9` for the pending check) or the per-class renders.
+- The raw data of X15 and these studies (2026-11-10 to 15) is in the worktree `build/worktrees/perceptual-render/build/`.
+- `structure.py`: the D0 check behind DECISIONS.md C12 (no structure-preserving watermark): two group-coherent variants against the per-value watermark on the robustness harness (`build/evaluation/D0.json`; docs/dev-logs/structure-check-2026-11-09.md). Not an experiment of `run.py`.
+- `perblock.py`: the prototype behind DECISIONS.md A28 (per-block keys, not adopted): K public keys against the collusion ceiling, the per-trace deviation against the closed form with the same-key factor f_K (`build/evaluation/perblock.json`; docs/dev-logs/per-block-keys-2026-10-28.md). Not an experiment of `run.py`.
+
+**Explorations** stay on their own branch, with a dev log, until they become a design study or are dropped. They are listed in docs/TODO.md, "Experimental branches".
 
 Every trace accuses with the per-trace threshold (DECISIONS.md A15) and records its false accusations; the a-priori `AccusationThreshold` is recorded where the predictions use it. Lattice randomness comes from OpenFHE and is not seeded, so numbers vary slightly between runs; the attacks' randomness is seeded. X2 and X4 use the test corpus (`corpus/`, DECISIONS.md F7).

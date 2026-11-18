@@ -498,7 +498,7 @@ Perceptual shaping (`shaping.py`, C13): the classifier, the maps, a shaped copy 
 
 | Test | What it checks | Kind | Tier | Protects |
 |---|---|---|---|---|
-| `test_the_classes_are_x15s_on_the_corpus` (9 documents: the corpus but `scan`, and PIC.pdf) | the SHA-256 of each document's classes equals the one of the classes X15 measured (saved on `experiment/perceptual-render`), so X15's results hold for the module | exact | fast | C13, X15 |
+| `test_the_classes_are_x15s_on_the_corpus` (9 documents: the corpus but `scan`, and PIC.pdf) | the SHA-256 of each document's classes equals the one of the classes X15 measured (saved with X15's raw data), so X15's results hold for the module | exact | fast | C13, X15 |
 | `test_glyph_positioned_lines_and_the_other_classes` | on a page with a 12 pt leading, a line positioned glyph by glyph (6 pt steps) has its baselines in glyph-y and a word-positioned one (40 pt) in inline-y; aligned line starts, inline positions and a `cm` block get their classes | exact | fast | C13 |
 | `test_named_and_custom_maps` | `map9`'s amplitudes (0.15, line spacing 0.1, glyph baselines 0.05), a returned copy; a custom map keeps 0.05 elsewhere; unknown names and classes, empty maps, amplitudes below 0.05 or above 1, booleans, strings and NaN are refused | exact, error path | fast | C13 |
 | `test_kappa_and_the_effective_count` | κ = amplitude / 0.05; M_eff = (Σκ²)²/Σκ⁴ (M for uniform κ, 2500/410 for five values at 1 and five at 3, 0 for none) | exact | fast | C13 |

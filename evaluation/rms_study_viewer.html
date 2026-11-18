@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RMS visibility study</title>
+<style>
+  :root { --bg: #fcfcfb; --fg: #1b1b19; --muted: #6b6a65; --line: #e2e1dc; --accent: #2a78d6; --chosen: #1baf7a; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1a1a18; --fg: #ecebe6; --muted: #a09f99; --line: #34332f; --accent: #6aa5ee; --chosen: #3fcf97; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+  .group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .label { color: var(--muted); }
+  button { font: inherit; padding: 4px 10px; border: 1px solid var(--line); background: transparent; color: var(--fg); border-radius: 6px; cursor: pointer; }
+  button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  button.chosen { background: var(--chosen); border-color: var(--chosen); color: #fff; }
+  main { padding: 16px; overflow: auto; }
+  img { display: block; background: #fff; box-shadow: 0 0 0 1px var(--line); max-width: none; }
+  .help { color: var(--muted); font-size: 12px; padding: 0 16px 16px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="group"><button id="prev">←</button><strong id="pos"></strong><button id="next">→</button></div>
+  <div class="group"><span class="label">View</span><span id="views"></span><button id="orig">Original</button><button id="zoom">200%</button></div>
+  <div class="group"><span class="label">Largest acceptable</span><span id="choices"></span></div>
+  <div class="group"><span id="done" class="label"></span><button id="export">Export answers</button></div>
+</header>
+<main><img id="page" alt="rendered page"></main>
+<p class="help">Versions A–F move every coordinate by increasing amounts (A: no shift). Judge each version read alone, as a reader would; open the Original only to check. Pick the last version a reader would accept. Keys: ← → files, 1–6 view A–F, o original, z zoom, Shift+1–6 choose.</p>
+<script>
+const IDS = __IDS__, LETTERS = "ABCDEF", KEY = "rms-study-answers";
+let answers = {}; try { answers = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+let i = 0, view = "A", zoom = false;
+const $ = (id) => document.getElementById(id);
+function save() { try { localStorage.setItem(KEY, JSON.stringify(answers)); } catch (e) {} }
+function draw() {
+  const id = IDS[i];
+  $("pos").textContent = `File ${i + 1} / ${IDS.length}`;
+  $("page").src = `${id}-${view === "orig" ? "orig" : view}${zoom ? "-2x" : ""}.png`;
+  $("views").innerHTML = ""; $("choices").innerHTML = "";
+  for (const L of LETTERS) {
+    const b = document.createElement("button"); b.textContent = L;
+    if (view === L) b.classList.add("on"); b.onclick = () => { view = L; draw(); }; $("views").append(b);
+    const c = document.createElement("button"); c.textContent = L;
+    if (answers[id] === L) c.classList.add("chosen"); c.onclick = () => { answers[id] = L; save(); draw(); }; $("choices").append(c);
+  }
+  $("orig").classList.toggle("on", view === "orig"); $("zoom").classList.toggle("on", zoom);
+  $("done").textContent = `${Object.keys(answers).filter((k) => IDS.includes(k)).length} / ${IDS.length} answered`;
+}
+$("prev").onclick = () => { i = (i + IDS.length - 1) % IDS.length; view = "A"; draw(); };
+$("next").onclick = () => { i = (i + 1) % IDS.length; view = "A"; draw(); };
+$("orig").onclick = () => { view = view === "orig" ? "A" : "orig"; draw(); };
+$("zoom").onclick = () => { zoom = !zoom; draw(); };
+$("export").onclick = () => {
+  const blob = new Blob([JSON.stringify(answers, null, 1)], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "rms-answers.json"; a.click();
+};
+document.addEventListener("keydown", (e) => {
+  const n = "123456".indexOf(e.code.replace("Digit", ""));
+  if (e.key === "ArrowRight") $("next").click(); else if (e.key === "ArrowLeft") $("prev").click();
+  else if (e.key === "o") $("orig").click(); else if (e.key === "z") $("zoom").click();
+  else if (n >= 0 && e.shiftKey) { answers[IDS[i]] = LETTERS[n]; save(); draw(); }
+  else if (n >= 0) { view = LETTERS[n]; draw(); }
+});
+draw();
+</script>
+</body>
+</html>

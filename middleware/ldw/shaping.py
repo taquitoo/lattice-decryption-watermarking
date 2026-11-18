@@ -15,8 +15,8 @@ nothing changes (manifest format 2, the plain watermark). The default map is `ma
 glyph-positioned lines at 0.05). A custom map gives some classes other amplitudes, the
 rest keep sigma_w.
 
-The classifier is X15's (`evaluation/perceptual.py` and `evaluation/shaping_maps.py` on
-`experiment/perceptual-render`, 2026-11-15); `test_shaping.py` pins its classes on the
+The classifier is X15's (`evaluation/perceptual.py` and `evaluation/shaping_maps.py`,
+2026-11-15); `test_shaping.py` pins its classes on the
 corpus to that one's, so X15's measurements hold for what this module does.
 
 Trade-off (the user, 2026-11-10): an uneven map lowers the clean margin by
