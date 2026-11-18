@@ -306,7 +306,7 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Decision:** the watermark stays independent per Signal value. Neither structure-preserving variant is pursued:
   - *D-only:* one watermark value per exact alignment group, shared by its members.
   - *D+complement:* today's per-value watermark plus a group-coherent component from extra secret slots.
-- **Why:** the D0 check (`evaluation/structure.py`, branch `experiment/structure-check`, `docs/dev-logs/structure-check-2026-11-09.md`; X14's quick documents, 2 records, 20 users; no false accusation) found that neither beats the per-value design on any document class.
+- **Why:** the D0 check (`evaluation/structure.py`, `docs/dev-logs/structure-check-2026-11-09.md`; X14's quick documents, 2 records, 20 users; no false accusation) found that neither beats the per-value design on any document class.
   - **D-only** cuts M to the number of groups (4,960 → 59 on X5's whole-number document, 1,908 → 676 on the LaTeX article). Its clean margins fall (11.2 → 1.2, 7.0 → 4.2), and X6's anchor snap erases it on whole-number documents.
   - **D+complement** behaves as designed: its group component survives alignment and repeat snapping, because a cluster's median keeps the shared offset. But step snapping, C2–C4 and rounding remove the group component too, and those are exactly the attacks that already beat the per-value design. At equal visibility it costs 10–25% of the per-value margin, and it needs a second record per document.
   - The attacks the design targets (alignment snapping) are the ones the per-value watermark already survives; the ones that beat it remove a coherent component as well.

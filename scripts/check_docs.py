@@ -25,12 +25,12 @@ ROOT = Path(__file__).resolve().parent.parent
 NOT_DECISIONS = {
     "B0",  # the old name of BUDGET0 in evaluation/bench.py and render.py
     "A0",  # the paper size (corpus: lualatex-a0)
+    "D0",  # the structure check behind C12 (evaluation/structure.py)
 }
 # Experiment labels with no section in EVALUATION.md, on purpose: X9 is on
 # the unmerged branch feature/non-derived-report, X14 was retired on
-# 2026-11-10 (the robustness harness, DECISIONS.md G9), X15 is the shaping
-# study in preparation
-RETIRED = {"X9", "X14", "X15"}
+# 2026-11-10 (the robustness harness, DECISIONS.md G9)
+RETIRED = {"X9", "X14"}
 
 TEST_GLOBS = ("middleware/tests/test_*.py", "engine/python/tests/test_*.py")
 ID_GLOBS = (

@@ -199,7 +199,7 @@ Evaluate how well current AI models can spot and remove the watermark. Can they 
 
 ### Project wrap-up (when the project ends)
 - **Delete the wild corpus's data:** `~/.cache/ldw/wild-corpus` (3.7 GB of PDFs and 0.3 GB of metadata, DECISIONS.md F13), any `build/wild-data` left by a local `scripts/ci.sh wild`, and the `wild.yml` schedule if the repository outlives the project.
-- **Experimental branches (the user, 2026-11-09):** `experiment/matched-detection` and `experiment/structure-check` keep their evaluation code off `main` on purpose; recover from them if needed, otherwise delete them (and their worktrees under `build/worktrees/`) at the end; likewise `experiment/dither-modes` (suspended).
+- **Experimental branches (the user, 2026-11-09):** `experiment/matched-detection` keeps its evaluation code off `main` on purpose (`experiment/structure-check` was merged on 2026-11-18: its D0 check is the evidence for C12); recover from them if needed, otherwise delete them (and their worktrees under `build/worktrees/`) at the end; likewise `experiment/dither-modes` (suspended).
 - **Other local data outside git:** the evaluation stores in `build/evaluation/` (X7, X10, X11 …), the `ldw-corpus` (about 2.5 GB) and `sagemath/sagemath` Docker images.
 
 ### Distribution and environment (later)
@@ -245,7 +245,7 @@ The two notes as they stood:
 - **Done:** `engine/CMakeLists.txt` sets `OMP_NUM_THREADS=1` on every test. The fast tier takes 1.8 s with `ctest -j4` instead of 8.7 s; the slow area (`test_statistics`) 42 s instead of about 25 (key generation gains from threads), far inside its 600 s.
 - **The first note's diagnosis was incomplete:** under gcov the serialization area is slow by itself, 70 s alone on one thread on an idle machine (1 s in Release). With one thread and the timeout back at 60 s the coverage run timed out again, so the coverage build keeps 300 s. Oversubscription explains the Release timings, not the coverage timeout.
 
-### Structure-preserving watermark: checked and rejected (2026-11-09, `experiment/structure-check`)
+### Structure-preserving watermark: checked and rejected (2026-11-09, `experiment/structure-check`; merged 2026-11-18 as C12's evidence)
 The idea was to shift whole groups of aligned values coherently, so that snapping finds nothing irregular to restore. The D0 check simulated it in the X14 harness (`evaluation/structure.py`, dev log `structure-check-2026-11-09.md`) in two forms:
 - **D-only:** one watermark value per alignment group. It cuts M to the number of groups and loses to the per-value design everywhere.
 - **D+complement:** a group component on top of today's watermark. The component survives alignment snapping, as designed, but not the attacks that already beat the per-value design.
