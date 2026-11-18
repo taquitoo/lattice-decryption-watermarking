@@ -183,6 +183,12 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Why:** These are the safe choices. Nothing undefined reaches the lattice code or the accusation rule, and the user is told why an input was refused rather than left with a bare error.
 - **Alternatives:** Silently accepting a document with nothing to watermark, which would produce copies that can never be traced. Clamping ε into range, which would hide a misconfiguration.
 
+### A28. No per-block keys: the collusion ceiling of long documents stays *(rejected 2026-11-18; the user decided)*
+- **Decision:** every block of a document stays encrypted under the one public key and decrypted with the user's one offset. So c\* levels off for long documents at 2(ℓ + 1)(N/2)/(z²(1 + 1/ℓ)) ≈ 8,800 (n = 3, ε = 10⁻⁶), the ceiling of A14's cross-block factor f.
+- **Why:** the fix changes the architecture more than its gain is worth. The signal ciphertext would have to name each block's key, the store and credential formats would change, and the credential, KeyGen and master and public keys would grow K-fold. The ceiling matters only against averaging coalitions of thousands on documents over about 5 blocks (1.6% of the wild sample's files), and an informed single leaker defeats tracing more cheaply by snapping (X11).
+- **Evidence, kept for the thesis** (`evaluation/perblock.py`, `docs/dev-logs/per-block-keys-2026-10-28.md`; production parameters, no engine change): K public keys, with block b under key b mod K and one offset per key and user, remove exactly the cross terms between blocks under different keys. The per-trace deviation matches the closed form with f_K (same-key pairs only) to within 0.6% for 2 to 36 blocks and K = 1 to 8, so c\* grows by f_1/f_K: 2.46× for 36 blocks with K = 8. At K = 1 the run also checks f itself up to 36 blocks (f = 2.94).
+- **Alternatives:** per-block keys (above). One public key with K offsets per user: cheaper, but a modified client could reuse one offset. Permuting slots or Galois automorphisms per block: no help, since the same g is read. A smaller gadget base or a larger N: these raise the ceiling at a worse price.
+
 ## B. Python bindings
 
 ### B1. Two Python packages built with scikit-build-core in a uv workspace *(revised 2026-10-02)*

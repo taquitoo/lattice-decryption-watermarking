@@ -16,7 +16,7 @@ Guidance for the C++ engine (`crypto_engine`: `src/engine.cpp`, `src/serializati
 
 - `TraceScores` gives S_j = <w_leak, w_exp,j>/<w_leak, w_leak>: about 1 for a single leaker and for each member of an averaging coalition (members' scores sum to exactly c), innocent users about N(0, (1 + 1/ℓ) f c/M).
 - `TraceDeviation` D = s‖Lᵀw‖/⟨w, w⟩, s = `OffsetSigma()` (= `SPECTRAL_BOUND`, also what `UserKeyGen` samples with), L the map g ↦ −Re σ(⟨e1, g⟩)/Δ (closed form via `Embed`). D is the parameter of `TraceScores(v)` for *any* v, so rescaled scores of a transformed residual take the same factor.
-- **Several blocks (A14):** f = `CrossBlockFactor(M)` = 1 + Σ_k B_k(B_k − 1)/(2(ℓ + 1)M) (1 + (B − 1)/18 for B full blocks): every block is decrypted with the same offset, so watermarks at the same slot of different blocks correlate. c\* levels off for long documents at ≈ 8,800 (n = 3, ε = 10⁻⁶) whatever M (TODO.md, "Collusion ceiling of long documents").
+- **Several blocks (A14):** f = `CrossBlockFactor(M)` = 1 + Σ_k B_k(B_k − 1)/(2(ℓ + 1)M) (1 + (B − 1)/18 for B full blocks): every block is decrypted with the same offset, so watermarks at the same slot of different blocks correlate. c\* levels off for long documents at ≈ 8,800 (n = 3, ε = 10⁻⁶) whatever M; per-block keys would lift it and are not adopted (DECISIONS.md A28).
 - A-priori planning: c\* = M/(2(1 + 1/ℓ) f ln(n/ε)) catches about half a coalition, c\*/4 every member (≈ 34 for PIC.pdf at n = 3, ≈ 480 for the paper's example).
 
 ## Serialization
