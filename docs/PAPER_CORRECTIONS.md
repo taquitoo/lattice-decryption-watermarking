@@ -476,7 +476,9 @@ error). All are beyond the estimator's range: no attack with a block size
 below the lattice dimension exists. Halving the dimension until estimates
 become finite, encryption and the trapdoor keep 128 bits down to $N = 4096$
 (93 bits at $N = 2048$), the public key down to $N = 256$, and key recovery
-from published documents down to dimension 1024. Colluders can also average
+from published documents down to dimension 2048 (the attacker's best case,
+with at least four times as many equations as unknowns; 130 bits at the
+$10^{-9}$ pt floor). Colluders can also average
 their keys into $\mathbf{s} + \bar{\mathbf{g}}$, which reproduces the averaged
 watermark of Section~6.3 and is covered by it.
 ```

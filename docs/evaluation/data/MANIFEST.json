@@ -97,6 +97,13 @@
    "result_written": "2026-10-07",
    "frozen_at_commit": "ca7f53b",
    "note": "the lattice-estimator run of 2026-10-07 reported in EVALUATION.md (Security estimate); frozen 2026-11-19, not at the run's commit"
+  },
+  "security-2026-11-20": {
+   "bytes": 9164,
+   "sha256": "e5a094c6f50a91312fefc43a45d9679afc95fd9483dfc82115c23747b9fd545c",
+   "result_written": "2026-11-20",
+   "frozen_at_commit": "ca7f53b",
+   "note": "A22 rerun of 2026-11-20: the two leak instances of 2026-10-07 again (identical) plus m = 2n..8n and the shaped floor 5e-8 pt; image pinned by digest; script edit uncommitted at freezing"
   }
  }
 }

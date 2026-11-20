@@ -5,7 +5,7 @@ Runs under SageMath, e.g. with the official image (DECISIONS.md A22):
 
     git clone https://github.com/malb/lattice-estimator build/lattice-estimator
     git -C build/lattice-estimator checkout 53da5982597709ba0fdf94ea37a84d822310fd84
-    docker run --rm -v "$PWD":/repo:ro sagemath/sagemath:latest \\
+    docker run --rm -v "$PWD":/repo:ro sagemath/sagemath@sha256:310dfe23fc786f3a5a06a7b0387c60201ec79b32c0db941b7624505ee5edb565 \\
         "sage -python /repo/evaluation/security_estimate.py [tag ...]" \\
         > build/evaluation/security.log
 
@@ -28,12 +28,20 @@ gadget base 2^10, width l = 8):
    whose only noise is the written rounding (C7). Modelled as LWE in s_i
    (dimension l N, coefficients of standard deviation ~2.72e7) with error
    2^18 per coefficient at the 1e-6 pt step, and as many samples as the
-   attacker wants (an upper bound on what leaks provide). The rounding error
+   attacker wants (here m = n = 8N; see 6). The rounding error
    is deterministic (LWR-like); treating it as Gaussian is the usual
    heuristic.
 
 5. The same at MIN_SAFE_STEP = 1e-9 pt (signal.py), where the rounding error
    is ~2^8 per coefficient: the floor the written precision must not cross.
+6. Instances 4 and 5 with m = 2n, 4n (and 8n) samples, and at the shaped floor
+   5e-8 pt (error ~2^13.7, C13), with m up to 8n (added 2026-11-20). With
+   m = n the estimator swaps secret and error (LWEParameters.normalize), so
+   instances 4 and 5 are attacked with the key's 2^24.7 as error; from
+   m = 2n it uses the normal form, whose secret has the rounding's size.
+   Only real parts are published, so a full block gives N/2 equations:
+   m = 8N takes 16 full blocks of one user, 2 x 8N takes 32 (~116
+   PIC-sized documents).
 
 Each instance gets the rough estimate (usvp and dual-hybrid, core-SVP cost
 model), the literature's usual comparison point.
@@ -66,6 +74,10 @@ WIDTH = 8  # l = 6 gadget digits + 2
 DIGITS = 6
 OFFSET_SIGMA = 2.72e7  # sigma_g of the user offsets g_i (GaussSamp, measured)
 ROUNDING_SIGMA = 2.0**18  # coefficient error of the 1e-6 pt rounding (C7)
+FLOOR_SIGMA = 2.0**8  # the same at MIN_SAFE_STEP = 1e-9 pt
+# A shaped copy (C13) writes kappa v with kappa <= 20 at the class step, so the
+# raw value is exposed at step / 20 = 5e-8 pt: 2^18 / 20 ~ 2^13.7
+SHAPED_SIGMA = ROUNDING_SIGMA / 20
 
 
 def instances() -> dict[str, LWEParameters]:
@@ -97,10 +109,33 @@ def instances() -> dict[str, LWEParameters]:
             n=WIDTH * N,
             q=Q,
             Xs=ND.DiscreteGaussian(OFFSET_SIGMA),
-            Xe=ND.DiscreteGaussian(2.0**8),
+            Xe=ND.DiscreteGaussian(FLOOR_SIGMA),
             m=WIDTH * N,
             tag="leak-floor",
         ),
+        # With m >= 2n the estimator moves to the normal form (secret of the
+        # error's size, m - n samples); with m = n, above, it swaps secret and
+        # error instead, so the error it attacks is the key's 2^24.7, not the
+        # rounding (A22, Fable review 2). These give the attacker the samples
+        # of 32, 64 and 128 full blocks (N/2 real equations each)
+        **{
+            f"key from leaks, {k} x 8N samples (rounding 2^{math.log2(e):.1f})": (
+                LWEParameters(
+                    n=WIDTH * N,
+                    q=Q,
+                    Xs=ND.DiscreteGaussian(OFFSET_SIGMA),
+                    Xe=ND.DiscreteGaussian(e),
+                    m=k * WIDTH * N,
+                    tag=f"{tag}-{k}m",
+                )
+            )
+            for tag, e, ks in (
+                ("leak", ROUNDING_SIGMA, (2, 4, 8)),
+                ("leak-floor", FLOOR_SIGMA, (2, 4, 8)),
+                ("leak-shaped", SHAPED_SIGMA, (1, 2, 4)),
+            )
+            for k in ks
+        },
     }
 
 
