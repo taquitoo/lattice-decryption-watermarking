@@ -1,0 +1,106 @@
+{
+ "f01": {
+  "verdict": "acceptable"
+ },
+ "f03": {
+  "verdict": "acceptable"
+ },
+ "f04": {
+  "verdict": "acceptable",
+  "note": "Slight character misaligment that is noticeable, acceptable"
+ },
+ "f05": {
+  "note": "Very visible charachter misalignment. Some characters are up, some down. Not very acceptable. The 0.05 is still noticeable, but acceptable.",
+  "verdict": "not acceptable"
+ },
+ "f06": {
+  "verdict": "acceptable"
+ },
+ "f07": {
+  "verdict": "acceptable",
+  "note": "Tough to judge, since it's in a foreign language, but seems acceptable."
+ },
+ "f08": {
+  "verdict": "acceptable",
+  "note": "Tough to judge, since it's in a foreign language. The grid bars are a little bit tweaked and it's noticeable, but perfectly legible, so it's tough to judge. The document is completely functional, so it can be used. But I'll deem it acceptable, although the table is weird."
+ },
+ "f09": {
+  "verdict": "acceptable"
+ },
+ "f10": {
+  "verdict": "acceptable"
+ },
+ "f11": {
+  "verdict": "acceptable",
+  "note": "Some underlining is a little bit defective (too close to the word), but overall it's acceptable."
+ },
+ "f12": {
+  "verdict": "acceptable",
+  "note": "Tough to judge, since it's in a foreign language, but seems acceptable."
+ },
+ "f13": {
+  "note": "The text is fine. The thing here is that there are some technical drawings here, and the shifts make the design lines very blurry. While it's easy to understand the drawing, the precision might be required in this case. I will mark it as acceptable since this is an optional feature and the user might prefer to have the option so sacrifice a little bit of precision in exchange of security. The truth is that, as a final product, this isn't acceptable, but in a development phase where confidentiality is important it might be worth it, and once the final product is ready to be released, confidentiality isn't important any more.",
+  "verdict": "acceptable"
+ },
+ "f14": {
+  "verdict": "acceptable"
+ },
+ "f15": {
+  "verdict": "acceptable",
+  "note": "The vertical bars are distorted."
+ },
+ "f16": {
+  "note": "Tough to judge, since it's in a foreign language, but seems acceptable.",
+  "verdict": "acceptable"
+ },
+ "f17": {
+  "verdict": "not acceptable",
+  "note": "The characters are very wobbly, up and down. Depends a little bit on what the user wishes. Maybe we should try to implement to levels of resistance: one where visual accuracy still tries to be preserved, and one where some visual distortion is acceptable as long as the document function still holds. This document would be the latter, while at 0.05 is much less noticeable."
+ },
+ "f18": {
+  "verdict": "acceptable"
+ },
+ "f19": {
+  "verdict": "acceptable"
+ },
+ "f20": {
+  "verdict": "not acceptable",
+  "note": "Characters up and down."
+ },
+ "f21": {
+  "verdict": "acceptable",
+  "note": "Some background lines of the chart disappear, but otherwise very acceptable."
+ },
+ "f22": {
+  "verdict": "acceptable"
+ },
+ "f23": {
+  "verdict": "acceptable"
+ },
+ "f24": {
+  "verdict": "acceptable"
+ },
+ "f25": {
+  "verdict": "acceptable"
+ },
+ "f26": {
+  "note": "I can't understand what this file is supposed to be in the first place, so I guess it's acceptable.",
+  "verdict": "acceptable"
+ },
+ "f27": {
+  "verdict": "acceptable"
+ },
+ "f28": {
+  "verdict": "acceptable",
+  "note": "The text in the labels of the chart is a little bit distorted."
+ },
+ "f29": {
+  "verdict": "acceptable"
+ },
+ "f30": {
+  "verdict": "acceptable"
+ },
+ "f02": {
+  "verdict": "acceptable"
+ }
+}

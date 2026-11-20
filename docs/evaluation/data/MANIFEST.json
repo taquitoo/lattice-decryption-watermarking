@@ -14,6 +14,27 @@
    "frozen_at_commit": "4c2be4f",
    "note": "the written-precision results reported in EVALUATION.md (result file written 2026-10-28); frozen later from build/evaluation, not at the run's commit"
   },
+  "X11": {
+   "bytes": 9304111,
+   "sha256": "ba1f611911426bbf4f72e417c115e13c66e5dbe18b4214ea2a710d9419f68a11",
+   "result_written": "2026-11-09",
+   "frozen_at_commit": "ca7f53b",
+   "note": "the X11 run of 2026-11-09 (step snapping anchored) reported in EVALUATION.md; recovered from build/archive/x11-step-snap on 2026-11-19, not frozen at the run's commit"
+  },
+  "X11-wild": {
+   "bytes": 763636,
+   "sha256": "b8d8d90cc552c86807e039b8e814962e245b4c4754cc104675418edefe48164a",
+   "result_written": "2026-11-09",
+   "frozen_at_commit": "ca7f53b",
+   "note": "the X11 run of 2026-11-09 (step snapping anchored) reported in EVALUATION.md; recovered from build/archive/x11-step-snap on 2026-11-19, not frozen at the run's commit"
+  },
+  "X15-measures": {
+   "bytes": 221493,
+   "sha256": "5576f41d89fe63588b941b400d15fb728af09fbd58defa99d2ed4ea552eb4f13",
+   "result_written": "2026-11-15",
+   "frozen_at_commit": "ca7f53b",
+   "note": "X15's measures of 2026-11-15 (maps 1-10, glyph-baseline maps included) from the worktree build/worktrees/perceptual-render; frozen 2026-11-19, not at the run's commit; the raw records (1.7 GB) stay in the worktree"
+  },
   "X16": {
    "bytes": 6845,
    "sha256": "0c57cc7e3d1838df6e28a31fb539fbb113521ef4ba2ea6c04433f5d539426edc",
@@ -62,6 +83,20 @@
    "result_written": "2026-10-22",
    "frozen_at_commit": "4c2be4f",
    "note": "the run of 2026-10-22 reported in EVALUATION.md (per-trace threshold); frozen later from build/evaluation, not at the run's commit"
+  },
+  "exposure": {
+   "bytes": 2681,
+   "sha256": "46392bc3aaad57025e03fe7dcc2b8d6cb29a510ea3a6ddbf243b9d859f4d55ac",
+   "result_written": "2026-10-28",
+   "frozen_at_commit": "ca7f53b",
+   "note": "the exposure study on the corpus (result written 2026-10-28) reported in EVALUATION.md (Exposure); frozen 2026-11-19, not at the run's commit"
+  },
+  "security": {
+   "bytes": 3384,
+   "sha256": "db2fd2414b1287f2815efd3a8054f5a93c2618b4ecb36d1ed1f5f18526fc5742",
+   "result_written": "2026-10-07",
+   "frozen_at_commit": "ca7f53b",
+   "note": "the lattice-estimator run of 2026-10-07 reported in EVALUATION.md (Security estimate); frozen 2026-11-19, not at the run's commit"
   }
  }
 }

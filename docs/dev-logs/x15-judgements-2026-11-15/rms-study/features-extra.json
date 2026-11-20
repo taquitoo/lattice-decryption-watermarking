@@ -1,0 +1,214 @@
+{
+ "features_extra": {
+  "f01": {
+   "chars": 1197,
+   "words": 240,
+   "lines": 50,
+   "font": 9.0,
+   "chars_per_unit": 0.7633928571428571
+  },
+  "f02": {
+   "chars": 1864,
+   "words": 375,
+   "lines": 57,
+   "font": 11.780220985412598,
+   "chars_per_unit": 4.892388451443569
+  },
+  "f03": {
+   "chars": 3158,
+   "words": 713,
+   "lines": 46,
+   "font": 10.979999542236328,
+   "chars_per_unit": 11.546617915904935
+  },
+  "f04": {
+   "chars": 0,
+   "words": 0,
+   "lines": 0,
+   "font": 0,
+   "chars_per_unit": 0.0
+  },
+  "f05": {
+   "chars": 1289,
+   "words": 244,
+   "lines": 51,
+   "font": 9.0,
+   "chars_per_unit": 1.2241215574548907
+  },
+  "f06": {
+   "chars": 2445,
+   "words": 532,
+   "lines": 121,
+   "font": 9.962599754333496,
+   "chars_per_unit": 61.125
+  },
+  "f07": {
+   "chars": 1741,
+   "words": 1086,
+   "lines": 1083,
+   "font": 9.960000038146973,
+   "chars_per_unit": 0.8173708920187793
+  },
+  "f08": {
+   "chars": 696,
+   "words": 203,
+   "lines": 59,
+   "font": 10.0,
+   "chars_per_unit": 2.2745098039215685
+  },
+  "f09": {
+   "chars": 2293,
+   "words": 502,
+   "lines": 19,
+   "font": 7.965210914611816,
+   "chars_per_unit": 71.65625
+  },
+  "f10": {
+   "chars": 542,
+   "words": 155,
+   "lines": 125,
+   "font": 6.0,
+   "chars_per_unit": 3.5194805194805197
+  },
+  "f11": {
+   "chars": 2255,
+   "words": 406,
+   "lines": 112,
+   "font": 9.969457626342773,
+   "chars_per_unit": 4.361702127659575
+  },
+  "f12": {
+   "chars": 1189,
+   "words": 331,
+   "lines": 110,
+   "font": 10.788515090942383,
+   "chars_per_unit": 1.2107942973523422
+  },
+  "f13": {
+   "chars": 1242,
+   "words": 342,
+   "lines": 113,
+   "font": 13.999500274658203,
+   "chars_per_unit": 0.21428571428571427
+  },
+  "f14": {
+   "chars": 5109,
+   "words": 873,
+   "lines": 321,
+   "font": 7.199999809265137,
+   "chars_per_unit": 15.91588785046729
+  },
+  "f15": {
+   "chars": 1820,
+   "words": 383,
+   "lines": 114,
+   "font": 9.962599754333496,
+   "chars_per_unit": 6.476868327402135
+  },
+  "f16": {
+   "chars": 559,
+   "words": 48,
+   "lines": 47,
+   "font": 9.960000038146973,
+   "chars_per_unit": 1.9275862068965517
+  },
+  "f17": {
+   "chars": 1623,
+   "words": 303,
+   "lines": 28,
+   "font": 13.008413314819336,
+   "chars_per_unit": 0.8479623824451411
+  },
+  "f18": {
+   "chars": 598,
+   "words": 71,
+   "lines": 32,
+   "font": 10.909099578857422,
+   "chars_per_unit": 14.585365853658537
+  },
+  "f19": {
+   "chars": 1704,
+   "words": 374,
+   "lines": 81,
+   "font": 11.0,
+   "chars_per_unit": 20.78048780487805
+  },
+  "f20": {
+   "chars": 734,
+   "words": 120,
+   "lines": 35,
+   "font": 10.00589370727539,
+   "chars_per_unit": 0.8146503884572697
+  },
+  "f21": {
+   "chars": 2277,
+   "words": 470,
+   "lines": 116,
+   "font": 5.760700225830078,
+   "chars_per_unit": 3.079107505070994
+  },
+  "f22": {
+   "chars": 1007,
+   "words": 197,
+   "lines": 19,
+   "font": 9.962639808654785,
+   "chars_per_unit": 35.964285714285715
+  },
+  "f23": {
+   "chars": 2763,
+   "words": 406,
+   "lines": 47,
+   "font": 13.0,
+   "chars_per_unit": 35.42307692307692
+  },
+  "f24": {
+   "chars": 3730,
+   "words": 687,
+   "lines": 88,
+   "font": 8.451773643493652,
+   "chars_per_unit": 18.65
+  },
+  "f25": {
+   "chars": 955,
+   "words": 208,
+   "lines": 182,
+   "font": 2.15906023979187,
+   "chars_per_unit": 4.462616822429907
+  },
+  "f26": {
+   "chars": 3920,
+   "words": 1724,
+   "lines": 1724,
+   "font": 9.600000381469727,
+   "chars_per_unit": 0.5686103858427618
+  },
+  "f27": {
+   "chars": 1498,
+   "words": 326,
+   "lines": 70,
+   "font": 10.5,
+   "chars_per_unit": 9.664516129032258
+  },
+  "f28": {
+   "chars": 322,
+   "words": 56,
+   "lines": 6,
+   "font": 10.0,
+   "chars_per_unit": 0.1977886977886978
+  },
+  "f29": {
+   "chars": 2544,
+   "words": 550,
+   "lines": 125,
+   "font": 9.962599754333496,
+   "chars_per_unit": 28.584269662921347
+  },
+  "f30": {
+   "chars": 3270,
+   "words": 541,
+   "lines": 55,
+   "font": 10.0,
+   "chars_per_unit": 58.392857142857146
+  }
+ }
+}
