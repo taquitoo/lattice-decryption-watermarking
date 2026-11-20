@@ -189,6 +189,20 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 - **Evidence, kept for the thesis** (`evaluation/perblock.py`, `docs/dev-logs/per-block-keys-2026-10-28.md`; production parameters, no engine change): K public keys, with block b under key b mod K and one offset per key and user, remove exactly the cross terms between blocks under different keys. The per-trace deviation matches the closed form with f_K (same-key pairs only) to within 0.6% for 2 to 36 blocks and K = 1 to 8, so c\* grows by f_1/f_K: 2.46× for 36 blocks with K = 8. At K = 1 the run also checks f itself up to 36 blocks (f = 2.94).
 - **Alternatives:** per-block keys (above). One public key with K offsets per user: cheaper, but a modified client could reuse one offset. Permuting slots or Galois automorphisms per block: no help, since the same g is read. A smaller gadget base or a larger N: these raise the ceiling at a worse price.
 
+### A29. σ_err = 3.19 for every narrow Gaussian, the trapdoor R included; OpenFHE's own SIGMA ≈ 4.578 stays inside its preimage sampler *(2026-11-20; the user chose this option)*
+- **Decision:** `PKEConfig::sigma` = 3.19 (≈ 8/√(2π), the HE Standard value) is the width of s, e0 (`Setup`), u, e1, e2 (`Encrypt`) and of the MP12 trapdoor R = [r; e] (`TrapdoorGen(..., sigma, ...)`), all through the engine's `m_dgg(config.sigma)`. The offset width stays `OffsetSigma()` = `SPECTRAL_BOUND(N, ℓ − 2, base)`, which OpenFHE computes from its own constant `lbcrypto::SIGMA` = √(ln(2·N_MAX/DG_ERROR)/π) ≈ 4.578 (`lattice/dgsampling.h`, N_MAX = 16384). `UserKeyGen` computes c = (base + 1)·`lbcrypto::SIGMA`, as `GaussSampOffline` does, instead of (base + 1)·3.19.
+- **Why:**
+  - Every security estimate (A22) and the HE Standard tables assume 3.19.
+  - The watermark size does not depend on it: Δ is calibrated against it (A10, σ_w = 0.05 pt). At 4.578, Δ would grow 1.44× and q would need about 58.5 bits for the same no-wrap bound (Eq 14).
+  - σ_g does not depend on it: `GaussSamp`/`GaussSampOffline` compute c = (base + 1)·SIGMA and s = `SPECTRAL_BOUND(n, k, base)` from OpenFHE's SIGMA and ignore the caller's widths; above `KARNEY_THRESHOLD` (300) `ZSampleSigmaP` samples √(s² − c²) with `GenerateIntegerKarney` and discards the `dggLargeSigma` passed in, which always holds here (√(s² − c²) ≈ 2.7e7 at production). So the former c = (base + 1)·3.19 in `UserKeyGen` had no effect; it now matches OpenFHE's so the code says what runs.
+  - The sampler's validity condition gets more margin: `SPECTRAL_BOUND` = 1.8·c·SIGMA·(√(nk) + √(2n) + 4.7) assumes s₁(R) ≈ SIGMA·(√(nk) + √(2n) + 4.7), so with R drawn at 3.19 the margin is 1.8·4.578/3.19 ≈ 2.6× instead of 1.8×.
+  - The measured per-slot covariance defect of the first two offset components (THREAT_MODEL.md, "OpenFHE's key sampler meets its specification"; TODO.md; docs/dev-logs/apriori-multiblock-2026-10-28/) follows R z's share of a slot's variance (about 6% now), which scales with σ_R². A narrower R keeps it at (3.19/4.578)² ≈ 0.49 of what R at 4.578 would give.
+  - The baseline error e_sys (A16) grows with σ_err² and is negligible either way.
+- **Alternatives:**
+  - Draw R at 4.578 (OpenFHE's assumption): no gain, margin 1.8×, the defect about doubles.
+  - Change σ_err globally to 4.578: recalibrating Δ, every store and frozen result invalidated, and the test ring's `kSmallScale` recalibrated.
+  - Tighten s to the real R (σ_g up to 1.43× smaller, q about 0.5 bit smaller): needs an OpenFHE patch, because `GaussSampOffline` computes s internally.
+
 ## B. Python bindings
 
 ### B1. Two Python packages built with scikit-build-core in a uv workspace *(revised 2026-10-02)*

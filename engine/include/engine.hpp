@@ -23,7 +23,7 @@ struct PKEConfig {
   uint32_t numTowers = 1; // Single prime modulus tower
   uint32_t bitSize = 58;  // 58-bit prime modulus
   int64_t base = 1024;    // Gadget decomposition base B
-  double sigma = 3.19;    // Narrow Gaussian standard deviation
+  double sigma = 3.19;    // Width of s, e0, u, e1, e2 and the trapdoor R (A29)
   // Must stay false: GaussSamp always decomposes with non-balanced digits, so a
   // balanced trapdoor yields offsets with <a, g_i> != 0 (huge decryption
   // error).

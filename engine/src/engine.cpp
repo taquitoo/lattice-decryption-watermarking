@@ -115,9 +115,14 @@ UserSecretKey CryptoEngine::UserKeyGen(const PublicKey &pk,
   // 1. Define zero-syndrome target polynomial u = 0
   DCRTPoly uZero(m_ringParams, Format::EVALUATION, true);
 
-  // 2. Setup Gaussian perturbation bound parameters
+  // 2. Setup Gaussian perturbation bound parameters. GaussSamp recomputes c
+  // and s itself from OpenFHE's own SIGMA (~4.578, not our sigma = 3.19), and
+  // samples the perturbation with Karney's method whenever sqrt(s^2 - c^2)
+  // exceeds KARNEY_THRESHOLD (300), which always holds here, so it discards
+  // dggLargeSigma. Computing c with lbcrypto::SIGMA keeps the width we pass
+  // equal to the one it uses (DECISIONS.md A29).
   size_t k_digits = pk.a.GetCols() - 2;
-  double c = (m_config.base + 1) * m_config.sigma;
+  double c = (m_config.base + 1) * lbcrypto::SIGMA;
   double s_bound = OffsetSigma();
   DCRTPoly::DggType dggLargeSigma(std::sqrt(s_bound * s_bound - c * c));
 

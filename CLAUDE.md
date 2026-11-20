@@ -63,6 +63,7 @@ uv run pre-commit run --all-files          # lint/format (only sees files git kn
 
 - **Ring and modulus:** N = 2^15, gadget base b = 2^10, q ≈ 2^58 on a **single 64-bit RNS limb**. Keeping q < 2^64 is a core design goal: no CRT, no multi-limb arithmetic.
 - **Width:** the paper's ℓ = 6 is the number of gadget digits (⌈58/10⌉). OpenFHE's MP12 ring trapdoor adds 2 columns, so `a`, `c0`, `s_i` and `e1` have width 8.
+- **Error width:** σ_err = 3.19 (HE Standard) for s, e0, u, e1, e2 and the trapdoor R; OpenFHE's preimage sampler uses its own SIGMA ≈ 4.578 for c and `SPECTRAL_BOUND` (DECISIONS.md A29).
 - **Watermark size:** σ_w = 0.05 pt, so that 3σ ≤ 0.15 pt (Eq 12), measured on the decoded coordinates. The default Δ = 1.136e14 is calibrated empirically (slot σ at Δ = 1 is 5.67e12 ± 1%); the largest shift over 16,384 slots is about 5σ ≈ 0.25–0.29 pt. Recalibrate with `CalibrateScale` if N, the gadget base or σ changes.
 - **Security (lattice estimator, A22, EVALUATION.md):** encryption and the MP12 trapdoor stay above 128 bits down to N = 4,096 (the binding constraint); the public key down to N = 256; key recovery from published copies down to dimension 2,048 at every rounding, with the attacker's best m ≥ 4n equations (233 bits at 1e-6 pt, only 130 at the 1e-9 pt floor). `evaluation/security_estimate.py` reruns it in the `sagemath/sagemath` image.
 - **No-wrap (Eq 14):** |value| ≤ q/2/Δ − 1 ≈ 1267 pt. A3 (1191 pt) fits; coarse offsets (C3) handle anything larger.
