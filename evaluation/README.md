@@ -45,6 +45,7 @@ Experiments come in three kinds (DECISIONS.md G12):
 - `perceptual.py`, `grid_population.py`: the per-class classifier and renders (the user's per-class judgement, 2026-11-10; G9's budgets) and the class × whole-point shares over every corpus (`build/perceptual-render/`).
 - `shaping_maps.py`: X15, the shaping-map study behind DECISIONS.md C13 (G11; maps 1–10, `--add-maps` resumes after an interrupted run).
 - `rms_study.py`, `rms_study_measures.py`, `rms_study_viewer.html`: the blind RMS visibility study (2026-11-12). They run on import, from the wild corpus and the study's saved answers.
+- `redistill.py`: X17, re-distilled leaks (not in `run.py`; several hours, host only, one process at a time under `X17_MEM_GB`): copies re-saved by nine PDF tools in the `ldw-redistill` image (`docker/redistill.Dockerfile`), traced, their glyph positions correlated with each user's copy, and the identification checks' survival; raw data and `REPORT.md` in `build/evaluation/x17/`.
 - `map_viewer.py`, `map_viewer.html`, `perceptual_viewer.html`: the viewers in which the user judges one X15 map (`--map 9` for the pending check) or the per-class renders.
 - The raw data of X15 and these studies (2026-11-10 to 15) is in the worktree `build/worktrees/perceptual-render/build/`.
 - `structure.py`: the D0 check behind DECISIONS.md C12 (no structure-preserving watermark): two group-coherent variants against the per-value watermark on the robustness harness (`build/evaluation/D0.json`; docs/dev-logs/structure-check-2026-11-09.md). Not an experiment of `run.py`.

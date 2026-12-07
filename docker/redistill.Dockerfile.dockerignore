@@ -1,0 +1,2 @@
+# The re-distiller image copies nothing from the repo (data is mounted at run time)
+*

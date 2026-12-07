@@ -27,6 +27,7 @@ Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ 
   - [X13. Documents of several blocks](#x13-the-a-priori-estimate-on-documents-of-several-blocks): the a-priori threshold estimate with the cross-block factor f, on 1 to 5 blocks.
   - [X15. Perceptual shaping maps](#x15-perceptual-shaping-maps-against-rounding): ten maps of a public scale per value, against rounding a copy to whole points (both domains), on 84 documents; the map of the opt-in feature (C13) and the render checks behind it.
   - [X16. Performance](#x16-performance): the time of every operation, the sizes, and the document pipeline against the same PDF handling without the scheme.
+  - [X17. Re-distilled leaks](#x17-re-distilled-leaks): copies re-saved by nine PDF tools (159 documents): whether they are traced, whether the watermark survives in the glyph positions, and which identification checks survive.
 - **Other measurements:**
   - [Exposure](#exposure-how-predictable-real-layouts-are): how many of a document's values an attacker can predict without any key.
   - [Wild corpus survey](#wild-corpus-survey): sizes, units, decimals and predictability of 2,000 web PDFs by producer family.
@@ -45,7 +46,7 @@ What the project claims about the implementation, where each claim is measured, 
 | 1 | Every recipient decrypts the same payload to a correct, personally watermarked PDF | `test_client.py`, `test_corpus.py` (nine real PDFs; TESTS.md); the wild corpus survey (the Signal walk exact on 1,974 of 2,000 web PDFs) | Holds. Limit: memory on very large content streams |
 | 2 | The watermark has the size Eq 12 asks for (σ_w = 0.05 pt) | `test_production`, `test_statistics` (TESTS.md); PIC.pdf: σ = 0.050 pt (x), 0.052 pt (y), largest shift 0.19 pt | Holds |
 | 3 | The watermark is invisible | The render study and the user's judgements (DECISIONS.md G9) | **Not established by this report.** A methodical study is to be designed (TODO.md, "A methodical visibility study") |
-| 4 | A single leaker is identified | X1 (from M = 64 values), X4 | Holds for leaks that keep the watermark's statistics (see 10) |
+| 4 | A single leaker is identified | X1 (from M = 64 values), X4, X17 | Holds for leaks that keep the watermark's statistics (see 10) and the content streams' structure: **a copy re-saved by a tool that rewrites the streams (cairo, Ghostscript, MuPDF's convert, a print to PDF) is not traced**, although the watermark survives in its glyph positions (X17) |
 | 5 | No innocent user is accused, whatever the leakers do | The per-trace bound (A15); X7 (119,760 innocent scores); no false accusation in any experiment | Holds given the sampler assumption, which has one measured deviation (the introduction above; THREAT_MODEL.md) |
 | 6 | Tracing survives quantization up to δ\* | X2, X4 | Holds with the corrected δ\* (Eq 9 is about 6× too optimistic) |
 | 7 | Averaging coalitions are caught: every member up to c\*/4, half at c\* | X3, X8, X13 | Holds; c\* levels off on long documents (X13) |
@@ -71,6 +72,7 @@ What the project claims about the implementation, where each claim is measured, 
 - **Real web PDFs (wild corpus, 2026-10-27):** the Signal walk returned every value exactly in all 1,974 of 2,000 sampled web PDFs that it could process; 5 were damaged and 5 needed more than 6 GB of memory, the one limitation found. About 12% of web PDFs are too small to trace (mostly scans); 31% of values are written with 0–2 decimals, which a copy (at least 3 at k = 1) cannot match ("Wild corpus survey").
 - **Documents of several blocks (X13, 2026-10-28): the a-priori model needed the cross-block factor.** Every block is decrypted with the same offset, so innocent scores spread by √f more, f = 1 + (B − 1)/18 for B full blocks. Measured at production on 1 to 5 blocks: the per-trace deviation matches the closed form with f to within 0.1% (without f it was 2.8% off at 2 blocks and 10.6% at 5), for clean leaks, 16-member coalitions and noisy leaks; the corrected estimate matches τ to 0.1%; members' spread follows √f too. c\* and c\*/4 shrink by f (18% at 5 blocks) and level off for long documents (DECISIONS.md A28: per-block keys would lift the ceiling, not adopted); δ\* does not move. Accusations were always right: the per-trace threshold had the cross terms.
 - **Perceptual shaping (X15, 2026-11-12 to 15): a larger watermark where the layout hides it survives rounding.** With `map9` (0.15 pt RMS on most coordinates, regular line spacing 0.1, baselines of glyph-positioned lines 0.05) the leaker is caught in every record after every position or operand is rounded to 1 pt on 64 of 84 documents (41 with the plain watermark), keeping 97% of the clean margin, with no clean leaker lost and no false accusation. Uniform 0.2 catches 77 but moves line spacing visibly. Implemented opt-in (C13).
+- **Re-distilled leaks (X17, 2026-11-20): re-saving a copy with an ordinary PDF tool defeats today's tracer, but not the watermark.** Every tool that rewrites the content streams (`pdftocairo`, Ghostscript, `mutool convert`, Firefox's print) leaves 0–2 of 136 traceable documents traced, `mutool clean -s` about half; yet on the glyph positions the leaker correlates at a median of 0.90–1.00 and is the top user on 122–134 documents, innocents at most 0.37. Only outlining the text (Ghostscript `-dNoOutputFonts`, on request) removes every position. No false accusation. Page count with page sizes is the identification check that survives (all but printing); XMP DocumentID survives nothing.
 - **Detectability (X12, 2026-10-28): every copy is recognizable from one file.** qpdf's re-serialization alone flags 100% of copies at 0.8–1.9% false alarms on 1,966 web PDFs; the Signal values alone, with every cosmetic tell fixed, still detect 92% at 1% false alarms (AUC 0.997), from about 30 values on. The values are noise where producers write repeats, grids and zeros; leaving zeros unwatermarked lowers detection only to 83%.
 
 ## X1. Separation as the document grows
@@ -562,6 +564,53 @@ The members' spread carries the same factor: at 5 blocks A14's model was 10% low
 - **Tracing** costs about 15 ms per user and domain on top of reading the leak, so it scales with the store, not the document ("Scale: 5,000 users": 110 s for 5,000 users). Its figures here are from 5 repetitions and spread widely (`latex-article`: 415–846 ms).
 - **Not measured here:** other ring sizes (only N = 2^15 is a parameter set in use), documents of several blocks, and memory (see "Scale" and TODO.md, "Hostile inputs", for the Signal walk's memory).
 
+## X17. Re-distilled leaks
+
+`evaluation/redistill.py` (not in `run.py`; TODO.md, "Re-distilled leaks are not traced", step 1). Run of 2026-11-20, host only, one process at a time under a 3.5 GB memory cap (the 7 GB WSL machine crashed twice with parallel jobs). The question: a leaker who re-saves their copy with an ordinary PDF tool rewrites its content streams. Is the leak still traced, and if not, is the watermark still in it?
+
+- **Leaks.** 159 documents: the 9 corpus PDFs and 150 wild PDFs, a seeded sample of the wild corpus's processable files up to 20 MB. One store at N = 2^15 with 4 users, through the `ldw` CLI. Each document's leaker is chosen by seed, and their copy goes through 9 tools in a pinned Debian 12 image (`docker/redistill.Dockerfile`):
+  - two controls that do not rewrite the streams: `mutool clean` and a plain `qpdf` re-save;
+  - `qpdf --qdf --normalize-content=y`, `mutool clean -s`, `mutool convert -F pdf`, `pdftocairo -pdf`;
+  - Ghostscript `pdfwrite` with its defaults, and with `-dNoOutputFonts`, which turns text into outlines;
+  - Firefox's print to PDF, scripted through pdf.js.
+  - Versions: poppler 22.12.0, Ghostscript 10.00.0, qpdf 11.3.0, MuPDF 1.21.1, Firefox ESR 153.7.0. Chromium was dropped: headless Chromium has no PDF viewer and prints a blank page.
+- **Measured per leak:** `ldw trace` with automatic identification and with `--doc-id` (the document named); the text kept, and whether any page was turned into an image; and the watermark left in the glyph positions. For the last, the leak's glyphs are matched to the original's by page, character and position, and a per-page affine map is removed. The leak's displacement from the original is then correlated (Pearson) with each user's own copy's displacement. This correlation is a measurement prototype, not a tracer with a false-accusation bound. Where a tool re-encoded the characters (41 leaks, 31 of them from `mutool convert`), glyphs are matched by position alone.
+- **Traceable subset.** The tables count the 136 documents whose unmodified copy `ldw trace` traces. The other 23 have too few values or no text. On those small documents the prototype correlation of innocent users also spreads widely (up to 0.92 on 94 glyphs), since all glyphs of a text line share one Signal value.
+
+| tool | traced today (automatic / `--doc-id`) | text kept ≥ 95% | leaker r, median (p10) | best innocent r, median / max | leaker first with r ≥ 0.5 |
+|---|---|---|---|---|---|
+| none (the clean copy) | 136 / 136 | 100% | 1.00 (1.00) | 0.05 / 0.37 | 134/134 |
+| `mutool clean`, `qpdf`, `qpdf` normalize | 136 / 136 | 100% | 1.00 | the same | 134/134 |
+| `mutool clean -s` | **63 / 65** | 99% | 1.00 (1.00) | 0.06 / 0.37 | 134/134 |
+| `mutool convert` | **0 / 0** | 97% | 0.93 (0.60) | 0.05 / 0.29 | 122/125 |
+| `pdftocairo` | **0 / 1** | 92.5% | 0.90 (0.59) | 0.05 / 0.28 | 126/128 |
+| Ghostscript `pdfwrite` | **1 / 2** | 98.5% | 1.00 (0.998) | 0.05 / 0.37 | 127/133 |
+| Ghostscript `-dNoOutputFonts` | **0 / 0** | 0% | – | – | 0 |
+| Firefox print | **0 / 0** | 89% | 0.99 (0.95) | 0.05 / 0.34 | 124/124 |
+
+- **Every tool that rewrites the streams defeats today's tracer.** The only partial exception is `mutool clean -s`, which traces about half the time. Naming the document with `--doc-id` barely helps, because the leak's values no longer line up with the stored slots: the leak's value count over the stored count has a median of 0.96 (cairo) to 1.13 (Ghostscript), and 75 of the 159 `clean -s` leaks differ.
+- **The watermark is still in the glyph positions.** On every tool that keeps the text, the leaker has the highest correlation, at r ≥ 0.5, on 122–134 documents. Innocent users sit at 0.05 at the median and never above 0.37. `pdftocairo` is the noisiest: it rewrites positions with about 0.1 pt RMS of error, more than the watermark. Fable's figures on `latex-article` are reproduced (`clean -s` 1.00, `pdftocairo` 0.60). Tracing from positions (step 3) is therefore worth building.
+- **No default tool rasterized or outlined the text.** No page gained a page-covering image. Text is turned into outlines only when asked for (`-dNoOutputFonts`), and then on every document. That leaves no text position to read; the watermark may survive in the outlines' path coordinates, which nothing measures. The text that `pdftocairo` and Firefox lose is the invisible OCR layer of scanned pages (6 and 7 documents), which carries its watermark away with it.
+- **No false accusation** in any trace. Where the structure collapsed, D5's structure hash matched an *unrelated* stored document 16 times (15 outlined leaks, 1 `clean -s`). In each case that was a tiny document whose few Signal values happened to have the same shape. The trace against it accused nobody.
+- **Memory.** On outlined leaks of large documents, main's `ldw trace` ran out of memory at the 3.5 GB cap 8 times. Outlining multiplies the operators, e.g. 45,440 → 8.4 million on `reportlab-integer`, and the trace kept every parsed instruction. Since then the branch `feature/redistilled-identification` streams the document: 152 MB on that leak (TODO.md, "Memory of tracing foreign leaks"). Even on unmodified copies the trace's peak was 2.1 GB on one wild document with 145,000 values. The estimate in "Scale: 5,000 users" does not cover large content streams.
+
+**Which cheap identification checks survive** (on all 159; survived / documents where the value exists):
+
+| tool | D5 structure hash | page count | page sizes (0.01 pt) | Info Title | XMP DocumentID | Producer changed |
+|---|---|---|---|---|---|---|
+| `mutool clean`, `qpdf`, `qpdf` normalize | 159/159 | 159 | 159 | 84/84 | 75/75 | 0 |
+| `mutool clean -s` | 81/159 | 159 | 159 | 84/84 | 75/75 | 0 |
+| `mutool convert` | 1/150 | 150/150 | 150/150 | 0/79 | 0/70 | 143/150 |
+| `pdftocairo` | 3/159 | 159 | 159 | 0/84 | 0/75 | 158/159 |
+| Ghostscript `pdfwrite` | 1/159 | 158/159 | 156/159 | 83/84 | 0/75 | 158/159 |
+| Ghostscript `-dNoOutputFonts` | 0/158 | 158 | 158 | 84/84 | 0/75 | 157/158 |
+| Firefox print | 0/156 | 155/156 | **60/156** | 0/83 | 0/73 | 156/156 |
+
+- **Page count and page sizes** survive everything except printing, which re-paginates onto Letter paper. Together they single out the document on their own in 55% of the 159 and never leave more than 10 candidates. Page count alone is unique for only 19%. The sample is stratified across producers, so a real broadcaster with recurring templates would see more collisions.
+- **Info Title** is missing from 47% of documents and survives only Ghostscript, whose leaks the layout fingerprint already identifies. **XMP DocumentID** survives no rewriting tool: it is gone exactly when it would be needed. Neither adds value, so the metadata hint stays unimplemented (TODO.md, the user's rule of 2026-11-20).
+- **A changed Producer** reliably marks a re-distilled file.
+- The raw data, the leaks and `REPORT.md` are in `build/evaluation/x17/`. The leaks are derived from wild PDFs, so they are never committed (F13). The leak set is reused to compare the identification methods (D16, D17) on the branch.
+
 ## Exposure: how predictable real layouts are
 
 `evaluation/exposure.py` (2026-10-12; no keys, no engine) measures, for each corpus document, how many Signal values an attacker could predict without any key, and so restore by snapping a copy (TODO.md, "Resist rounding to round originals without visible cost"). It also measures how many decimals the producer wrote against what the client writes after decryption (TODO.md, "The protection is still detectable from the content streams").
@@ -674,6 +723,7 @@ uv run python evaluation/run.py --only X11  # blind snapping on the corpus and P
 uv run python evaluation/run.py --only X13  # the a-priori estimate on 1 to 5 blocks, ~1 h
 uv run python evaluation/run.py --only X16  # performance, ~10 min, on a quiet machine
 uv run python evaluation/snapping.py --wild --subset build/wild-corpus/standard-subset.json  # X11 on the wild subset, ~40 min
+X17_MEM_GB=3.5 uv run python evaluation/redistill.py all --jobs 1   # X17, re-distilled leaks: several hours, the ldw-redistill image (docker/redistill.Dockerfile); measure-anychar adds the position-only matches
 uv run python evaluation/scale.py     # manual: 5,000 users, ~10 GB of keys, deleted afterwards
 uv run python evaluation/figures.py   # regenerates docs/evaluation/*.png
 # security estimate (SageMath in Docker; see evaluation/security_estimate.py)

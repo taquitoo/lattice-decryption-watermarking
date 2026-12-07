@@ -427,6 +427,7 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 ### E1. Digital leak only (for now)
 - **Decision:** The tracer receives the leaked PDF file and re-extracts the Signal with the same traversal (C6).
 - **Why:** Matches §6's model directly; print-and-scan needs coordinate estimation from images, a separate research problem.
+- **The boundary, in three levels** (measured by EVALUATION.md X17, 2026-11-20): (1) *same structure* (the copy itself, a plain re-save, `qpdf`, `mutool clean`, about half of `mutool clean -s`): traced; (2) *same positions, rewritten streams* (`pdftocairo`, Ghostscript `pdfwrite`, `mutool convert`, a print to PDF): the watermark is present in the glyph positions but not read, since the traversal's slot k no longer is the original's slot k (TODO.md, "Re-distilled leaks are not traced", step 3); (3) *no positions* (text turned into outlines, re-typeset, printed and scanned): no watermark read, the outline case possibly keeping it in path coordinates.
 - **Alternatives (later, `TODO.md`):** Estimating positions from rendered or scanned pages.
 
 ### E3. Score a leak in two domains: absolute positions and PDF operands *(implementer's choice, 2026-10-07; kept by the user, under further review)*
