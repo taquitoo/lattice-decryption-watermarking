@@ -99,6 +99,22 @@ def test_each_pdf_matches_the_manifest(name):
         assert value == entry[key], key
 
 
+@pytest.mark.parametrize("name", _tiered(list(DOCUMENTS)))
+def test_the_read_only_walk_reads_what_the_full_walk_does(name):
+    """signal.read walks each content stream in place and keeps only the
+    slots (memory bounded by the largest stream, not the document): its
+    fingerprint, positions and chains equal those of the full walk that
+    split and signal_values use, value for value."""
+    data = _pdf(name)
+    layout = signal.read(data)
+    values = signal.signal_values(data)
+    assert layout.positions == [v.point for v in values]
+    assert layout.chains == [v.prev for v in values]
+    assert (
+        layout.fingerprint == signal.fingerprint(data) == DOCUMENTS[name]["fingerprint"]
+    )
+
+
 @pytest.mark.parametrize("name", _tiered(WATERMARKED))
 def test_split_and_inject_restore_the_syntax(name):
     data = _pdf(name)

@@ -4,6 +4,7 @@ like production, as in the C++ tests) and builders for synthetic PDFs."""
 from __future__ import annotations
 
 import io
+import random
 
 import pikepdf
 import pymupdf
@@ -68,12 +69,15 @@ def make_pdf(
     return out.getvalue()
 
 
-def text_document(pages: int = 12, lines: int = 50) -> bytes:
+def text_document(
+    pages: int = 12, lines: int = 50, origin: tuple[int, int] = (72, 740)
+) -> bytes:
     """A multi-page text document with plain and scaled text spaces: each line
-    contributes two Signal values, M = 2 * pages * (lines + 1)."""
+    contributes two Signal values, M = 2 * pages * (lines + 1). `origin` is
+    where each page's text block starts."""
     content = []
     for p in range(pages):
-        ops = [b"BT /F1 10 Tf 72 740 Td"]
+        ops = [b"BT /F1 10 Tf %d %d Td" % origin]
         for i in range(lines - 1):
             ops.append(b"(Page %d line %d of the test document) Tj 0 -13 Td" % (p, i))
         ops.append(b"(last line) Tj ET")
@@ -105,6 +109,14 @@ def store(tmp_path_factory) -> Store:
 def document() -> bytes:
     """The standard test document (integer coordinates, 1,224 Signal values)."""
     return text_document()
+
+
+@pytest.fixture(scope="module")
+def sibling_pdf() -> bytes:
+    """The standard test document with each page's text block moved by 5 pt
+    in x and y: the same structure and Signal count, and all but its 24
+    scaled-text values 5 pt from the standard document's."""
+    return text_document(origin=(77, 745))
 
 
 @pytest.fixture(scope="module")
@@ -240,4 +252,87 @@ def uncompressed(pdf_bytes: bytes) -> bytes:
             stream_decode_level=pikepdf.StreamDecodeLevel.all,
             object_stream_mode=pikepdf.ObjectStreamMode.disable,
         )
+        return out.getvalue()
+
+
+def redistill(pdf_bytes: bytes) -> bytes:
+    """A re-distilled copy as MuPDF writes it (`mutool clean -s`, garbage
+    collected): content streams rewritten, so the Signal traversal (D5) no
+    longer matches, while every page and position stays."""
+    with pymupdf.open(stream=pdf_bytes) as doc:
+        return doc.tobytes(clean=True, garbage=3)
+
+
+def retypeset(pdf_bytes: bytes, seed: int = 0) -> bytes:
+    """A foreign copy of the same pages: every glyph that PyMuPDF finds is
+    drawn alone at its absolute origin (BT, Tm, one-character Tj), the
+    glyphs of each page in a seeded random order, by pikepdf, without the
+    original's structure or metadata."""
+    rng = random.Random(seed)
+    out = pikepdf.new()
+    font = out.make_indirect(
+        pikepdf.Dictionary(
+            Type=pikepdf.Name.Font,
+            Subtype=pikepdf.Name.Type1,
+            BaseFont=pikepdf.Name.Helvetica,
+        )
+    )
+    with pymupdf.open(stream=pdf_bytes) as doc:
+        for page in doc:
+            height = page.rect.height
+            glyphs = []
+            for block in page.get_text("rawdict")["blocks"]:
+                for line in block.get("lines", []):
+                    for span in line["spans"]:
+                        for ch in span["chars"]:
+                            if ch["c"].strip() and ch["c"].isascii():
+                                x, y = ch["origin"]
+                                glyphs.append((x, height - y, ch["c"], span["size"]))
+            rng.shuffle(glyphs)
+            ops = []
+            for x, y, c, size in glyphs:
+                text = c.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+                ops.append(
+                    f"BT /F1 {size:g} Tf 1 0 0 1 {x:.3f} {y:.3f} Tm ({text}) Tj ET"
+                )
+            out.pages.append(
+                pikepdf.Page(
+                    pikepdf.Dictionary(
+                        Type=pikepdf.Name.Page,
+                        MediaBox=[0, 0, page.rect.width, height],
+                        Resources=pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=font)),
+                        Contents=out.make_stream("\n".join(ops).encode()),
+                    )
+                )
+            )
+    data = io.BytesIO()
+    out.save(data)
+    return data.getvalue()
+
+
+def stand_in_copy(pdf_bytes: bytes, seed: int = 0, sigma: float = 0.05) -> bytes:
+    """The PDF with a seeded stand-in watermark: every Signal value moved by
+    N(0, sigma^2) pt, as a decrypted copy's are (no store needed)."""
+    rng = random.Random(seed)
+    return signal.rewrite_signal(
+        pdf_bytes, lambda v: v.value + rng.gauss(0, sigma) / v.k
+    )
+
+
+def delete_page(pdf_bytes: bytes, index: int) -> bytes:
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        del pdf.pages[index]
+        out = io.BytesIO()
+        pdf.save(out)
+        return out.getvalue()
+
+
+def append_pages(pdf_bytes: bytes, other: bytes) -> bytes:
+    """The PDF with every page of `other` appended."""
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf, pikepdf.open(
+        io.BytesIO(other)
+    ) as extra:
+        pdf.pages.extend(extra.pages)
+        out = io.BytesIO()
+        pdf.save(out)
         return out.getvalue()

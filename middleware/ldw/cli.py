@@ -127,31 +127,100 @@ _UNTRACEABLE = (
 )
 
 
+_STAGE = {
+    "doc-id": "Named with --doc-id",
+    "structure": "Identified by its structure (the exact match of its content "
+    "streams)",
+    "values": "Identified by its values (its structure changed)",
+}
+_METHOD = {
+    "layout": "Identified by its layout (page sizes and text positions)",
+    "render": "Identified by its rendered pages",
+}
+
+
+def _document(store: Store, doc_id: str) -> str:
+    name = store.documents().get(doc_id, {}).get("name")
+    return f"{doc_id} ({name})" if name else doc_id
+
+
+def _identified(store: Store, ident, traced: str | None) -> None:
+    """The identification lines: how the accusing trace's document was
+    identified, or, without an accusation, the document the opt-in method
+    names and whether the copy's structure was rewritten (not traceable
+    yet)."""
+    if ident is None:
+        return
+    doc = ident.document
+    how = "layout" if ident.method == "layout" else "rendered pages"
+    if ident.small_match and ident.stage is None:
+        print(
+            f"Its structure matches {', '.join(ident.small_match)}, but with "
+            f"fewer than {ident.min_values:.0f} layout values (the tracing "
+            "floor) a structure match does not identify a document."
+        )
+
+    def score(d: str) -> str:
+        return f"score {ident.scores[d]:.2f}"
+
+    if ident.stage is not None:
+        named = f" as {_document(store, doc)}" if traced is None else ""
+        print(f"{_STAGE[ident.stage]}{named}.")
+    elif doc is not None and doc in ident.restructured:
+        print(
+            f"{_METHOD[ident.method]} as {_document(store, doc)} "
+            f"({score(doc)}), but the copy's structure differs from the stored "
+            "one (re-distilled: its content streams rewritten, e.g. by printing "
+            "to PDF; or pages deleted or added): its layout values no longer "
+            "line up with the stored ones, and tracing such copies is not "
+            "implemented yet."
+        )
+    elif doc is not None:
+        print(f"Its {how} is closest to {_document(store, doc)} ({score(doc)}).")
+    rest = [d for d in ident.plausible if d != doc][:5]
+    if rest and doc is not None and doc in ident.restructured:
+        listed = ", ".join(f"{d} ({ident.scores[d]:.2f})" for d in rest)
+        print(f"Other documents with a similar {how}: {listed}.")
+
+
 def _trace(args) -> None:
+    store = Store(args.store)
     result = trace_document(
-        Store(args.store),
+        store,
         Path(args.pdf).read_bytes(),
         doc_id=args.doc_id,
         epsilon=args.epsilon,
+        method=args.identify,
     )
     bound = f"P[any innocent user accused] <= {args.epsilon}, whatever the leakers did"
     if isinstance(result, NoAccusation):
+        if not result.results:
+            _identified(store, result.identification, None)
+            print("No user accused.")
+            return
         print(
-            f"The file's structure matches {len(result.candidates)} stored "
-            f"documents ({', '.join(result.candidates)}); traced against each."
+            f"The file matches {len(result.candidates)} stored documents by "
+            f"its number of layout values ({', '.join(result.candidates)}); "
+            "traced against each."
         )
+        _identified(store, result.identification, None)
         print(bound)
         print("No user accused.")
         if all(r.untraceable for r in result.results.values()):
             print(_UNTRACEABLE)
         return
-    print(f"Document {result.doc_id}, {result.coordinates} layout values")
+    print(
+        f"Document {_document(store, result.doc_id)}, {result.coordinates} layout values"
+    )
+    _identified(store, result.identification, result.doc_id)
     if result.shaping is not None:
         print(f"(shaped with the {result.shaping} map; scores weighted by its scales)")
     if len(result.candidates) > 1:
         print(
-            f"(the structure matches {len(result.candidates)} stored documents; "
-            "this is the one whose records produce an accusation)"
+            f"(the file matches {len(result.candidates)} stored documents by its "
+            "number of layout values; each is traced at epsilon / "
+            f"{len(result.candidates)}, closest values first, and this is the "
+            "first whose trace produces an accusation)"
         )
     print(bound)
     if result.operand_scores is None:
@@ -246,7 +315,23 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("trace", help="find the user(s) behind a leaked PDF")
     p.add_argument("store")
     p.add_argument("pdf")
-    p.add_argument("--doc-id", help="stored document id (default: detect)")
+    p.add_argument(
+        "--doc-id",
+        metavar="DOC",
+        help="the stored document the file is a copy of: its id, a unique id "
+        "prefix or its stored name (default: identify it)",
+    )
+    p.add_argument(
+        "--identify",
+        choices=("layout", "render"),
+        default=None,
+        help="when no trace accuses, name the probable document by its page "
+        "sizes and text positions (layout) or by perceptual hashes of its "
+        "rendered pages (render), e.g. for a re-distilled copy that no stored "
+        "document can be traced against. It never changes what is traced: "
+        "every stored document with the copy's number of layout values, "
+        "closest values first, until one accuses. Default: none",
+    )
     p.add_argument(
         "--epsilon",
         type=float,

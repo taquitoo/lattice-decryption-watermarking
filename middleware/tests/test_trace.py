@@ -1,6 +1,7 @@
 """Tracing a leaked PDF (paper §6; DECISIONS.md A15, D5, E3)."""
 
 import json
+import math
 import random
 import statistics
 
@@ -9,8 +10,13 @@ import pytest
 from conftest import (
     SMALL_CONFIG,
     USERS,
+    append_pages,
+    delete_page,
     insert_noop,
+    make_pdf,
+    redistill,
     resave_stripped,
+    retypeset,
     round_operands,
     text_document,
 )
@@ -25,14 +31,17 @@ from stat_bounds import (
 )
 
 from ldw import (
+    Identification,
     NoAccusation,
     Payload,
     Store,
     decrypt_document,
     encrypt_document,
     signal,
+    identify,
     trace_document,
 )
+from ldw.trace import min_structure_values, rank_candidates
 
 
 # Every check that "only the leaker is accused" passes epsilon = CHECK_FAILURE:
@@ -163,13 +172,19 @@ def test_no_accusation_lists_the_candidates_tried(twice):
     assert named.candidates == [doc_id] and named.accused == []
 
 
-def test_stored_documents_need_a_current_fingerprint(tmp_path, document):
+def test_documents_without_a_current_fingerprint_are_traced_as_candidates(
+    tmp_path, document
+):
+    """A document stored without a structural fingerprint (D5), or with one
+    of another format, is no error (D16): it is still a candidate, and the
+    accusing trace is labelled "values", with or without the opt-in layout
+    method, and without a layout fingerprint either."""
     s = Store.create(tmp_path / "s", SMALL_CONFIG)
     s.add_user("alice")
     payload = encrypt_document(s, document, "doc.pdf")
     copy = decrypt_document(payload, s.credentials()["alice"])
-    meta_path = s.path / "documents" / payload.doc_id.hex / "meta.json"
-    meta = json.loads(meta_path.read_text())
+    d = s.path / "documents" / payload.doc_id.hex
+    meta = json.loads((d / "meta.json").read_text())
     assert meta["fingerprint"] == {
         "format": signal.FINGERPRINT_FORMAT,
         "shape": signal.fingerprint(document),
@@ -178,9 +193,22 @@ def test_stored_documents_need_a_current_fingerprint(tmp_path, document):
         changed = {k: v for k, v in meta.items() if k != "fingerprint"}
         if broken is not None:
             changed["fingerprint"] = broken
-        meta_path.write_text(json.dumps(changed))
-        with pytest.raises(ValueError, match="re-encrypt"):
-            trace_document(s, copy)
+        (d / "meta.json").write_text(json.dumps(changed))
+        # One candidate: traced at all of epsilon; an innocent user would be
+        # accused with probability at most CHECK_FAILURE per call (F9)
+        result = trace_document(s, copy, epsilon=CHECK_FAILURE)
+        assert result.accused == ["alice"]
+        assert result.identification.stage == "values"
+        assert result.identification.scores == {}
+        result = trace_document(s, copy, epsilon=CHECK_FAILURE, method="layout")
+        assert result.accused == ["alice"]
+        assert result.identification.stage == "values"
+    for method in ("layout", "render"):
+        (d / f"{method}.json").unlink()
+    result = trace_document(s, copy, epsilon=CHECK_FAILURE, method="layout")
+    assert result.accused == ["alice"]
+    assert result.identification.stage == "values"
+    assert result.identification.scores == {}
 
 
 def test_rounding_to_the_original_grid_erases_the_watermark(store, payload, copies):
@@ -326,10 +354,13 @@ def test_an_unwatermarked_layout_fails_against_every_candidate(twice, document):
         trace_document(s, document)
 
 
-def test_accusations_against_several_documents_need_a_document_id(twice):
+def test_accusations_against_several_documents_stop_at_the_first(twice):
     """A leak carrying alice's watermark of the first encryption and bob's of
-    the second accuses in both candidate traces: the tracer cannot choose and
-    asks for the document id, which then traces each alone."""
+    the second would accuse in both candidate traces: the first in the
+    order (equal differences, so the lower id) is returned and the other is
+    not traced (D16: an accusation through either is valid at epsilon / 2;
+    stopping only lowers the union bound's sum); the document id traces each
+    alone."""
     s, docs = twice
     (first, copies1), (second, copies2) = docs
     _, original, manifest = s.document(first)
@@ -337,8 +368,12 @@ def test_accusations_against_several_documents_need_a_document_id(twice):
     bob = signal.extract(copies2["bob"], manifest)
     both = [a + b - o for a, b, o in zip(alice, bob, original)]
     leak = signal.inject(copies1["alice"], manifest, both)
-    with pytest.raises(ValueError, match="against 2 stored documents"):
-        trace_document(s, leak)
+    # The leakers score about 1, far above the thresholds; an innocent user
+    # is accused with probability at most epsilon = CHECK_FAILURE (F9)
+    result = trace_document(s, leak, epsilon=CHECK_FAILURE)
+    expected = {first: ["alice"], second: ["bob"]}
+    assert result.identification.traced == [min(first, second)]
+    assert result.accused == expected[min(first, second)]
     assert trace_document(s, leak, doc_id=first, epsilon=CHECK_FAILURE).accused == [
         "alice"
     ]
@@ -485,3 +520,471 @@ def test_epsilon_outside_the_unit_interval_is_rejected(store, copies, epsilon):
     engine as 0.75 per domain and accuse innocent users (fixed in c031353)."""
     with pytest.raises(ValueError, match=r"epsilon must be in \(0, 1\).*innocent user"):
         trace_document(store, copies["bob"], epsilon=epsilon)
+
+
+# Identification (D16, D17): which stored document a leak is
+
+
+@pytest.fixture(scope="module")
+def several(tmp_path_factory):
+    """A store with three documents: "a.pdf" (3 pages of 40 lines), "b.pdf"
+    (its template with 30 lines, another Signal count) and "c.pdf" (no text,
+    123 cm translations: the same count as a.pdf, another layout), and
+    alice's and bob's copies of a.pdf."""
+    s = Store.create(tmp_path_factory.mktemp("several") / "s", SMALL_CONFIG)
+    for user in ("alice", "bob"):
+        s.add_user(user)
+    a = text_document(pages=3, lines=40)
+    flat = make_pdf(
+        [b" ".join(b"q 1 0 0 1 %d %d cm Q" % (i, 2 * i) for i in range(123))]
+    )
+    assert signal.count(flat) == signal.count(a)
+    ids = {}
+    for name, pdf in (
+        ("a.pdf", a),
+        ("b.pdf", text_document(pages=3, lines=30)),
+        ("c.pdf", flat),
+    ):
+        ids[name] = encrypt_document(s, pdf, name)
+    blob = ids["a.pdf"].to_bytes()
+    copies = {
+        u: decrypt_document(Payload.from_bytes(blob), c)
+        for u, c in s.credentials().items()
+    }
+    return s, {n: p.doc_id.hex for n, p in ids.items()}, copies
+
+
+def test_a_copy_is_identified_by_its_structure(several):
+    """c.pdf has the leak's Signal count but another structural
+    fingerprint: it stays a candidate (D16, no exclusion), so a.pdf and
+    c.pdf share epsilon; a.pdf, whose structure matches, is traced first
+    and accuses, with the threshold of a trace named by --doc-id at
+    epsilon / 2."""
+    s, ids, copies = several
+    # Fails only if an innocent user is accused: at most epsilon (A15, F9)
+    result = trace_document(s, copies["bob"], epsilon=CHECK_FAILURE)
+    assert result.accused == ["bob"] and result.doc_id == ids["a.pdf"]
+    assert result.candidates == sorted([ids["a.pdf"], ids["c.pdf"]])
+    assert result.epsilon == CHECK_FAILURE
+    ident = result.identification
+    assert isinstance(ident, Identification)
+    assert (ident.stage, ident.document) == ("structure", ids["a.pdf"])
+    assert ident.traced == [ids["a.pdf"]] and ident.scores == {}
+    alone = trace_document(
+        s, copies["bob"], doc_id=ids["a.pdf"], epsilon=CHECK_FAILURE / 2
+    )
+    assert result.threshold == pytest.approx(alone.threshold, rel=1e-12)
+
+
+@pytest.mark.parametrize("method", ["layout", "render"])
+@pytest.mark.parametrize(
+    "make",
+    [
+        redistill,
+        lambda pdf: retypeset(pdf, seed=2),
+        lambda pdf: redistill(resave_stripped(pdf)),
+    ],
+    ids=["redistilled", "retypeset", "stripped-redistilled"],
+)
+def test_a_redistilled_leak_is_identified_not_traced(several, method, make):
+    """A re-distilled copy (content streams rewritten, also with its
+    metadata stripped) has another structure and count, so no document can
+    be traced; with the opt-in method, its layout (or rendered pages)
+    names a.pdf, and the result says so instead of "no stored document
+    matches"."""
+    s, ids, copies = several
+    leak = make(copies["alice"])
+    result = trace_document(s, leak, method=method)
+    assert isinstance(result, NoAccusation) and result.results == {}
+    ident = result.identification
+    assert (ident.stage, ident.document) == (None, ids["a.pdf"])
+    assert ident.restructured[0] == ids["a.pdf"] and ident.traced == []
+    assert ident.scores[ids["a.pdf"]] >= 0.95
+    assert ident.scores[ids["c.pdf"]] < identify.PLAUSIBLE
+
+
+def test_by_default_a_redistilled_leak_is_rejected_with_a_hint(several, monkeypatch):
+    """The default chain (no ranking method, D16) computes no leak
+    fingerprint: a re-distilled copy matches nothing, and the error says it
+    may have been re-distilled and suggests --identify layout."""
+    s, _, copies = several
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("the default chain computed a leak fingerprint")
+
+    monkeypatch.setattr(identify, "fingerprint", never)
+    with pytest.raises(ValueError, match="no stored document matches") as e:
+        trace_document(s, redistill(copies["alice"]))
+    assert "re-distilled" in str(e.value) and "--identify layout" in str(e.value)
+
+
+def test_a_structure_match_below_the_tracing_floor_identifies_nothing(tmp_path):
+    """D5: a leak with fewer Signal values than M_min = (1 + 1/l) 2 ln(n /
+    epsilon) gives a structure match no weight: the matched document is
+    traced first among the candidates, the same-count document with another
+    structure is not excluded (both share epsilon), no stage claims the
+    document, and the traces are reported untraceable."""
+    s = Store.create(tmp_path / "s", SMALL_CONFIG)
+    s.add_user("alice")
+    s.add_user("bob")
+    tiny = make_pdf([b"BT /F1 12 Tf 50 700 Td (a) Tj 0 -14 Td (b) Tj ET"])
+    other = make_pdf([b"q 1 0 0 1 10 20 cm Q q 1 0 0 1 30 40 cm Q"])
+    assert signal.count(tiny) == signal.count(other) == 4
+    payload = encrypt_document(s, tiny, "tiny.pdf")
+    doc = payload.doc_id.hex
+    unrelated = encrypt_document(s, other, "other.pdf").doc_id.hex
+    copy = decrypt_document(payload, s.credentials()["alice"])
+    floor = min_structure_values(s, 2, CHECK_FAILURE)
+    width = s.engine.width
+    assert floor == pytest.approx(
+        (1 + 1 / width) * 2 * math.log(2 / CHECK_FAILURE), rel=1e-12
+    )
+    assert 4 < floor
+    # Fails only if an innocent user is accused: at most CHECK_FAILURE (F9)
+    result = trace_document(s, copy, epsilon=CHECK_FAILURE)
+    assert isinstance(result, NoAccusation)
+    assert result.candidates == sorted([doc, unrelated])
+    ident = result.identification
+    assert ident.small_match == [doc] and ident.min_values == floor
+    assert ident.stage is None and ident.document is None
+    assert ident.traced[0] == doc
+    # The matched document's trace: too few values for any accusation
+    assert result.results[doc].untraceable
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda pdf: delete_page(pdf, 2),
+        lambda pdf: append_pages(
+            pdf, make_pdf([b"BT /F1 20 Tf 50 50 Td (extra) Tj ET"])
+        ),
+    ],
+    ids=["deleted", "added"],
+)
+def test_a_leak_with_a_page_deleted_or_added_is_identified(several, make):
+    s, ids, copies = several
+    result = trace_document(s, make(copies["alice"]), method="layout")
+    assert isinstance(result, NoAccusation) and result.results == {}
+    assert result.identification.document == ids["a.pdf"]
+    assert result.identification.restructured[0] == ids["a.pdf"]
+
+
+def test_a_removed_structural_fingerprint_only_fails_to_help(tmp_path):
+    """No check is a filter (D16). The same PDF is encrypted twice (doc,
+    other) beside c.pdf (the same count, another structure): all three are
+    candidates, each at epsilon / 3. With other's stored structural
+    fingerprint removed, alice's copy of other ties with doc on the
+    difference and loses the structure tie-break, so doc is traced first
+    (no accusation), then other, which accuses, labelled "values"; the same
+    with the opt-in layout method, and with other's layout and render
+    fingerprints removed as well."""
+    s = Store.create(tmp_path / "s", SMALL_CONFIG)
+    s.add_user("alice")
+    s.add_user("bob")
+    a = text_document(pages=3, lines=40)
+    doc = encrypt_document(s, a, "a.pdf").doc_id.hex
+    flat = encrypt_document(
+        s,
+        make_pdf([b" ".join(b"q 1 0 0 1 %d %d cm Q" % (i, 2 * i) for i in range(123))]),
+        "c.pdf",
+    ).doc_id.hex
+    payload = encrypt_document(s, a, "a2.pdf")
+    copy = decrypt_document(payload, s.credentials()["alice"])
+    other = payload.doc_id.hex
+    assert s.signal_counts()[flat] == s.signal_counts()[other]
+    d = s.path / "documents" / other
+    meta = json.loads((d / "meta.json").read_text())
+    del meta["fingerprint"]
+    (d / "meta.json").write_text(json.dumps(meta))
+    # Each call fails only if an innocent user is accused in one of its
+    # traces: at most epsilon = CHECK_FAILURE over all of them (F9)
+    for method in (None, "layout", "drop"):
+        if method == "drop":
+            for kind in ("layout", "render"):
+                (d / f"{kind}.json").unlink()
+            method = "layout"
+        result = trace_document(s, copy, epsilon=CHECK_FAILURE, method=method)
+        assert result.doc_id == other and result.accused == ["alice"]
+        assert result.candidates == sorted([doc, other, flat])
+        assert result.identification.stage == "values"
+        assert result.identification.traced == [doc, other]
+
+
+def test_a_structure_collision_never_drops_the_real_document(several, monkeypatch):
+    """D16 (fix (a), 2026-12-07): a document with the leak's Signal count is
+    a candidate whatever its structural fingerprint. Here c.pdf's stored
+    fingerprint is made to equal the leak's and a.pdf's to differ (a leak
+    whose structure changed while its values still line up: X17 has four);
+    a.pdf, the real document, is still traced and accuses."""
+    s, ids, copies = several
+    leak = copies["alice"]
+    fake = {ids["c.pdf"]: signal.read(leak).fingerprint, ids["a.pdf"]: "0" * 64}
+    monkeypatch.setattr(s, "fingerprints", lambda: fake)
+    # At most epsilon = CHECK_FAILURE over its traces (F9)
+    result = trace_document(s, leak, epsilon=CHECK_FAILURE)
+    assert ids["a.pdf"] in result.candidates
+    assert result.doc_id == ids["a.pdf"] and result.accused == ["alice"]
+
+
+@pytest.fixture(scope="module")
+def siblings(tmp_path_factory, document, sibling_pdf):
+    """A store with three same-structure, same-count documents (D16's
+    ordering): the standard document, sibling_pdf (text moved by 5 pt) and a
+    third with its text moved by 10 pt, in that order, and alice's and
+    bob's copies of each."""
+    s = Store.create(tmp_path_factory.mktemp("siblings") / "s", SMALL_CONFIG)
+    for user in ("alice", "bob"):
+        s.add_user(user)
+    third = text_document(origin=(82, 750))
+    docs = []
+    for name, pdf in (("a.pdf", document), ("b.pdf", sibling_pdf), ("c.pdf", third)):
+        payload = encrypt_document(s, pdf, name)
+        blob = payload.to_bytes()
+        copies = {
+            u: decrypt_document(Payload.from_bytes(blob), c)
+            for u, c in s.credentials().items()
+        }
+        docs.append((payload.doc_id.hex, copies))
+    return s, docs
+
+
+def test_rank_candidates_puts_the_leaked_document_first(siblings):
+    """The ranking keys (no user key): the number of values agreeing within
+    AGREE_PT, then the median |leak - original|. The leaked document's own
+    original agrees on every value (the watermark is under 0.3 pt, C7's
+    rounding under 0.0005 pt) at a median of about 0.67 sigma_w (bound 0.3
+    pt, 6 sigma_w); its 5 pt sibling agrees only on its 24 scaled-text
+    values, which the two share."""
+    s, docs = siblings
+    (a, _), (b, copies), _ = docs
+    layout = signal.read(copies["alice"])
+    ranked = rank_candidates(s, layout, [a, b])
+    assert [d for d, _, _ in ranked] == [b, a]
+    assert ranked[0][1] == len(layout.positions) and ranked[0][2] < 0.3
+    assert ranked[1][1] == 24 and ranked[1][2] == pytest.approx(5, abs=0.3)
+
+
+def test_rank_candidates_separates_near_identical_documents(tmp_path, document):
+    """Option A of 2026-12-07: two documents equal but for one page's text
+    block (moved by 5 pt) have the same median difference to a leak of
+    either, so the median alone ties them; the count of agreeing values
+    puts the leaked one first."""
+    s = Store.create(tmp_path / "s", SMALL_CONFIG)
+    s.add_user("alice")
+    a = encrypt_document(s, document, "a.pdf").doc_id.hex
+    _, original, manifest = s.document(a)
+    # The same document with the first page's 102 values moved by 5 pt:
+    # an eighth of the values, so the median difference is unchanged
+    moved = [v + 5 if i < 102 else v for i, v in enumerate(original)]
+    near = signal.inject(document, manifest, moved)
+    payload = encrypt_document(s, near, "b.pdf")
+    b = payload.doc_id.hex
+    layout = signal.read(decrypt_document(payload, s.credentials()["alice"]))
+    ranked = rank_candidates(s, layout, sorted([a, b]))
+    assert ranked[0][0] == b and ranked[0][1] == len(layout.positions)
+    assert ranked[1][1] < ranked[0][1]
+    # The medians are both about 0.67 sigma_w: the median alone could not
+    # tell the two apart
+    assert ranked[0][2] < 0.3 and ranked[1][2] < 0.3
+
+
+def test_rank_candidates_uses_no_user_key(siblings, monkeypatch):
+    """The ranking reads only the leak and the stored originals and
+    manifests (D16's epsilon argument): no user key, no signal record."""
+    s, docs = siblings
+    (a, _), (b, copies), _ = docs
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("the ranking loaded a key or record")
+
+    for name in ("iter_users", "user_key", "document"):
+        monkeypatch.setattr(Store, name, forbidden)
+    monkeypatch.setattr(Store, "master_key", property(forbidden))
+    ranked = rank_candidates(s, signal.read(copies["bob"]), [a, b])
+    assert [d for d, _, _ in ranked] == [b, a]
+
+
+def test_rank_candidates_ranks_unreadable_last(tmp_path, document, sibling_pdf):
+    """A candidate whose files cannot be read is ranked last with the keys
+    (-1, inf), never dropped (D16: nothing is excluded); ties go by id."""
+    s = Store.create(tmp_path / "s", SMALL_CONFIG)
+    s.add_user("alice")
+    a = encrypt_document(s, document, "a.pdf").doc_id.hex
+    payload = encrypt_document(s, sibling_pdf, "b.pdf")
+    b = payload.doc_id.hex
+    layout = signal.read(decrypt_document(payload, s.credentials()["alice"]))
+    (s.path / "documents" / b / "original.bin").unlink()
+    assert rank_candidates(s, layout, [a, b])[-1] == (b, -1, math.inf)
+    (s.path / "documents" / a / "manifest.json").write_text("{not json")
+    assert rank_candidates(s, layout, [b, a]) == sorted(
+        [(a, -1, math.inf), (b, -1, math.inf)]
+    )
+
+
+def test_siblings_are_traced_in_difference_order_and_stop_at_the_first_accusation(
+    siblings,
+):
+    """D16: three candidates of one structure; the leak of the third is
+    agrees with its own original on every value (the others only on their
+    shared 24 scaled-text values), so it is traced first, accuses, and the
+    others are never traced."""
+    s, docs = siblings
+    third, copies = docs[2]
+    # At most epsilon = CHECK_FAILURE over its traces (F9)
+    result = trace_document(s, copies["bob"], epsilon=CHECK_FAILURE)
+    assert result.doc_id == third and result.accused == ["bob"]
+    ident = result.identification
+    assert ident.traced == [third]
+    assert sorted(ident.agreements) == result.candidates == sorted(d for d, _ in docs)
+    assert max(ident.agreements, key=ident.agreements.get) == third
+
+
+def test_identical_siblings_still_accuse(twice):
+    """The same PDF encrypted twice: equal originals, equal ranking keys, so
+    both may be traced (id order breaks the tie); the right one accuses and
+    nothing errors."""
+    s, docs = twice
+    second, copies = docs[1]
+    # At most epsilon = CHECK_FAILURE over its traces (F9)
+    result = trace_document(s, copies["bob"], epsilon=CHECK_FAILURE)
+    assert result.doc_id == second and result.accused == ["bob"]
+    assert len(result.identification.traced) <= 2
+    assert result.identification.traced[-1] == second
+
+
+def test_epsilon_share_is_fixed_before_ordering(siblings):
+    """k = 3 candidates: every trace runs at epsilon / 3 (per domain:
+    epsilon / 6), whatever the order and however many are traced. A leak
+    with N(0, 1 pt) noise on the first original matches no user's
+    watermark, so all three are traced (each check fails only if an
+    innocent user is accused: at most epsilon in total, F9). About 68% of
+    the first original's values agree within AGREE_PT, the others' only
+    their shared 24, so the first is traced first."""
+    s, docs = siblings
+    first, copies = docs[0]
+    _, original, manifest = s.document(first)
+    rng = random.Random(11)
+    leak = signal.inject(
+        copies["alice"], manifest, [v + rng.gauss(0, 1) for v in original]
+    )
+    result = trace_document(s, leak, epsilon=CHECK_FAILURE)
+    assert isinstance(result, NoAccusation)
+    assert result.identification.traced[0] == first
+    assert sorted(result.results) == sorted(d for d, _ in docs)
+    layout = signal.read(leak)
+    for d, traced in result.results.items():
+        record, original, manifest = s.document(d)
+        residual = [a - b for a, b in zip(layout.signal(manifest), original)]
+        assert traced.threshold == s.engine.trace_threshold(
+            residual, record, 2, CHECK_FAILURE / 3 / 2
+        )
+
+
+def test_a_leak_equal_to_one_original_does_not_stop_the_others(siblings):
+    """A leak whose values equal a candidate's original (no watermark: an
+    all-zero residual) ranks that candidate first; its error is kept and
+    the other candidates are still traced."""
+    s, docs = siblings
+    first, copies = docs[0]
+    _, original, manifest = s.document(first)
+    leak = signal.inject(copies["alice"], manifest, original)
+    # Each trace fails only if an innocent user is accused (F9)
+    result = trace_document(s, leak, epsilon=CHECK_FAILURE)
+    assert isinstance(result, NoAccusation)
+    assert result.identification.differences[first] == 0
+    assert sorted(result.results) == sorted(d for d, _ in docs[1:])
+
+
+def test_the_accusing_trace_is_labelled_by_its_structure(several, monkeypatch):
+    """D16: the accusing trace is labelled "structure" when the leak has the
+    document's structural fingerprint (and at least M_min values), else
+    "values" (its structure changed, its values still line up)."""
+    s, ids, copies = several
+    # Each call: at most epsilon = CHECK_FAILURE over its traces (F9)
+    result = trace_document(s, copies["alice"], epsilon=CHECK_FAILURE)
+    assert result.identification.stage == "structure"
+    monkeypatch.setattr(s, "fingerprints", lambda: {})
+    result = trace_document(s, copies["alice"], epsilon=CHECK_FAILURE)
+    assert result.doc_id == ids["a.pdf"] and result.accused == ["alice"]
+    assert (result.identification.stage, result.identification.document) == (
+        "values",
+        ids["a.pdf"],
+    )
+
+
+def test_identify_layout_does_not_reorder_candidates(siblings, monkeypatch):
+    """The opt-in method only names a document; the traces follow the
+    difference order with or without it, even when the method ranks the
+    candidates the other way round (and no structure match comes first)."""
+    s, docs = siblings
+    monkeypatch.setattr(s, "fingerprints", lambda: {})
+    first, copies = docs[0]
+    _, original, manifest = s.document(first)
+    rng = random.Random(12)
+    leak = signal.inject(
+        copies["alice"], manifest, [v + rng.gauss(0, 1) for v in original]
+    )
+    reverse = {d: 0.5 + i / 10 for i, (d, _) in enumerate(docs)}
+    monkeypatch.setattr(identify, "scores", lambda *_a, **_k: dict(reverse))
+    # Each call fails only if an innocent user is accused (F9)
+    plain = trace_document(s, leak, epsilon=CHECK_FAILURE)
+    ranked = trace_document(s, leak, epsilon=CHECK_FAILURE, method="layout")
+    assert ranked.identification.traced == plain.identification.traced
+    assert ranked.identification.plausible[0] == docs[2][0]
+    assert plain.identification.scores == {}
+
+
+def test_a_failed_traversal_falls_through_to_the_layout(several, monkeypatch):
+    """If the Signal traversal fails on a leak (a foreign file), nothing can
+    be traced, and the layout still identifies the document."""
+    import pikepdf
+
+    s, ids, copies = several
+
+    def fail(_):
+        raise pikepdf.PdfError("unsupported content")
+
+    monkeypatch.setattr(signal, "read", fail)
+    result = trace_document(s, copies["alice"], method="layout")
+    assert isinstance(result, NoAccusation) and result.results == {}
+    assert result.identification.document == ids["a.pdf"]
+    assert result.identification.restructured[0] == ids["a.pdf"]
+
+
+def test_a_file_that_is_not_a_pdf_is_rejected(several):
+    s, _, _ = several
+    with pytest.raises(ValueError, match="cannot read the leaked file as a PDF"):
+        trace_document(s, b"not a pdf")
+
+
+def test_the_document_can_be_named_by_prefix_or_name(several, twice):
+    """doc_id takes the id, a unique prefix or the stored name, and then
+    skips identification (all of epsilon); an ambiguous name or prefix is
+    an error listing the matches; a re-distilled copy of the named document
+    is an error saying tracing it is not implemented."""
+    s, ids, copies = several
+    full = trace_document(
+        s, copies["alice"], doc_id=ids["a.pdf"], epsilon=CHECK_FAILURE
+    )
+    for ref in (ids["a.pdf"][:8], "a.pdf", ids["a.pdf"].upper()):
+        # Fails only if an innocent user is accused (at most CHECK_FAILURE)
+        result = trace_document(s, copies["alice"], doc_id=ref, epsilon=CHECK_FAILURE)
+        assert result.doc_id == ids["a.pdf"] and result.accused == ["alice"]
+        assert result.candidates == [ids["a.pdf"]]
+        assert result.identification.stage == "doc-id"
+        assert result.threshold == full.threshold
+    with pytest.raises(ValueError, match="no stored document has"):
+        trace_document(s, copies["alice"], doc_id="z.pdf")
+    with pytest.raises(ValueError, match="not implemented yet"):
+        trace_document(s, redistill(copies["alice"]), doc_id="a.pdf")
+    t, docs = twice
+    with pytest.raises(ValueError, match="names 2 stored documents") as e:
+        trace_document(t, docs[0][1]["alice"], doc_id="same.pdf")
+    assert all(d in str(e.value) for d, _ in docs)
+
+
+def test_an_unknown_method_is_rejected(several):
+    s, _, copies = several
+    with pytest.raises(ValueError, match="unknown identification method"):
+        trace_document(s, copies["alice"], method="text")

@@ -154,6 +154,8 @@ def test_modes_do_not_follow_the_umask(tmp_path, umask):
         "original.bin",
         "manifest.json",
         "meta.json",
+        "layout.json",
+        "render.json",
     }
     assert {str(d): mode(d) for d in dirs} == {str(d): 0o700 for d in dirs}
     assert {p.name: mode(p) for p in files} == {p.name: 0o600 for p in files}
@@ -195,6 +197,16 @@ def test_unknown_documents_are_rejected(store):
         store.document("0" * 32)
     with pytest.raises(ValueError):
         store.document("not-a-uuid")
+
+
+def test_store_original_matches_document(store, payload):
+    """Store.original reads the original Signal and the manifest without the
+    signal record (the key-free ranking of D16 needs no more)."""
+    doc_id = payload.doc_id.hex
+    _, original, manifest = store.document(doc_id)
+    assert store.original(doc_id) == (original, manifest)
+    with pytest.raises(ValueError):
+        store.original("0" * 32)
 
 
 def test_a_directory_without_a_store_is_rejected(tmp_path):
@@ -241,14 +253,15 @@ def test_a_failed_link_leaves_no_file(tmp_path, monkeypatch):
 
 
 def test_documents_are_stored_as_specified(tmp_path):
-    """add_document's files (D6, D5): the record, the original as f64 LE, the
-    manifest and meta.json; document() returns them; a document id is
-    never overwritten."""
+    """add_document's files (D6, D5, D16, D17): the record, the original as
+    f64 LE, the manifest, meta.json and the two identification
+    fingerprints; document(), identification() and signal_counts() return
+    them; a document id is never overwritten."""
     import json
     import struct
     from datetime import datetime
 
-    from ldw import signal
+    from ldw import identify, signal
 
     s = Store.create(tmp_path / "s", SMALL_CONFIG)
     s.add_user("ann")
@@ -271,6 +284,11 @@ def test_documents_are_stored_as_specified(tmp_path):
     }
     datetime.fromisoformat(meta["created"])
     assert s.documents()[doc_id] == meta
+    for method in identify.METHODS:
+        fp = json.loads((d / f"{method}.json").read_text())
+        assert fp == identify.fingerprint(method, pdf)
+        assert s.identification(method) == {doc_id: fp}
+    assert s.signal_counts() == {doc_id: len(values)}
     before = {p.name: p.read_bytes() for p in d.iterdir()}
     with pytest.raises(FileExistsError):
         s.add_document(doc_id, record, [0.0] * len(values), manifest, "x", "y")
@@ -309,3 +327,29 @@ def test_concurrent_add_user_processes(tmp_path):
     assert b"already exists" in loser
     assert s.credential("zoe") == winner
     assert sorted(os.listdir(s.path / "users")) == ["zoe.key"]
+
+
+def test_documents_without_the_newer_records_are_listed_without_them(tmp_path):
+    """A document stored before the identification fingerprints (D16, D17),
+    or before the structural one (D5), or with an unreadable one, is left
+    out of identification() and fingerprints(), never an error; its count
+    stays (it is still a candidate for tracing)."""
+    import json
+
+    from ldw import identify
+
+    s = Store.create(tmp_path / "s", SMALL_CONFIG)
+    s.add_user("ann")
+    old = encrypt_document(s, text_document(pages=1, lines=3), "old.pdf").doc_id.hex
+    new = encrypt_document(s, text_document(pages=1, lines=5), "new.pdf").doc_id.hex
+    d = s.path / "documents" / old
+    (d / "layout.json").unlink()
+    (d / "render.json").write_text("{not json")
+    meta = json.loads((d / "meta.json").read_text())
+    del meta["fingerprint"]
+    (d / "meta.json").unlink()
+    (d / "meta.json").write_text(json.dumps(meta))
+    for method in identify.METHODS:
+        assert list(s.identification(method)) == [new]
+    assert list(s.fingerprints()) == [new]
+    assert sorted(s.signal_counts()) == sorted([old, new])
