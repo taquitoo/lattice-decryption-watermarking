@@ -1,0 +1,128 @@
+##### data/sR3.19_t1
+U = 400 users, width = 8, 16384 slots
+pooled max |rho| = 6.71e-04 (null std of one entry ~ 3.9e-04; expected max of 28 ~ 1.3e-03)
+T: probe 0.1642, null sim 0.1598, theory 0.1600, probe/null 1.0281
+Q: probe 0.1799, null sim 0.1799, theory 0.1800, probe/null 0.9997
+RMS per-slot cross-component correlation bound from T: 0.0089 (0 if T <= null)
+eig_max_mean: probe 1.2315, null 1.2276
+eig_max_q999: probe 1.3671, null 1.3455
+eig_max_max: probe 1.4000, null 1.3609
+U = 400; R z's share of a slot's variance: ee mean 0.0593, rr mean 0.0596, |er| rms 0.0242
+C00 - 1 vs ee: slope +0.999 +- 0.017, intercept +0.0002
+C11 - 1 vs rr: slope +1.004 +- 0.017, intercept -0.0002
+C22 - 1 vs ee (control): slope -0.005 +- 0.016, intercept +0.0005
+C01 = a e conj(r) + b conj(e conj(r)): a = 1.008-0.018j, b = -1.004-0.013j (se 0.016)
+RMS of the fitted C01 over slots: 0.0342; max 0.1544
+largest eigenvalue of the fitted (0, 1) block: mean 1.0268, max 1.1544
+##### data/sR3.19_t2
+U = 400 users, width = 8, 16384 slots
+pooled max |rho| = 1.11e-03 (null std of one entry ~ 3.9e-04; expected max of 28 ~ 1.3e-03)
+T: probe 0.1641, null sim 0.1598, theory 0.1600, probe/null 1.0275
+Q: probe 0.1801, null sim 0.1799, theory 0.1800, probe/null 1.0006
+RMS per-slot cross-component correlation bound from T: 0.0089 (0 if T <= null)
+eig_max_mean: probe 1.2313, null 1.2276
+eig_max_q999: probe 1.3686, null 1.3455
+eig_max_max: probe 1.4737, null 1.3609
+U = 400; R z's share of a slot's variance: ee mean 0.0596, rr mean 0.0593, |er| rms 0.0243
+C00 - 1 vs ee: slope +1.017 +- 0.017, intercept -0.0003
+C11 - 1 vs rr: slope +1.020 +- 0.017, intercept -0.0007
+C22 - 1 vs ee (control): slope -0.001 +- 0.016, intercept -0.0000
+C01 = a e conj(r) + b conj(e conj(r)): a = 1.019+0.007j, b = -1.006+0.021j (se 0.016)
+RMS of the fitted C01 over slots: 0.0349; max 0.1965
+largest eigenvalue of the fitted (0, 1) block: mean 1.0272, max 1.1965
+##### data/sR3.19_t3
+U = 400 users, width = 8, 16384 slots
+pooled max |rho| = 9.96e-04 (null std of one entry ~ 3.9e-04; expected max of 28 ~ 1.3e-03)
+T: probe 0.1642, null sim 0.1598, theory 0.1600, probe/null 1.0276
+Q: probe 0.1798, null sim 0.1799, theory 0.1800, probe/null 0.9989
+RMS per-slot cross-component correlation bound from T: 0.0089 (0 if T <= null)
+eig_max_mean: probe 1.2313, null 1.2276
+eig_max_q999: probe 1.3730, null 1.3455
+eig_max_max: probe 1.4293, null 1.3609
+U = 400; R z's share of a slot's variance: ee mean 0.0594, rr mean 0.0596, |er| rms 0.0242
+C00 - 1 vs ee: slope +1.006 +- 0.017, intercept +0.0004
+C11 - 1 vs rr: slope +1.008 +- 0.017, intercept -0.0003
+C22 - 1 vs ee (control): slope -0.015 +- 0.016, intercept -0.0002
+C01 = a e conj(r) + b conj(e conj(r)): a = 1.015-0.002j, b = -1.018+0.011j (se 0.016)
+RMS of the fitted C01 over slots: 0.0352; max 0.1760
+largest eigenvalue of the fitted (0, 1) block: mean 1.0275, max 1.1760
+##### data/sR3.19_t4
+U = 400 users, width = 8, 16384 slots
+pooled max |rho| = 6.63e-04 (null std of one entry ~ 3.9e-04; expected max of 28 ~ 1.3e-03)
+T: probe 0.1644, null sim 0.1598, theory 0.1600, probe/null 1.0293
+Q: probe 0.1803, null sim 0.1799, theory 0.1800, probe/null 1.0020
+RMS per-slot cross-component correlation bound from T: 0.0091 (0 if T <= null)
+eig_max_mean: probe 1.2317, null 1.2276
+eig_max_q999: probe 1.3748, null 1.3455
+eig_max_max: probe 1.4379, null 1.3609
+U = 400; R z's share of a slot's variance: ee mean 0.0597, rr mean 0.0597, |er| rms 0.0242
+C00 - 1 vs ee: slope +1.044 +- 0.017, intercept +0.0006
+C11 - 1 vs rr: slope +1.022 +- 0.017, intercept -0.0003
+C22 - 1 vs ee (control): slope +0.008 +- 0.016, intercept -0.0001
+C01 = a e conj(r) + b conj(e conj(r)): a = 1.007+0.009j, b = -1.027+0.009j (se 0.016)
+RMS of the fitted C01 over slots: 0.0348; max 0.1754
+largest eigenvalue of the fitted (0, 1) block: mean 1.0273, max 1.1754
+##### data/sR4.578_t1
+U = 400 users, width = 8, 16384 slots
+pooled max |rho| = 6.64e-04 (null std of one entry ~ 3.9e-04; expected max of 28 ~ 1.3e-03)
+T: probe 0.1784, null sim 0.1598, theory 0.1600, probe/null 1.1167
+Q: probe 0.1801, null sim 0.1799, theory 0.1800, probe/null 1.0007
+RMS per-slot cross-component correlation bound from T: 0.0182 (0 if T <= null)
+eig_max_mean: probe 1.2440, null 1.2276
+eig_max_q999: probe 1.5240, null 1.3455
+eig_max_max: probe 1.6747, null 1.3609
+U = 400; R z's share of a slot's variance: ee mean 0.1220, rr mean 0.1223, |er| rms 0.0499
+C00 - 1 vs ee: slope +1.024 +- 0.010, intercept +0.0001
+C11 - 1 vs rr: slope +1.023 +- 0.010, intercept +0.0001
+C22 - 1 vs ee (control): slope -0.002 +- 0.008, intercept +0.0001
+C01 = a e conj(r) + b conj(e conj(r)): a = 0.993+0.001j, b = -1.035+0.004j (se 0.008)
+RMS of the fitted C01 over slots: 0.0718; max 0.3155
+largest eigenvalue of the fitted (0, 1) block: mean 1.0562, max 1.3155
+##### data/sR4.578_t2
+U = 400 users, width = 8, 16384 slots
+pooled max |rho| = 1.08e-03 (null std of one entry ~ 3.9e-04; expected max of 28 ~ 1.3e-03)
+T: probe 0.1781, null sim 0.1598, theory 0.1600, probe/null 1.1148
+Q: probe 0.1800, null sim 0.1799, theory 0.1800, probe/null 1.0003
+RMS per-slot cross-component correlation bound from T: 0.0181 (0 if T <= null)
+eig_max_mean: probe 1.2435, null 1.2276
+eig_max_q999: probe 1.5366, null 1.3455
+eig_max_max: probe 1.7368, null 1.3609
+U = 400; R z's share of a slot's variance: ee mean 0.1222, rr mean 0.1226, |er| rms 0.0499
+C00 - 1 vs ee: slope +1.021 +- 0.010, intercept -0.0006
+C11 - 1 vs rr: slope +1.008 +- 0.010, intercept +0.0009
+C22 - 1 vs ee (control): slope +0.001 +- 0.008, intercept -0.0000
+C01 = a e conj(r) + b conj(e conj(r)): a = 0.998+0.012j, b = -1.033-0.007j (se 0.008)
+RMS of the fitted C01 over slots: 0.0718; max 0.3478
+largest eigenvalue of the fitted (0, 1) block: mean 1.0561, max 1.3478
+##### data/sR4.578_t3
+U = 400 users, width = 8, 16384 slots
+pooled max |rho| = 7.32e-04 (null std of one entry ~ 3.9e-04; expected max of 28 ~ 1.3e-03)
+T: probe 0.1783, null sim 0.1598, theory 0.1600, probe/null 1.1160
+Q: probe 0.1804, null sim 0.1799, theory 0.1800, probe/null 1.0026
+RMS per-slot cross-component correlation bound from T: 0.0182 (0 if T <= null)
+eig_max_mean: probe 1.2439, null 1.2276
+eig_max_q999: probe 1.5341, null 1.3455
+eig_max_max: probe 1.8767, null 1.3609
+U = 400; R z's share of a slot's variance: ee mean 0.1231, rr mean 0.1224, |er| rms 0.0500
+C00 - 1 vs ee: slope +1.049 +- 0.010, intercept +0.0004
+C11 - 1 vs rr: slope +1.025 +- 0.010, intercept +0.0006
+C22 - 1 vs ee (control): slope -0.007 +- 0.008, intercept -0.0001
+C01 = a e conj(r) + b conj(e conj(r)): a = 1.004+0.004j, b = -1.027-0.001j (se 0.008)
+RMS of the fitted C01 over slots: 0.0718; max 0.4026
+largest eigenvalue of the fitted (0, 1) block: mean 1.0558, max 1.4026
+##### data/sR4.578_t4
+U = 400 users, width = 8, 16384 slots
+pooled max |rho| = 6.37e-04 (null std of one entry ~ 3.9e-04; expected max of 28 ~ 1.3e-03)
+T: probe 0.1790, null sim 0.1598, theory 0.1600, probe/null 1.1202
+Q: probe 0.1802, null sim 0.1799, theory 0.1800, probe/null 1.0012
+RMS per-slot cross-component correlation bound from T: 0.0185 (0 if T <= null)
+eig_max_mean: probe 1.2444, null 1.2276
+eig_max_q999: probe 1.5378, null 1.3455
+eig_max_max: probe 1.9101, null 1.3609
+U = 400; R z's share of a slot's variance: ee mean 0.1221, rr mean 0.1234, |er| rms 0.0501
+C00 - 1 vs ee: slope +1.059 +- 0.010, intercept +0.0008
+C11 - 1 vs rr: slope +1.022 +- 0.010, intercept -0.0003
+C22 - 1 vs ee (control): slope -0.010 +- 0.008, intercept +0.0002
+C01 = a e conj(r) + b conj(e conj(r)): a = 0.998+0.003j, b = -1.029-0.001j (se 0.008)
+RMS of the fitted C01 over slots: 0.0717; max 0.4172
+largest eigenvalue of the fitted (0, 1) block: mean 1.0560, max 1.4172
