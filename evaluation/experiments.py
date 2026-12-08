@@ -46,6 +46,7 @@ from common import (
     member_std,
     corpus_pdf,
     corpus_values,
+    pre_c14,
     residual,
     trace,
     z_squared,
@@ -1030,7 +1031,8 @@ def written_precision(
         doc_start = time.time()
         for rec in range(n_records):
             leaker = ids[rec % users]
-            payload = Payload.from_bytes(encrypt_document(store, pdf).to_bytes())
+            with pre_c14():  # X10 indexes the Signal by walk position
+                payload = Payload.from_bytes(encrypt_document(store, pdf).to_bytes())
             doc_id = payload.doc_id.hex
             _, original, manifest = store.document(doc_id)
             copy = decrypt_document(payload, credentials[leaker])

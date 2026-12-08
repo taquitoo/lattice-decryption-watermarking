@@ -87,15 +87,16 @@ def describe(pdf_bytes: bytes) -> dict:
     positions = [v.point for v in values]
     ks = sorted({round(v.k, 9) for v in values})
     _, manifest, _ = signal.split(pdf_bytes)
-    count = len(values)
+    count = manifest["count"]  # M: the Signal, without baseline zeros (C14)
     return {
         "pages": pages,
         "signal_count": count,
+        "baseline_zeros": len(manifest["baseline_zeros"]),
         "blocks": math.ceil(count / SLOTS_PER_BLOCK),
         "k": {"min": ks[0], "max": ks[-1], "distinct": len(ks)} if ks else None,
         "integer_fraction": (
-            round(sum(abs(p - round(p)) < 1e-9 for p in positions) / count, 4)
-            if count
+            round(sum(abs(p - round(p)) < 1e-9 for p in positions) / len(values), 4)
+            if values
             else None
         ),
         "offsets": len(manifest["offsets"]),

@@ -141,8 +141,12 @@ def _robustness(data: bytes, sha: str) -> dict:
             return _mismatch(stage, f"{len(got)} values read back, {m} injected", m)
         # Each value is written with its class's matched decimals (C7) and
         # error feedback along chains (C8), so every position read back is
-        # within half its own step of the value injected
-        written = signal.signal_values(copy)
+        # within half its own step of the value injected; the baseline
+        # zeros (C14) stay out of the Signal and are written 0
+        walk = signal.signal_values(copy)
+        if any(walk[i].written != 0 for i in manifest["baseline_zeros"]):
+            return _mismatch(stage, "a baseline zero is not written as 0", m)
+        written = [walk[i] for i in signal.signal_slots(manifest)]
         decimals = manifest["decimals"]
         worst = 0.0
         bad = 0

@@ -7,7 +7,9 @@ version's map, adds glyph baselines at 0.05). Displacements are seeded, no keys,
 watermark-shaped draw per coordinate (N(0, 1) times sqrt(chi2_{2l}/(2l)), l = 8), the
 same draw for both versions, scaled per coordinate by its class's amplitude (X15's
 classes, `TD` x values as their own class), not renormalized: what a real copy looks like.
-Then `signal.inject` (chains with error feedback, C7).
+Then `signal.inject` (chains with error feedback, C7). Since C14 (2026-12-07) the baseline
+zeros (`Td` ty written 0) keep their 0 and draw nothing, as a client writes them, so renders
+made before differ on glyph-positioned documents (the draws of the other values shift too).
 
 Saved in build/perceptual-render/map-viewer/ (map 8; map-viewer-<n>/ for map n): study.json (per document: the measured RMS
 on the page per class and overall, the class shares), the renders (f<NN>-{orig,base,map}
@@ -72,7 +74,10 @@ def build(number: str = DEFAULT_MAP, only: list[str] | None = None) -> dict:
         values = signal.signal_values(pdf)
         _v, pages, _cls, _info = perceptual.classify(pdf)
         cls = shaping_maps.classes_of(pdf)
+        # As the client writes since C14 (2026-12-07): the baseline zeros keep
+        # their 0, so only the Signal values move (cls is over the whole walk)
         syntax, manifest, sig = signal.split(pdf)
+        slots = signal.signal_slots(manifest)
         z = rms_study.draw(len(sig), d["seed"])
         on = np.array([p == page for p in pages])
         orig = np.array([v.point for v in values])
@@ -80,7 +85,7 @@ def build(number: str = DEFAULT_MAP, only: list[str] | None = None) -> dict:
         rms_study.save(pdf, page, OUT / f"{fid}-orig-2x.png", 192)
         measured = {}
         for label, amp in (("base", np.full(len(sig), SIGMA_W)),
-                           ("map", np.array([MAP[c] for c in cls]))):  # fmt: skip
+                           ("map", np.array([MAP[cls[i]] for i in slots]))):  # fmt: skip
             copy = signal.inject(syntax, manifest, list(np.array(sig) + amp * z))
             r = np.array([v.point for v in signal.signal_values(copy)]) - orig
             per = {c: float(np.sqrt(np.mean(r[on & (np.array(cls) == c)] ** 2)))

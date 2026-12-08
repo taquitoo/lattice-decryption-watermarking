@@ -5,7 +5,13 @@ import warnings
 
 import pytest
 
-from conftest import SMALL_CONFIG, make_pdf, round_operands, text_document
+from conftest import (
+    SMALL_CONFIG,
+    glyph_document,
+    make_pdf,
+    round_operands,
+    text_document,
+)
 from stat_bounds import CHECK_FAILURE, Z, rel_std_of_std
 from ldw import (
     Store,
@@ -145,3 +151,22 @@ def test_warning_counts_at_least_one_user(tmp_path):
     empty = Store.create(tmp_path / "s", SMALL_CONFIG)
     with pytest.warns(UntraceableDocumentWarning, match=r"with 1 user\(s\)"):
         encrypt_document(empty, make_pdf([TINY]))
+
+
+def test_baseline_zeros_are_not_encrypted(store):
+    """C14: the broadcaster encrypts, stores and counts only the Signal: the
+    record, the stored original and the manifest have M = walk values -
+    baseline zeros, and the D14 warning counts M. A one-line glyph document
+    (a line of 3 glyphs and the scaled line: 9 Signal values, 5 zeros) warns
+    with M = 9 (estimate 1.9 for 4 users)."""
+    pdf = glyph_document(pages=1, lines=1, glyphs=3)
+    with pytest.warns(UntraceableDocumentWarning, match="only 9 layout values"):
+        payload = encrypt_document(store, pdf, "glyphs.pdf")
+    record, original, manifest = store.document(payload.doc_id.hex)
+    _, split_manifest, values = signal.split(pdf)
+    assert manifest == split_manifest
+    assert manifest["format"] == signal.MANIFEST_FORMAT == 4
+    assert original == values
+    assert record.length == manifest["count"] == len(values) == 9
+    assert len(manifest["baseline_zeros"]) == 5
+    assert signal.count(pdf) == 14

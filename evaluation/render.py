@@ -62,7 +62,7 @@ def displaced(pdf: bytes, rms: float, form: str, seed: int):
     """A copy with displacement of RMS `rms` pt, written as the client does."""
     from ldw import signal
 
-    syntax, manifest, values = signal.split(pdf)
+    syntax, manifest, values = signal.split(pdf, baseline_zeros=False)  # as studied
     rng = random.Random(seed)
     d = [rng.gauss(0, rms) for _ in values]
     if form == "aligned":

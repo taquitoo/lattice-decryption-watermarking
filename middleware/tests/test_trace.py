@@ -485,3 +485,21 @@ def test_epsilon_outside_the_unit_interval_is_rejected(store, copies, epsilon):
     engine as 0.75 per domain and accuse innocent users (fixed in c031353)."""
     with pytest.raises(ValueError, match=r"epsilon must be in \(0, 1\).*innocent user"):
         trace_document(store, copies["bob"], epsilon=epsilon)
+
+
+def test_the_leaker_of_a_glyph_positioned_copy_is_accused(store, glyph_payload):
+    """C14: a pdfium-style document is traced on its M = 1,096 Signal values,
+    its 928 baseline zeros skipped in both domains (chains through their
+    ancestors): each leaker is accused and nobody else (epsilon =
+    CHECK_FAILURE), and scores 1 up to the written rounding in both."""
+    _, payload, copies = glyph_payload
+    _, original, manifest = store.document(payload.doc_id.hex)
+    band = leaker_score_band(len(original), signal.MAX_WRITE_STEP)
+    for user, pdf in copies.items():
+        result = trace_document(store, pdf, epsilon=CHECK_FAILURE)
+        assert result.doc_id == payload.doc_id.hex
+        assert result.accused == [user]
+        assert result.coordinates == len(original) == 1096
+        assert result.operand_scores is not None
+        assert result.scores[user] == pytest.approx(1, abs=band)
+        assert result.operand_scores[user] == pytest.approx(1, abs=band)
