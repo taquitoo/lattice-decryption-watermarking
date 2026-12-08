@@ -155,7 +155,7 @@ def document_pipeline(store_path, names: list[str], users: int, repeats: int) ->
         payload = encrypt_document(store, pdf, name)
         blob = payload.to_bytes()
         copy = decrypt_document(payload, credential)
-        M = signal.count(pdf)
+        M = len(signal.split(pdf)[2])  # the Signal (C14: without baseline zeros)
         out[name] = {
             "pdf_bytes": len(pdf),
             "M": M,

@@ -77,7 +77,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "corpus" / "wild"))
 
-from common import RESULTS, SIGMA_W, corpus_pdf, log  # noqa: E402
+from common import RESULTS, SIGMA_W, corpus_pdf, log, pre_c14  # noqa: E402
 
 GAP = 0.15  # pt: values closer than this are one alignment cluster (X11's gap)
 GRID_TOL = 1e-6  # pt: "on a grid" means exactly, below every written step
@@ -442,7 +442,7 @@ def simulated_copies(data: bytes, seed: int) -> dict[str, bytes]:
     position, so its operand, the difference, is written as 0)."""
     from ldw import signal
 
-    syntax, manifest, values = signal.split(data)
+    syntax, manifest, values = signal.split(data, baseline_zeros=False)  # as X12 ran
     rng = random.Random(seed)
     noisy = [v + rng.gauss(0, SIGMA_W) for v in values]
     legacy = {
@@ -614,7 +614,8 @@ def corpus(store_path, users: int, documents) -> dict:
     for name in documents:
         start = time.time()
         pdf = _corpus_pdf(name)
-        payload = Payload.from_bytes(encrypt_document(store, pdf).to_bytes())
+        with pre_c14():  # X12 indexes the Signal by walk position
+            payload = Payload.from_bytes(encrypt_document(store, pdf).to_bytes())
         _, original, manifest = store.document(payload.doc_id.hex)
         engine = Engine(**payload.config)
         row: dict = {

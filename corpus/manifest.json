@@ -15,7 +15,8 @@
       "sha256": "56f992ec1f64a6feb8a9bacd5f917a455175fc322c110169647f242ee6740e81",
       "bytes": 175763,
       "pages": 12,
-      "signal_count": 1908,
+      "signal_count": 1888,
+      "baseline_zeros": 20,
       "blocks": 1,
       "k": {
         "min": 1.0,
@@ -43,7 +44,8 @@
       "sha256": "b4fd55d315ec85e58d88cd7f332ac7d13e6345c69a38b25726d9efec24916f25",
       "bytes": 94256,
       "pages": 1,
-      "signal_count": 82,
+      "signal_count": 67,
+      "baseline_zeros": 15,
       "blocks": 1,
       "k": {
         "min": 1.0,
@@ -73,6 +75,7 @@
       "bytes": 32149,
       "pages": 1,
       "signal_count": 56,
+      "baseline_zeros": 0,
       "blocks": 1,
       "k": {
         "min": 1.0,
@@ -101,6 +104,7 @@
       "bytes": 33110,
       "pages": 2,
       "signal_count": 324,
+      "baseline_zeros": 0,
       "blocks": 1,
       "k": {
         "min": 1.0,
@@ -128,7 +132,8 @@
       "sha256": "bd982d81f0cba5102ca6c57ef84a766bfe25c4c1114df121137b10d4d0dde43b",
       "bytes": 124252,
       "pages": 1,
-      "signal_count": 310,
+      "signal_count": 228,
+      "baseline_zeros": 82,
       "blocks": 1,
       "k": {
         "min": 0.23999999,
@@ -157,6 +162,7 @@
       "bytes": 185550,
       "pages": 160,
       "signal_count": 17920,
+      "baseline_zeros": 0,
       "blocks": 2,
       "k": {
         "min": 1.0,
@@ -182,7 +188,8 @@
       "sha256": "55c6a0e927bb6010257f19df8d063653f5e27218439fe29889fdbb80feddba08",
       "bytes": 84848,
       "pages": 12,
-      "signal_count": 846,
+      "signal_count": 826,
+      "baseline_zeros": 20,
       "blocks": 1,
       "k": {
         "min": 0.1,
@@ -210,7 +217,8 @@
       "sha256": "32d5964007b7eb7c7d7c79d1ddbadcbed9eae0ca06743251d3882470405c0498",
       "bytes": 79516,
       "pages": 11,
-      "signal_count": 328,
+      "signal_count": 302,
+      "baseline_zeros": 26,
       "blocks": 1,
       "k": {
         "min": 1.0,
@@ -238,6 +246,7 @@
       "bytes": 26731,
       "pages": 1,
       "signal_count": 2,
+      "baseline_zeros": 0,
       "blocks": 1,
       "k": {
         "min": 1.0,

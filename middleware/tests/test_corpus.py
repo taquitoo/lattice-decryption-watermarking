@@ -133,14 +133,19 @@ def test_copies_follow_the_originals_decimals_per_class(name):
     noisy = [v + rng.gauss(0, 0.05) for v in values]
     copy = signal.inject(syntax, manifest, noisy)
     written = signal.signal_values(copy)
-    points = [
-        x + float(manifest["offsets"].get(str(i), 0)) for i, x in enumerate(noisy)
-    ]
+    # the targets by walk index; a baseline zero (C14) is written 0
+    points = {
+        w: x + float(manifest["offsets"].get(str(i), 0))
+        for i, (w, x) in enumerate(zip(signal.signal_slots(manifest), noisy))
+    }
     clamped = set()
     for v in written:
         c = signal.operator_class(v.operator)
         d = signal.matched_decimals(v.k, original[c])
         assert signal.written_decimals(v.written) <= d
+        if v.index not in points:
+            assert v.written == 0
+            continue
         assert abs(v.point - points[v.index]) <= v.k * 10.0**-d / 2 + 1e-9
         if d != original[c]:
             clamped.add(c)

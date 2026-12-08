@@ -61,7 +61,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import numpy as np  # noqa: E402
 
-from common import EPSILON, RESULTS, ROOT, SIGMA_W, corpus_pdf, log, save  # noqa: E402
+from common import (  # noqa: E402
+    EPSILON,
+    RESULTS,
+    ROOT,
+    SIGMA_W,
+    corpus_pdf,
+    log,
+    pre_c14,
+    save,
+)
 
 # Documents: the committed corpus (F7) and PIC.pdf. The scan (M = 2) cannot
 # be traced at all and is left out.
@@ -1081,7 +1090,8 @@ class Encoding:
     def encrypt(self, store, pdf: bytes):
         from ldw import encrypt_document
 
-        return encrypt_document(store, pdf)
+        with pre_c14():  # X11 and X15 index the Signal by walk position
+            return encrypt_document(store, pdf)
 
     def shape(self, copy, view, w, manifest, orig_view):
         return copy, None

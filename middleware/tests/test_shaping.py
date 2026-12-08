@@ -12,7 +12,7 @@ import pikepdf
 import pytest
 
 from conftest import make_pdf, text_document
-from stat_bounds import leaker_score_band
+from stat_bounds import DECODING_ERROR, leaker_score_band
 from ldw import (
     ShapingWithDitherWarning,
     UntraceableDocumentWarning,
@@ -138,6 +138,17 @@ def test_a_manifests_scales_are_checked():
     for x in (0.5, 20.5, math.nan, math.inf, True, "2"):
         with pytest.raises(ValueError, match="kappa 1 is"):
             shaping.kappa_of({**shaped, "shaping": {"kappa": [1.0, x]}})
+    # C14: format 4 is shaped when it carries "shaping", and stays format 4
+    current = {"format": 4, "count": 2, "baseline_zeros": [1]}
+    assert shaping.kappa_of(current) is None
+    shaped = shaping.shape(current, "custom", {"block": 0.1}, [1.0, 2.0])
+    assert shaped["format"] == signal.MANIFEST_FORMAT == 4
+    assert shaping.kappa_of(shaped) == [1.0, 2.0]
+    with pytest.raises(ValueError, match="one kappa per value"):
+        shaping.kappa_of({**shaped, "shaping": {"kappa": [1.0, 2.0, 3.0]}})
+    for fmt in (1, 3):
+        with pytest.raises(ValueError, match="cannot shape"):
+            shaping.shape({"format": fmt, "count": 2}, "custom", {}, [1.0, 1.0])
 
 
 @pytest.fixture(scope="module")
@@ -154,7 +165,7 @@ def test_a_shaped_copy_carries_kappa_times_the_watermark(store, shaped):
     written position is the original plus kappa times bob's watermark, up to
     the written rounding (C7: half a step of 0.001 pt for these whole-number
     originals, each position within half a step with error feedback) and the
-    scheme's decoding error (about 1e-10 pt, times kappa <= 3)."""
+    scheme's decoding error (stat_bounds.DECODING_ERROR, times kappa <= 3)."""
     document, payload, copy = shaped
     doc_id = payload.doc_id.hex
     record, original, manifest = store.document(doc_id)
@@ -165,7 +176,7 @@ def test_a_shaped_copy_carries_kappa_times_the_watermark(store, shaped):
     w = store.engine.expected_watermark(record, store.user_key("bob"), store.master_key)
     leaked = signal.extract(copy, manifest)
     for p, m, k, x in zip(leaked, original, kappas, w):
-        assert abs(p - m - k * x) <= 0.0005 + 1e-8
+        assert abs(p - m - k * x) <= 0.0005 + k * DECODING_ERROR
     # The same layout as the unshaped writer gives for m + kappa w
     unshaped = {k: v for k, v in manifest.items() if k != "shaping"}
     plain = signal.inject(
@@ -194,7 +205,7 @@ def test_values_at_the_edges_survive_shaping(store):
     )
     leaked = signal.extract(copy, manifest)
     for p, m, x in zip(leaked, original, w):
-        assert abs(p - m - 20 * x) <= 0.0005 + 1e-7
+        assert abs(p - m - 20 * x) <= 0.0005 + 20 * DECODING_ERROR
 
 
 def test_the_leaker_of_a_shaped_copy_is_accused(store, shaped):
@@ -227,7 +238,7 @@ def test_shaping_with_the_dither_warns_and_encrypts(store):
             store, text_document(pages=2), "both.pdf", dither=1.0, shape="map9"
         )
     _, _, manifest = store.document(payload.doc_id.hex)
-    assert manifest["format"] == 3
+    assert manifest["format"] == signal.MANIFEST_FORMAT and "shaping" in manifest
     with warnings.catch_warnings():
         warnings.simplefilter("error", ShapingWithDitherWarning)
         encrypt_document(store, text_document(pages=2), "dither.pdf", dither=1.0)
@@ -254,3 +265,36 @@ def test_a_bad_map_is_refused_before_anything_is_stored(store):
     with pytest.raises(ValueError, match="unknown class"):
         encrypt_document(store, text_document(pages=1), "x.pdf", shape={"x": 0.1})
     assert len(store.documents()) == before
+
+
+def test_a_shaped_document_with_baseline_zeros(store):
+    """C13 with C14: the classes are computed over the whole walk (the
+    baseline zeros shape the lines the classifier sees), a kappa is kept for
+    each Signal value only, the manifest is format 4 with "shaping", every
+    copy writes the zeros as 0 and carries kappa times the watermark, and the
+    leaker is accused (epsilon = CHECK_FAILURE)."""
+    from conftest import glyph_document
+    from stat_bounds import CHECK_FAILURE
+
+    pdf = glyph_document()
+    payload = encrypt_document(store, pdf, "glyphs-shaped.pdf", shape="map9")
+    record, original, manifest = store.document(payload.doc_id.hex)
+    assert manifest["format"] == signal.MANIFEST_FORMAT
+    assert manifest["shaping"]["map"] == "map9"
+    kappas = shaping.kappa_of(manifest)
+    walk = shaping.kappa(_classes(pdf), shaping.MAPS["map9"])
+    assert kappas == [walk[i] for i in signal.signal_slots(manifest)]
+    assert len(kappas) == len(original) == 1096
+    copy = decrypt_document(payload, store.credentials()["carol"])
+    written = signal.signal_values(copy)
+    assert all(written[i].written == 0 for i in manifest["baseline_zeros"])
+    w = store.engine.expected_watermark(
+        record, store.user_key("carol"), store.master_key
+    )
+    leaked = signal.extract(copy, manifest)
+    for p, m, k, x in zip(leaked, original, kappas, w):
+        assert abs(p - m - k * x) <= 0.0005 + k * DECODING_ERROR
+    result = trace_document(store, copy, epsilon=CHECK_FAILURE)
+    assert result.accused == ["carol"] and result.shaping == "map9"
+    band = leaker_score_band(result.coordinates, 0.001)
+    assert abs(result.scores["carol"] - 1) <= band

@@ -8,6 +8,13 @@ domain but stays per-operand in the operand domain, and vice versa for edits
 to absolute positions. Each domain gets half of epsilon, so the probability
 of accusing any innocent user stays at most epsilon.
 
+Baseline zeros (DECISIONS.md C14), listed in the stored manifest (never
+re-detected on the leak), are not scored in either domain: the leak's
+positions are read as rendered and taken at the Signal values only, and a
+value after a zero chains to its nearest ancestor in the Signal. An attacker
+who writes something else than 0 there moves the rest of the line, as an edit
+of any operand would.
+
 The thresholds are computed for each trace (DECISIONS.md A15): given the
 record and the leak, an innocent score is sub-Gaussian with a parameter the
 engine computes (trace_deviation), so the bound holds whatever the leakers did
@@ -197,7 +204,7 @@ def _trace(
 
     engine, msk = store.engine, store.master_key
     kappas = shaping.kappa_of(manifest)  # None: not shaped
-    prev = layout.chains
+    prev = layout.signal_chains(manifest)  # the baseline zeros skipped (C14)
     has_chains = any(q is not None for q in prev)
     eps = epsilon / 2 if has_chains else epsilon
 

@@ -63,7 +63,7 @@ import numpy as np  # noqa: E402
 
 import bench  # noqa: E402
 import snapping  # noqa: E402
-from common import EPSILON, RESULTS, log, save  # noqa: E402
+from common import EPSILON, RESULTS, log, pre_c14, save  # noqa: E402
 from snapping import TOL, View, _chain_diff, _rms  # noqa: E402
 
 ANCHOR_T = 0.2  # pt: the largest offset an anchor/gap snap removes
@@ -243,7 +243,8 @@ def run_document(store, ids, keys, name, pdf, records, attacks) -> dict:
         li = rec % len(ids)
         recs = []
         for _ in range(2):
-            p = Payload.from_bytes(encrypt_document(store, pdf).to_bytes())
+            with pre_c14():  # D0 indexes the Signal by walk position
+                p = Payload.from_bytes(encrypt_document(store, pdf).to_bytes())
             record, original, manifest = store.document(p.doc_id.hex)
             recs.append((p, record, np.array(original), manifest))
         (p1, rec1, orig, manifest), (_, rec2, _, _) = recs

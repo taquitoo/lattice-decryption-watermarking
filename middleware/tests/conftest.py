@@ -83,6 +83,36 @@ def text_document(pages: int = 12, lines: int = 50) -> bytes:
     return make_pdf(content)
 
 
+GLYPH_WIDTH = 5.56  # pt: Helvetica's "a" at 10 pt, the per-glyph step
+
+
+def glyph_document(pages: int = 4, lines: int = 20, glyphs: int = 12) -> bytes:
+    """A pdfium-style document: every glyph placed with its own `dx 0 Td`
+    (DECISIONS.md C14), each line started by `-x -13 Td`, plus on every page a
+    glyph-positioned line in a scaled text space (k = 12) that starts with
+    `0 0 Td` (a baseline zero at a chain's anchor). Per text line: the line
+    start's two values and glyphs - 1 x values are the Signal, glyphs - 1 ty
+    operands are baseline zeros; the scaled line adds Tm's e, f and glyphs x
+    values, and glyphs zeros. M = pages * (lines * (glyphs + 1) + glyphs + 2),
+    plus pages * (lines * (glyphs - 1) + glyphs) baseline zeros."""
+    content = []
+    for p in range(pages):
+        ops = [b"BT /F1 10 Tf 72 740 Td"]
+        for i in range(lines):
+            if i:
+                ops.append(b"%.2f -13 Td" % (-GLYPH_WIDTH * (glyphs - 1)))
+            ops.append(b"(a) Tj")
+            for _ in range(glyphs - 1):
+                ops.append(b"%.2f 0 Td (a) Tj" % GLYPH_WIDTH)
+        ops.append(b"ET")
+        ops.append(b"BT /F1 1 Tf 12 0 0 12 300 60 Tm 0 0 Td (a) Tj")
+        for _ in range(glyphs - 1):
+            ops.append(b"0.4633 0 Td (a) Tj")
+        ops.append(b"ET")
+        content.append(b"\n".join(ops))
+    return make_pdf(content)
+
+
 def word_origins(pdf_bytes: bytes) -> list[tuple[str, float, float]]:
     """(text, x0, y1) of every word, in reading order, via PyMuPDF."""
     out = []
@@ -120,6 +150,16 @@ def copies(store, payload) -> dict[str, bytes]:
     return {
         u: decrypt_document(Payload.from_bytes(blob), credentials[u]) for u in USERS
     }
+
+
+@pytest.fixture(scope="module")
+def glyph_payload(store) -> tuple[bytes, Payload, dict[str, bytes]]:
+    """glyph_document() encrypted (DECISIONS.md C14: M = 1,096 Signal values,
+    928 baseline zeros), its payload and each user's copy."""
+    pdf = glyph_document()
+    payload = encrypt_document(store, pdf, "glyphs.pdf")
+    credentials = store.credentials()
+    return pdf, payload, {u: decrypt_document(payload, credentials[u]) for u in USERS}
 
 
 def raw_pdf(

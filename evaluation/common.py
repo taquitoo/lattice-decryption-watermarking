@@ -7,6 +7,8 @@ randomness (grid offsets, noise) is seeded per experiment.
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import gzip
 import json
 import math
@@ -51,6 +53,24 @@ class Population:
                 )
             log(f"  done in {time.time() - start:.0f} s")
         return self.users[:count]
+
+
+@contextlib.contextmanager
+def pre_c14():
+    """Within it, `encrypt_document` splits documents as before C14
+    (DECISIONS.md C14, 2026-12-07): every walk value is a Signal value, the
+    baseline zeros included (manifest format 2). For the studies whose code
+    indexes the Signal by walk position (`signal_values`) and whose recorded
+    runs predate C14 (X10, X11, X12, X15, D0), so a rerun measures what they
+    measured. Not thread-safe (it swaps `ldw.signal.split`)."""
+    from ldw import signal
+
+    split = signal.split
+    signal.split = functools.partial(split, baseline_zeros=False)
+    try:
+        yield
+    finally:
+        signal.split = split
 
 
 def residual(leaked: list[float], original: list[float]) -> list[float]:

@@ -21,6 +21,16 @@ as the line's position relative to the chain's anchor (the last ``BT``, ``Tm``
 or change of CTM): the running sum of k * v along the chain. Decryption adds
 independent noise to every position, and the client writes back differences.
 
+Baseline zeros (C14): a ``Td`` whose ty the original writes as exactly 0 (a
+glyph placed on its line's baseline, as pdfium, Canva, Skia, Qt and PDFlib
+write every glyph) keeps that 0 and is not a Signal value, so the glyphs of a
+line share one baseline shift. The walk still visits these operands (the
+fingerprint and every walk-level list are unchanged); the manifest (format 4)
+lists them, and the Signal is the walk without them. A kept value whose chain
+predecessor is such a zero chains to its nearest ancestor that is not one (the
+zero adds nothing to the position). The set comes from the original's
+manifest only, never from the values of a copy or a leak.
+
 Range (C3): values with |p| > OFFSET_STEP get a coarse offset o, a multiple of
 OFFSET_STEP, kept in the manifest; the Signal carries p - o.
 
@@ -56,18 +66,32 @@ from decimal import Decimal
 import pikepdf
 import pikepdf.settings
 
-# Signal manifest: {"format", "count", "offsets" (C3), "decimals" (C7), "shaping"}.
+# Signal manifest: {"format", "count", "offsets" (C3), "decimals" (C7),
+# "baseline_zeros" (C14), "shaping" (C13)}. "count" is M, the number of Signal
+# values (the encrypted vector), and offsets are keyed by Signal index.
 # Format 2 (2026-10-27) added "decimals", the original's decimals per operator
 # class; format 1 manifests (documents encrypted before) have none and are
 # written with the C7 step and no error feedback, as they were then.
 # Format 3 (2026-11-15) is format 2 plus "shaping" (perceptual shaping, shaping.py: the
-# map and a scale kappa per value, which the client applies); split writes format 2, and
-# only shaped documents carry 3, so a client from before shaping refuses them instead of
-# writing every value divided by its kappa.
-MANIFEST_FORMAT = 2
+# map and a scale kappa per value, which the client applies), so a client from before
+# shaping refuses it instead of writing every value divided by its kappa.
+# Format 4 (2026-12-07, C14) is format 2 plus "baseline_zeros", the walk indices
+# (ascending) of the Td ty operands the original writes as exactly 0, which leave the
+# Signal. split writes it for every document (an empty list when there are none); a
+# shaped document adds "shaping" to it (format 3's role), and a client from before C14
+# refuses format 4 either way. Formats 1-3 are read exactly as before (every walk value
+# is a Signal value).
+MANIFEST_FORMAT = 4
 LEGACY_MANIFEST_FORMAT = 1
+# What split wrote before C14, and still writes with baseline_zeros=False
+PRE_C14_MANIFEST_FORMAT = 2
 SHAPED_MANIFEST_FORMAT = 3
-MANIFEST_FORMATS = (LEGACY_MANIFEST_FORMAT, MANIFEST_FORMAT, SHAPED_MANIFEST_FORMAT)
+MANIFEST_FORMATS = (
+    LEGACY_MANIFEST_FORMAT,
+    PRE_C14_MANIFEST_FORMAT,
+    SHAPED_MANIFEST_FORMAT,
+    MANIFEST_FORMAT,
+)
 # Version of the fingerprint's definition; stored next to each fingerprint
 FINGERPRINT_FORMAT = 1
 OFFSET_STEP = 1024.0
@@ -521,15 +545,91 @@ def _slot_decimals(
     return out
 
 
-def _offsets(manifest: dict, count: int) -> list[float]:
+def _baseline_zeros(manifest: dict) -> list[int]:
+    """The manifest's baseline zeros (C14): walk indices, ascending; [] for the
+    formats before 4, whose Signal is every walk value."""
+    if manifest.get("format") != MANIFEST_FORMAT:
+        if "baseline_zeros" in manifest:
+            raise ValueError(
+                "malformed Signal manifest: baseline_zeros in a format before 4"
+            )
+        return []
+    zeros = manifest.get("baseline_zeros")
+    if not isinstance(zeros, list) or any(
+        isinstance(i, bool) or not isinstance(i, int) for i in zeros
+    ):
+        raise ValueError(
+            "malformed Signal manifest: baseline_zeros must be a list of integers"
+        )
+    if (zeros and zeros[0] < 0) or any(b <= a for a, b in zip(zeros, zeros[1:])):
+        raise ValueError(
+            "malformed Signal manifest: baseline_zeros must be ascending walk indices"
+        )
+    return zeros
+
+
+def _signal_map(manifest: dict, walk_count: int) -> tuple[list[int], list[float]]:
+    """(the walk index of each Signal value, its coarse offset o (C3)) for a
+    walk of walk_count values. Checks the format and the structure."""
     fmt = manifest.get("format")
     if isinstance(fmt, bool) or fmt not in MANIFEST_FORMATS:
         raise ValueError("unsupported Signal manifest format")
-    if manifest.get("count") != count:
+    zeros = _baseline_zeros(manifest)
+    count = walk_count - len(zeros)
+    if manifest.get("count") != count or (zeros and zeros[-1] >= walk_count):
         raise ValueError(
             f"document structure does not match: {count} layout values found, "
             f"{manifest.get('count')} expected"
         )
+    excluded = set(zeros)
+    kept = [i for i in range(walk_count) if i not in excluded]
+    return kept, _offsets(manifest, count)
+
+
+def _check_zeros(streams: list[_Stream], slots: list[_Slot], kept: list[int]) -> None:
+    """Every baseline zero of the manifest is a Td ty operand of this walk (C14)."""
+    in_signal = set(kept)
+    for i, slot in enumerate(slots):
+        if i in in_signal:
+            continue
+        operator = str(streams[slot.stream].instructions[slot.instruction][1])
+        if operator != "Td" or slot.operand != 1:
+            raise ValueError(
+                f"malformed Signal manifest: baseline zero {i} is not a Td ty operand"
+            )
+
+
+def _signal_chains(prev: list[int | None], kept: list[int]) -> list[int | None]:
+    """The chains (C8) of the Signal values: each one's predecessor is its
+    nearest chain ancestor that is a Signal value (a baseline zero adds
+    nothing to the position, C14), as a Signal index, or None."""
+    index = {w: j for j, w in enumerate(kept)}
+    nearest: list[int | None] = []  # the nearest Signal value at or before each
+    for w, q in enumerate(prev):
+        if w in index:
+            nearest.append(w)
+        else:
+            nearest.append(nearest[q] if q is not None else None)
+    out: list[int | None] = []
+    for w in kept:
+        q = prev[w]
+        a = nearest[q] if q is not None else None
+        out.append(index[a] if a is not None else None)
+    return out
+
+
+def signal_slots(manifest: dict) -> list[int]:
+    """For each Signal value of a document, its index in the walk (the index
+    of signal_values): every walk index, except the baseline zeros of a
+    format-4 manifest (C14)."""
+    count = manifest.get("count")
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        raise ValueError("malformed Signal manifest: count must be an integer")
+    return _signal_map(manifest, count + len(_baseline_zeros(manifest)))[0]
+
+
+def _offsets(manifest: dict, count: int) -> list[float]:
+    """The coarse offset (C3) of each of the manifest's `count` Signal values."""
     entries = manifest.get("offsets", {})
     if not isinstance(entries, dict):
         raise ValueError("malformed Signal manifest: offsets must be a mapping")
@@ -584,13 +684,20 @@ class Layout:
     """What the tracer needs from a leaked PDF, from a single walk."""
 
     fingerprint: str
-    positions: list[float]  # each value in page points (no coarse offsets)
-    chains: list[int | None]  # as chains()
+    positions: list[float]  # each walk value in page points (no coarse offsets)
+    chains: list[int | None]  # as chains(), over the walk
 
     def signal(self, manifest: dict) -> list[float]:
-        """The Signal (p - o per value) for a stored document's manifest."""
-        offsets = _offsets(manifest, len(self.positions))
-        return [p - o for p, o in zip(self.positions, offsets)]
+        """The Signal (p - o per value) for a stored document's manifest: the
+        walk's positions as rendered, without the baseline zeros (C14)."""
+        kept, offsets = _signal_map(manifest, len(self.positions))
+        return [self.positions[w] - o for w, o in zip(kept, offsets)]
+
+    def signal_chains(self, manifest: dict) -> list[int | None]:
+        """Each Signal value's chain predecessor (C8) as a Signal index, the
+        baseline zeros skipped (C14); equal to `chains` before format 4."""
+        kept, _ = _signal_map(manifest, len(self.positions))
+        return _signal_chains(self.chains, kept)
 
 
 def read(pdf_bytes: bytes) -> Layout:
@@ -604,49 +711,78 @@ def read(pdf_bytes: bytes) -> Layout:
         )
 
 
-def split(pdf_bytes: bytes):
+def _is_baseline_zero(streams: list[_Stream], slot: _Slot) -> bool:
+    """A Td ty the original writes as exactly 0 (C14; TD's ty is never a
+    Signal value)."""
+    operator = str(streams[slot.stream].instructions[slot.instruction][1])
+    return operator == "Td" and slot.operand == 1 and _operands(streams, slot)[1] == 0
+
+
+def split(pdf_bytes: bytes, *, baseline_zeros: bool = True):
     """Split a PDF into (syntax_pdf, manifest, signal).
 
-    syntax_pdf has every Signal operand replaced by 0; signal is the list of
-    normalized values p - o, and manifest records their count, the coarse
-    offsets o (C3) and the decimals the original writes per operator class
-    (C7), which every copy is written with.
+    syntax_pdf has every operand the walk visits replaced by 0; signal is the
+    list of normalized values p - o, and manifest records their count, the
+    coarse offsets o (C3), the decimals the original writes per operator class
+    (C7), which every copy is written with, and the baseline zeros (C14): the
+    Td ty operands written as exactly 0, which keep their 0 in every copy and
+    are not in the Signal (format 4).
+
+    baseline_zeros=False gives the manifest of format 2 and the Signal of
+    every walk value, as split did before C14: for documents and
+    measurements of that time only (the broadcaster always uses the default).
     """
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
         streams, slots = _walk(pdf)
         profile = _profile(pdf, pdf_bytes, streams)
+        zeros = (
+            [i for i, slot in enumerate(slots) if _is_baseline_zero(streams, slot)]
+            if baseline_zeros
+            else []
+        )
+        excluded = set(zeros)
         signal: list[float] = []
         offsets: dict[str, float] = {}
-        for n, p in enumerate(_positions(streams, slots)):
+        for i, p in enumerate(_positions(streams, slots)):
+            if i in excluded:
+                continue
             o = _offset(p)
             if o:
-                offsets[str(n)] = o
+                offsets[str(len(signal))] = o
             signal.append(p - o)
         decimals = class_decimals(_signal_values(streams, slots))
         for slot in slots:
             _operands(streams, slot)[slot.operand] = 0
         _write_back(pdf, streams)
         manifest = {
-            "format": MANIFEST_FORMAT,
-            "count": len(slots),
+            "format": MANIFEST_FORMAT if baseline_zeros else PRE_C14_MANIFEST_FORMAT,
+            "count": len(signal),
             "offsets": offsets,
             "decimals": decimals,
         }
+        if baseline_zeros:
+            manifest["baseline_zeros"] = zeros
         return _save(pdf, profile), manifest, signal
 
 
 def _encode(
-    slots: list[_Slot], targets: list[float], decimals: list[int] | None
-) -> list[Decimal]:
+    slots: list[_Slot], targets: list[float | None], decimals: list[int] | None
+) -> list[Decimal | int]:
     """The operands that write `targets` (page-point positions, chains
     accumulated as C8 reads them). With per-slot decimals (C7), each chained
     operand is the difference from the previous position as it will be read
     back (error feedback), so every position is within half a step of its
     target at any chain depth. With None (a legacy manifest), each operand is
-    the difference of the targets with decimals_for(k), as before 2026-10-27."""
-    out: list[Decimal] = []
+    the difference of the targets with decimals_for(k), as before 2026-10-27.
+    A target None is a baseline zero (C14): written 0, its position is its
+    predecessor's as read back, so the feedback passes through it."""
+    out: list[Decimal | int] = []
     read_back: list[float] = []
     for n, (slot, p) in enumerate(zip(slots, targets)):
+        if p is None:
+            out.append(0)
+            read_back.append(read_back[slot.prev] if slot.prev is not None else 0.0)
+            continue
         if decimals is None:
             base = targets[slot.prev] if slot.prev is not None else 0.0
             d = decimals_for(slot.k)
@@ -671,19 +807,23 @@ def inject(syntax_pdf: bytes, manifest: dict, signal: list[float]) -> bytes:
     """Write decrypted (watermarked) Signal values back into a PDF with the
     same structure (the Syntax PDF, or another copy of the document), with
     the manifest's written precision and error feedback along text-line
-    chains (C7; a legacy manifest: the C7 step, no feedback)."""
+    chains (C7; a legacy manifest: the C7 step, no feedback). The manifest's
+    baseline zeros (C14) are written as 0."""
     with pikepdf.open(io.BytesIO(syntax_pdf)) as pdf:
         streams, slots = _walk(pdf)
         profile = _profile(pdf, syntax_pdf, streams)
-        offsets = _offsets(manifest, len(slots))
-        if len(signal) != len(slots):
+        kept, offsets = _signal_map(manifest, len(slots))
+        _check_zeros(streams, slots, kept)
+        if len(signal) != len(kept):
             raise ValueError(
-                f"{len(signal)} Signal values for {len(slots)} layout slots"
+                f"{len(signal)} Signal values for {len(kept)} layout slots"
             )
         for n, v in enumerate(signal):
             if not math.isfinite(v):
                 raise ValueError(f"Signal value {n}: {v} is not finite")
-        positions = [p + o for p, o in zip(signal, offsets)]
+        positions: list[float | None] = [None] * len(slots)
+        for w, p, o in zip(kept, signal, offsets):
+            positions[w] = p + o
         operands = _encode(slots, positions, _slot_decimals(manifest, streams, slots))
         for slot, x in zip(slots, operands):
             _operands(streams, slot)[slot.operand] = x
@@ -692,29 +832,35 @@ def inject(syntax_pdf: bytes, manifest: dict, signal: list[float]) -> bytes:
 
 
 def extract(pdf_bytes: bytes, manifest: dict) -> list[float]:
-    """Read the Signal (p - o per value) back out of a decrypted or leaked PDF."""
+    """Read the Signal (p - o per value) back out of a decrypted or leaked PDF
+    (without the manifest's baseline zeros, C14)."""
     return read(pdf_bytes).signal(manifest)
 
 
 def chains(pdf_bytes: bytes) -> list[int | None]:
-    """For each Signal value, the index of the previous value of its
-    text-line chain (C8), or None for a chain anchor or a matrix value. The
-    PDF's own operands are the differences along these chains."""
+    """For each walk value (as signal_values), the index of the previous
+    value of its text-line chain (C8), or None for a chain anchor or a matrix
+    value. The PDF's own operands are the differences along these chains.
+    The Signal's own chains skip a format-4 manifest's baseline zeros (C14):
+    Layout.signal_chains."""
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
         return [slot.prev for slot in _walk(pdf)[1]]
 
 
 def count(pdf_bytes: bytes) -> int:
-    """Number of Signal values the traversal finds in a PDF."""
+    """Number of values the traversal finds in a PDF: the Signal's M, plus
+    the baseline zeros of a format-4 manifest (C14)."""
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
         return len(_walk(pdf)[1])
 
 
 @dataclass(frozen=True)
 class SignalValue:
-    """One Signal value of a PDF, as the traversal finds it."""
+    """One value of a PDF as the traversal finds it: a Signal value, or a
+    baseline zero that a format-4 manifest leaves out of the Signal (C14;
+    signal_slots gives the Signal's walk indices)."""
 
-    index: int  # position in the Signal (walk order), 0..M-1
+    index: int  # position in the walk, 0..count-1 (the Signal index before C14)
     operator: str  # "cm", "Tm", "Td" or "TD"
     position: int  # operand of the instruction: 4, 5 (e, f) or 0, 1 (tx, ty)
     k: float  # operand unit -> page points (C2)
@@ -749,7 +895,8 @@ def _signal_values(streams: list[_Stream], slots: list[_Slot]) -> list[SignalVal
 
 
 def signal_values(pdf_bytes: bytes) -> list[SignalValue]:
-    """Every Signal value of a PDF, in walk order. Read-only."""
+    """Every value the walk visits in a PDF, in walk order (the baseline
+    zeros included, C14). Read-only."""
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
         return _signal_values(*_walk(pdf))
 
@@ -761,9 +908,11 @@ def rewrite_signal(
 ) -> bytes:
     """A copy of the PDF in which each Signal operand is replaced by fn(value).
 
-    fn is called once per value, in walk order, with the values of the
-    original PDF (all computed before any change, so a text-line chain's
-    point does not follow earlier replacements). It returns None to keep the
+    fn is called once per value of signal_values (a format-4 manifest's
+    baseline zeros included, C14: an attacker can edit them too), in walk
+    order, with the values of the original PDF (all computed before any
+    change, so a text-line chain's point does not follow earlier
+    replacements). It returns None to keep the
     operand, a float for a new operand value in the operand's own unit (not
     page points), or a Decimal, written exactly as given.
 
@@ -787,7 +936,9 @@ def rewrite_signal(
         profile = _profile(pdf, pdf_bytes, streams)
         decimals = None
         if manifest is not None:
-            _offsets(manifest, len(slots))  # format and count
+            # format and structure (the baseline zeros are rewritten like
+            # any other walk value: fn decides)
+            _check_zeros(streams, slots, _signal_map(manifest, len(slots))[0])
             decimals = _slot_decimals(manifest, streams, slots)
         carry: list[float] = []  # intended - read-back position, pt (feedback)
         for slot, v in zip(slots, _signal_values(streams, slots)):

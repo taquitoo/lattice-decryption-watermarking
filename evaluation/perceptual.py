@@ -413,7 +413,7 @@ def displaced(pdf, cls, pages, klass, page, rms, seed):
     level). Returns (copy, displacement)."""
     from ldw import signal
 
-    syntax, manifest, signal_ = signal.split(pdf)
+    syntax, manifest, signal_ = signal.split(pdf, baseline_zeros=False)  # as X15 ran
     rng = random.Random(seed)
     z = np.array([rng.gauss(0, 1) if c == klass else 0.0 for c in cls])
     on = np.array([c == klass and p == page for c, p in zip(cls, pages)])

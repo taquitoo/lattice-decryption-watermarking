@@ -113,7 +113,7 @@ def build() -> dict:
         values = signal.signal_values(pdf)
         _v, pages, cls, _info = perceptual.classify(pdf)
         page = Counter(pages).most_common(1)[0][0]  # the page with most coordinates
-        syntax, manifest, sig = signal.split(pdf)
+        syntax, manifest, sig = signal.split(pdf, baseline_zeros=False)  # as studied
         seed = SEED + 100 + di
         z = draw(len(sig), seed)
         on = np.array([p == page for p in pages])

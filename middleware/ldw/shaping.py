@@ -7,10 +7,11 @@ decrypted value, so the user's watermark on that value is kappa times the plain 
 the tracer scores the leak against kappa times each user's expected watermark. A larger
 watermark where the layout hides it lets the leaker be accused after a copy is rounded
 back to round originals (EVALUATION.md X15). The scales are public: the manifest carries
-them, and they follow from the Syntax anyway.
+them, and they follow from the Syntax anyway. The classes are computed over every walk
+value; a baseline zero (C14) is no Signal value and gets no kappa.
 
 Opt-in (the user, 2026-11-15): off unless the broadcaster asks for a map. Without a map
-nothing changes (manifest format 2, the plain watermark). The default map is `map9`
+nothing changes (the plain watermark; a manifest without "shaping"). The default map is `map9`
 (X15's map 9: every class at 0.15 pt, regular line spacing at 0.1, the baselines of
 glyph-positioned lines at 0.05). A custom map gives some classes other amplitudes, the
 rest keep sigma_w.
@@ -111,7 +112,11 @@ def classify(values: list[signal.SignalValue], pages: int) -> list[str]:
     axes); a text x is aligned (shared with another x on its page within TOL), inline
     (continuing a line) or isolated; a text y is inline (within half the leading of its
     neighbour), regular spacing (a common line step away) or other; an inline y on a
-    glyph-positioned line is glyph-y; an x without its y (`TD`) is td-x."""
+    glyph-positioned line is glyph-y; an x without its y (`TD`) is td-x.
+
+    It classifies every walk value, the baseline zeros included (C14: they shape the
+    lines it sees, as in X15); the kappas are taken for the Signal values only
+    (`signal.signal_slots`)."""
     cls: list[str | None] = [None] * len(values)
     for v in values:
         if v.operator == "cm":
@@ -273,17 +278,29 @@ def effective_count(kappas: list[float]) -> float:
 def shape(
     manifest: dict, name: str, amp: dict[str, float], kappas: list[float]
 ) -> dict:
-    """The manifest of a shaped document (format 3): the plain one plus the map."""
+    """The manifest of a shaped document: the plain one plus the map, one kappa per
+    Signal value. Format 4 (split's, C14) stays 4; format 2 (a document split before
+    C14) becomes 3."""
+    fmt = manifest.get("format")
+    if fmt not in (signal.PRE_C14_MANIFEST_FORMAT, signal.MANIFEST_FORMAT):
+        raise ValueError(f"cannot shape a Signal manifest of format {fmt!r}")
+    if fmt == signal.PRE_C14_MANIFEST_FORMAT:
+        fmt = signal.SHAPED_MANIFEST_FORMAT
     return {
         **manifest,
-        "format": signal.SHAPED_MANIFEST_FORMAT,
+        "format": fmt,
         "shaping": {"map": name, "amplitudes": amp, "kappa": kappas},
     }
 
 
 def kappa_of(manifest: dict) -> list[float] | None:
-    """The manifest's scales, checked, or None for a document without shaping."""
-    if manifest.get("format") != signal.SHAPED_MANIFEST_FORMAT:
+    """The manifest's scales, checked, or None for a document without shaping
+    (format 3 is always shaped, format 4 when it has "shaping", C14)."""
+    fmt = manifest.get("format")
+    shaped = fmt == signal.SHAPED_MANIFEST_FORMAT or (
+        fmt == signal.MANIFEST_FORMAT and "shaping" in manifest
+    )
+    if not shaped:
         if "shaping" in manifest:
             raise ValueError("malformed Signal manifest: shaping in an unshaped format")
         return None

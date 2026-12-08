@@ -9,7 +9,7 @@ import pymupdf
 import pytest
 
 from conftest import SMALL_CONFIG, USERS, uncompressed, word_origins
-from stat_bounds import Z, max_abs_bound, rel_std_of_std, slot_kurtosis
+from stat_bounds import DECODING_ERROR, Z, max_abs_bound, rel_std_of_std, slot_kurtosis
 from ldw import (
     Credential,
     Payload,
@@ -193,7 +193,7 @@ def test_documents_encrypted_before_the_precision_change_keep_the_c7_rule(
     split = signal.split
 
     def old_split(pdf_bytes):
-        syntax, manifest, values = split(pdf_bytes)
+        syntax, manifest, values = split(pdf_bytes, baseline_zeros=False)
         del manifest["decimals"]
         return syntax, {**manifest, "format": 1}, values
 
@@ -215,3 +215,85 @@ def test_documents_encrypted_before_the_precision_change_keep_the_c7_rule(
     result = trace_document(s, copy, epsilon=1e-7)
     assert result.accused == ["bob"]
     assert result.scores["bob"] == pytest.approx(1, abs=1e-4)
+
+
+def test_a_copy_keeps_the_originals_baseline_zeros(store, glyph_payload):
+    """C14: every user's copy of a pdfium-style document writes each baseline
+    zero as 0, every glyph of a line on one baseline, and every Signal value
+    as the original plus the user's watermark, up to the written rounding (a
+    step of at most 0.001 pt with error feedback, so half of it) and the
+    scheme's decoding error (stat_bounds.DECODING_ERROR)."""
+    pdf, payload, copies = glyph_payload
+    record, original, manifest = store.document(payload.doc_id.hex)
+    zeros = manifest["baseline_zeros"]
+    walk = signal.signal_values(pdf)
+    assert len(zeros) == 928 and len(original) == manifest["count"] == 1096
+    assert len(walk) == len(original) + len(zeros)
+    for user, copy in copies.items():
+        written = signal.signal_values(copy)
+        assert all(written[i].written == 0 for i in zeros)
+        w = store.engine.expected_watermark(
+            record, store.user_key(user), store.master_key
+        )
+        leaked = signal.extract(copy, manifest)
+        assert len(leaked) == len(original)
+        for p, m, x in zip(leaked, original, w):
+            assert abs(p - m - x) <= 0.0005 + DECODING_ERROR
+        # each line's glyphs share one baseline, as in the original
+        for i in zeros:
+            q = written[i].prev
+            assert written[i].point == (written[q].point if q is not None else 0.0)
+    with pymupdf.open(stream=copies["alice"]) as doc:
+        raw = doc[0].get_text("rawdict")
+    ys = {}
+    for block in raw["blocks"]:
+        for line in block.get("lines", []):
+            for span in line["spans"]:
+                for ch in span["chars"]:
+                    y = round(ch["origin"][1], 6)
+                    ys[y] = ys.get(y, 0) + 1
+    assert sorted(ys.values()) == [12] * 21  # 21 lines of 12 glyphs
+
+
+@pytest.mark.parametrize("shape", [None, "map9"])
+def test_payloads_split_before_baseline_zeros_still_decrypt_and_trace(
+    tmp_path, monkeypatch, shape
+):
+    """Backward compatibility (C14): a document encrypted before C14 has a
+    format-2 manifest (format 3 when shaped) whose Signal is every walk
+    value, its baseline zeros included. Its payload still decrypts as then
+    (the zeros carry the watermark, so few stay 0) and its leak is traced to
+    its user. The old broadcaster is simulated by the split of that time."""
+    from conftest import glyph_document
+    from stat_bounds import CHECK_FAILURE, binomial_bound
+
+    from ldw import encrypt_document, shaping, trace_document
+
+    split = signal.split
+    pdf = glyph_document()
+    s = Store.create(tmp_path / "s", SMALL_CONFIG)
+    for user in ("alice", "bob"):
+        s.add_user(user)
+    with monkeypatch.context() as m:
+        m.setattr(signal, "split", lambda b: split(b, baseline_zeros=False))
+        payload = encrypt_document(s, pdf, "old.pdf", shape=shape)
+    _, original, manifest = s.document(payload.doc_id.hex)
+    assert manifest["format"] == (2 if shape is None else 3)
+    assert "baseline_zeros" not in manifest
+    assert len(original) == len(signal.signal_values(pdf)) == 2024
+    if shape is not None:
+        assert len(shaping.kappa_of(manifest)) == 2024
+    copy = decrypt_document(payload, s.credentials()["bob"])
+    zeros = signal.split(pdf)[1]["baseline_zeros"]
+    written = signal.signal_values(copy)
+    # each zero is written with the watermark: its operand, a difference of
+    # two slots (at least 0.05 pt RMS) plus a carried rounding, is written 0
+    # (|operand| < 0.0005 pt) with probability below 0.01. Every other zero
+    # shares no slot with the next, so each half is binomial (F9: each bound
+    # fails with probability at most CHECK_FAILURE / 2)
+    for half in (zeros[0::2], zeros[1::2]):
+        bound = binomial_bound(len(half), 0.01, CHECK_FAILURE / 2)
+        assert sum(written[i].written == 0 for i in half) <= bound < len(half) / 10
+    result = trace_document(s, copy, epsilon=CHECK_FAILURE)
+    assert result.accused == ["bob"]
+    assert result.coordinates == 2024

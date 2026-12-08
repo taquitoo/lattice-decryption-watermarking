@@ -104,9 +104,11 @@ def encrypt_document(
     if shaped is not None:
         with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
             pages = len(pdf.pages)
-        kappas = shaping.kappa(
+        # classes over the walk, a kappa per Signal value (no baseline zero, C14)
+        walk = shaping.kappa(
             shaping.classify(signal.signal_values(pdf_bytes), pages), shaped[1]
         )
+        kappas = [walk[i] for i in signal.signal_slots(manifest)]
         # the weighted score spreads as sqrt(1 / M_eff) instead of sqrt(1 / M)
         estimate *= math.sqrt(len(values) / shaping.effective_count(kappas))
     if estimate >= 1:

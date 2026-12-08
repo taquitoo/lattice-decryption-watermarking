@@ -13,6 +13,14 @@ import math
 
 CHECK_FAILURE = 1e-7
 
+# Bound (pt) on a decrypted value's distance from original + expected watermark
+# at SMALL_CONFIG: the baseline error e_sys / Delta (A16), which expected_watermark
+# leaves out. Measured 2026-12-07: about Gaussian with std 2.45e-8 pt (6 encryptions
+# of 1,100-1,200 values, every std within 2%; largest of 44,000 values 1.2e-7, 4.9 std).
+# 1e-6 pt is 40 std, so no value of any test exceeds it with probability above 1e-300.
+# Times kappa for a shaped value. A copy's position is that, plus at most half its step.
+DECODING_ERROR = 1e-6
+
 
 def two_sided_z(p: float = CHECK_FAILURE) -> float:
     """z with P(|Z| > z) = p for a standard normal Z."""

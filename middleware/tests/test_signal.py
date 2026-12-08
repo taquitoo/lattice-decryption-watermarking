@@ -9,6 +9,7 @@ import pymupdf
 import pytest
 
 from conftest import (
+    glyph_document,
     insert_noop,
     uncompressed,
     make_pdf,
@@ -199,6 +200,7 @@ def test_structure_mismatch_is_rejected():
 def legacy(manifest: dict) -> dict:
     """The manifest as split wrote it before 2026-10-27 (format 1: no
     decimals), as stored documents and payloads of that time carry it."""
+    assert not manifest.get("baseline_zeros")  # format 1 has every walk value
     return {"format": 1, "count": manifest["count"], "offsets": manifest["offsets"]}
 
 
@@ -251,7 +253,7 @@ def test_split_records_the_decimals_of_each_operator_class():
         ]
     )
     _, manifest, _ = signal.split(pdf)
-    assert signal.MANIFEST_FORMAT == 2
+    assert signal.MANIFEST_FORMAT == 4
     assert manifest["decimals"] == {"cm": 1, "Tm": 3, "Td": 3}
     assert manifest["decimals"] == signal.class_decimals(signal.signal_values(pdf))
     assert signal.split(make_pdf([b"q 1 0 0 1 1 2 cm Q"]))[1]["decimals"] == {"cm": 0}
@@ -451,7 +453,8 @@ def test_operands_are_written_exactly():
     assert b"0.0000001 0 0 -0.0000009 0 0 cm" in data
     assert b"1234567890123.4567 w" in data
     # k = 40 gives 7 decimals: a step of 4e-6 pt (C7), here a value of 1.2e-5 pt
-    assert values[-2] == pytest.approx(1.2e-5)
+    # (the last value: the ty written 0 is a baseline zero, C14)
+    assert values[-1] == pytest.approx(1.2e-5)
     marked = signal.inject(syntax, manifest, values)
     with pikepdf.open(io.BytesIO(marked)) as doc:
         assert b"0.0000003 0 Td" in doc.pages[0].Contents.read_bytes()
@@ -897,15 +900,24 @@ def test_malformed_decimals_raise_value_error(decimals):
 def test_every_manifest_format_is_read_and_others_rejected():
     """Tracing a document stored before C7's revision reads its format 1
     manifest (only count and offsets matter for reading), and a shaped
-    document's format 3 (C13) reads like format 2; unknown formats are
+    document's format 3 (C13) reads like format 2: every walk value. Format 4
+    (C14) reads the walk without its baseline zeros; unknown formats are
     refused."""
-    pdf = make_pdf([LAYOUT])
-    _, manifest, values = signal.split(pdf)
+    pdf = make_pdf([LAYOUT.replace(b"ET Q", b"2 0 Td (e) Tj ET Q")])
+    _, manifest, values = signal.split(pdf, baseline_zeros=False)
+    assert manifest["format"] == signal.PRE_C14_MANIFEST_FORMAT == 2
+    assert set(manifest) == {"format", "count", "offsets", "decimals"}
+    assert signal.extract(pdf, manifest) == values
+    assert len(values) == len(signal.signal_values(pdf)) == 11
     assert signal.extract(pdf, legacy(manifest)) == signal.extract(pdf, manifest)
     shaped = {**manifest, "format": signal.SHAPED_MANIFEST_FORMAT}
     assert signal.extract(pdf, shaped) == signal.extract(pdf, manifest)
-    assert signal.MANIFEST_FORMATS == (1, 2, 3)
-    for fmt in (0, 4, None, "2", True):
+    _, current, kept = signal.split(pdf)
+    assert current["format"] == signal.MANIFEST_FORMAT == 4
+    assert current["baseline_zeros"] == [10]  # the ty of "2 0 Td"
+    assert signal.extract(pdf, current) == kept == values[:10]
+    assert signal.MANIFEST_FORMATS == (1, 2, 3, 4)
+    for fmt in (0, 5, None, "2", True):
         with pytest.raises(ValueError, match="unsupported Signal manifest format"):
             signal.extract(pdf, {**manifest, "format": fmt})
 
@@ -952,8 +964,14 @@ def test_fingerprint_definition():
 def test_layout_and_manifest_round_trip():
     pdf = make_pdf([LAYOUT])
     syntax, manifest, values = signal.split(pdf)
-    assert signal.MANIFEST_FORMAT == 2 and manifest["format"] == 2
-    assert set(manifest) == {"format", "count", "offsets", "decimals"}
+    assert signal.MANIFEST_FORMAT == 4 and manifest["format"] == 4
+    assert set(manifest) == {
+        "format",
+        "count",
+        "offsets",
+        "decimals",
+        "baseline_zeros",
+    }
     assert signal.load_manifest(signal.dump_manifest(manifest)) == manifest
     layout = signal.read(pdf)
     assert layout.signal(manifest) == signal.extract(pdf, manifest)
@@ -1136,3 +1154,206 @@ def test_no_earlier_revision_or_orphan_reaches_the_syntax_or_a_copy():
                 if isinstance(obj, pikepdf.Stream):
                     assert b"123.456" not in obj.read_bytes()
                     assert b"987.654" not in obj.read_bytes()
+
+
+# --- Baseline zeros (DECISIONS.md C14) -------------------------------------
+
+
+def _zeros_of(values) -> list[int]:
+    """The Td ty operands written as exactly 0 (what split detects, C14)."""
+    return [
+        v.index
+        for v in values
+        if v.operator == "Td" and v.position == 1 and v.written == 0
+    ]
+
+
+def test_baseline_zeros_leave_the_signal():
+    """C14: split lists every Td ty written as exactly 0 (any spelling) in the
+    manifest (format 4) and leaves it out of the Signal: M = walk values -
+    zeros. Horizontal zeros, TD (whose ty is no walk value) and a ty that is
+    small but not 0 stay. The walk, the fingerprint and the Syntax are the
+    same as without C14, and the Signal's chains skip the zeros."""
+    pdf = make_pdf(
+        [b"BT 1 0 0 1 10 10 Tm 0 5 Td 3 0 TD 2 0.0 Td 2 -0 Td 2 0.001 Td ET"]
+    )
+    syntax, manifest, values = signal.split(pdf)
+    assert manifest["baseline_zeros"] == [6, 8]
+    assert signal.signal_slots(manifest) == [0, 1, 2, 3, 4, 5, 7, 9, 10]
+    walk = signal.signal_values(pdf)
+    assert values == [walk[i].point for i in signal.signal_slots(manifest)]
+    assert manifest["count"] == len(values) == 9
+
+    pdf = glyph_document(pages=2, lines=3, glyphs=5)
+    walk = signal.signal_values(pdf)
+    syntax, manifest, values = signal.split(pdf)
+    old_syntax, old, every = signal.split(pdf, baseline_zeros=False)
+    zeros = _zeros_of(walk)
+    assert manifest["format"] == 4 and manifest["baseline_zeros"] == zeros
+    assert len(zeros) == 2 * (3 * 4 + 5) == 34
+    assert manifest["count"] == len(values) == len(walk) - len(zeros) == 50
+    assert old["format"] == 2 and old["count"] == len(every) == len(walk)
+    assert values == [every[i] for i in signal.signal_slots(manifest)]
+    assert syntax == old_syntax
+    assert all(v.written == 0 for v in signal.signal_values(syntax))
+    assert signal.fingerprint(syntax) == signal.fingerprint(pdf)
+    assert signal.extract(pdf, manifest) == values
+    # A line start chains to the previous line start, through the zeros
+    layout = signal.read(pdf)
+    slots = signal.signal_slots(manifest)
+    for j, q in enumerate(layout.signal_chains(manifest)):
+        a = walk[slots[j]].prev
+        while a is not None and a in zeros:
+            a = walk[a].prev
+        assert q == (slots.index(a) if a is not None else None)
+    assert layout.signal_chains(old) == layout.chains
+
+
+def test_a_copy_writes_baseline_zeros_as_0_and_glyphs_share_their_baseline():
+    """C14 on a pdfium-style document: a copy writes every baseline zero as
+    exactly `0`, the original's text, and every glyph of a line lands on the
+    same baseline (each line shifted as one), seen by PyMuPDF too."""
+    import random
+    import re
+    from collections import Counter
+
+    pdf = glyph_document(pages=1, lines=5, glyphs=8)
+    syntax, manifest, values = signal.split(pdf)
+    rng = random.Random(11)
+    copy = signal.inject(syntax, manifest, [v + rng.gauss(0, 0.05) for v in values])
+
+    def operands(data: bytes) -> list[tuple[bytes, bytes]]:
+        with pikepdf.open(io.BytesIO(data)) as doc:
+            stream = doc.pages[0].Contents.read_bytes()
+        return re.findall(rb"(\S+) (\S+) Td", stream)
+
+    before, after = operands(pdf), operands(copy)
+    assert [ty == b"0" for _, ty in before] == [ty == b"0" for _, ty in after]
+    assert sum(ty == b"0" for _, ty in after) == 5 * 7 + 8
+    assert [tx for tx, _ in after] != [tx for tx, _ in before]  # watermarked
+
+    def baselines(data: bytes) -> Counter:
+        with pymupdf.open(stream=data) as doc:
+            raw = doc[0].get_text("rawdict")
+        return Counter(
+            round(ch["origin"][1], 6)
+            for block in raw["blocks"]
+            for line in block.get("lines", [])
+            for span in line["spans"]
+            for ch in span["chars"]
+        )
+
+    assert sorted(baselines(pdf).values()) == [8] * 6
+    moved = baselines(copy)
+    assert sorted(moved.values()) == [8] * 6  # 6 lines of 8 glyphs, as one
+    assert set(moved) != set(baselines(pdf))
+    # The walk's view: every zero sits exactly at its predecessor's position
+    written = signal.signal_values(copy)
+    for i in manifest["baseline_zeros"]:
+        v = written[i]
+        assert v.written == 0
+        assert v.point == (written[v.prev].point if v.prev is not None else 0.0)
+
+
+def test_chains_through_baseline_zeros_keep_error_feedback():
+    """C7, C8, C14: along long chains interleaving kept values and baseline
+    zeros, in a scaled text space (k = 0.75) and with a zero anchoring the y
+    chain, every Signal position is within half a step of its target at any
+    depth: the zeros pass the carried rounding on (deterministic: seeded)."""
+    import random
+
+    lines = b" ".join(
+        b"(x) Tj 1.3337 0 Td (y) Tj 0 0 Td 0 -1.10717 Td" for _ in range(200)
+    )
+    pdf = make_pdf(
+        [b"BT /F1 1 Tf 0.75 0 0 0.75 100.5 700.25 Tm 0 0 Td " + lines + b" ET"]
+    )
+    syntax, manifest, values = signal.split(pdf)
+    assert len(manifest["baseline_zeros"]) == 401
+    rng = random.Random(5)
+    noisy = [v + rng.gauss(0, 0.05) for v in values]
+    copy = signal.inject(syntax, manifest, noisy)
+    written = signal.signal_values(copy)
+    positions = signal.read(copy).positions
+    slots = signal.signal_slots(manifest)
+    assert signal.extract(copy, manifest) == [positions[w] for w in slots]
+    decimals = manifest["decimals"]
+    deepest = 0
+    for j, w in enumerate(slots):
+        v = written[w]
+        d = signal.matched_decimals(v.k, decimals[signal.operator_class(v.operator)])
+        assert abs(positions[w] - noisy[j]) <= v.k * 10.0**-d / 2 + 1e-9
+        depth, q = 0, v.prev
+        while q is not None:
+            depth, q = depth + 1, written[q].prev
+        deepest = max(deepest, depth)
+    assert deepest > 500
+    for i in manifest["baseline_zeros"]:
+        v = written[i]
+        assert v.written == 0
+        assert v.point == (positions[v.prev] if v.prev is not None else 0.0)
+
+
+def test_baseline_zeros_come_from_the_manifest_only():
+    """C14: the set is the original's, read from the manifest, never
+    re-detected on a copy: an attacker who writes a kept value as 0 and a
+    zero as something else changes what a re-detection would find, not the
+    Signal read with the manifest. rewrite_signal visits every walk value,
+    and the edited zero moves the rest of its chain (positions are read as
+    rendered)."""
+    pdf = glyph_document(pages=1, lines=2, glyphs=4)
+    syntax, manifest, values = signal.split(pdf)
+    copy = signal.inject(syntax, manifest, [v + 0.01 for v in values])
+    zeros = manifest["baseline_zeros"]
+    walk = signal.signal_values(copy)
+    # the second line start's ty, the first kept ty after a zero
+    kept_y = next(
+        v.index
+        for v in walk
+        if v.operator == "Td" and v.position == 1 and v.index not in zeros and v.prev
+    )
+    edited = max(i for i in zeros if i < kept_y)
+
+    def attack(v):
+        return {edited: Decimal("0.5"), kept_y: Decimal("0")}.get(v.index)
+
+    calls = []
+    attacked = signal.rewrite_signal(
+        copy, lambda v: calls.append(v) or attack(v), manifest
+    )
+    assert len(calls) == len(walk) == len(values) + len(zeros)
+    assert signal.split(attacked)[1]["baseline_zeros"] != zeros
+    got = signal.extract(attacked, manifest)
+    slots = signal.signal_slots(manifest)
+    assert len(got) == len(values) == manifest["count"]
+    assert got == [signal.signal_values(attacked)[w].point for w in slots]
+    j = slots.index(kept_y)
+    # the line start's ty: 0 written, the zero's 0.5 (k = 1) carried
+    assert got[j] == pytest.approx(walk[edited].point + 0.5)
+
+
+@pytest.mark.parametrize(
+    "zeros",
+    [None, "1", [1.0], [True], [3, 1], [1, 1], [-1], [10**6], [0]],
+)
+def test_malformed_baseline_zeros_raise_value_error(zeros):
+    """C14: a format-4 manifest lists ascending walk indices of Td ty
+    operands; anything else is malformed for extract (which does not see
+    operators: index 0, a Td tx, only fails the writers), inject and
+    rewrite_signal. The key in an older format is refused too."""
+    pdf = glyph_document(pages=1, lines=1, glyphs=3)
+    syntax, manifest, values = signal.split(pdf)
+    bad = {**manifest, "baseline_zeros": zeros}
+    if zeros is None:
+        del bad["baseline_zeros"]
+    pattern = "malformed Signal manifest|document structure does not match"
+    if zeros != [0]:
+        with pytest.raises(ValueError, match=pattern):
+            signal.extract(pdf, bad)
+    with pytest.raises(ValueError, match=pattern):
+        signal.inject(syntax, bad, values)
+    with pytest.raises(ValueError, match=pattern):
+        signal.rewrite_signal(pdf, lambda v: None, bad)
+    old = {**signal.split(pdf, baseline_zeros=False)[1], "baseline_zeros": []}
+    with pytest.raises(ValueError, match="baseline_zeros in a format before 4"):
+        signal.extract(pdf, old)

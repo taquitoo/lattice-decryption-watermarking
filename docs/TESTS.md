@@ -70,8 +70,8 @@ The tables classify each check:
 ### Shared helpers and fixtures
 
 - **`engine/tests/test_util.hpp`**: `Check` and `Finish` (one line per check, exit code), `ThrowsInvalid`, vector helpers (`Dot`, `MaxAbs`, `Sub`), `Centered(poly)` (coefficients centred mod q, for white-box checks), `PeakRssKb`/`CurrentRssKb` (memory checks), `Sci`, and the statistics: `kCheckFailure` = 10⁻⁷, `TwoSidedZ`, `RelStdOfSampleStd`, `UpperGammaQ`, `IncompleteBeta`, `InvertCdf`, `ChiSquareStdWindow`, `FStdWindow`, `SlotKurtosis`, `SlotTail`; `SmallConfig()` (N = 2048, Δ = `kSmallScale`).
-- **`middleware/tests/conftest.py`**: `SMALL_CONFIG`, `USERS` (alice, bob, carol, dave); PDF builders `make_pdf` (pages, Form XObjects, `/UserUnit`) and `text_document` (default 12 pages × 50 lines: 1,224 Signal values in two blocks at N = 2048, integer coordinates, one scaled text space per page); `word_origins` (PyMuPDF word positions); module-scoped fixtures `store` (four users), `document`, `payload` and `copies` (each user's copy decrypted from the serialized payload), so each test file gets its own store; attack and edit helpers `round_operands`, `resave_stripped`, `insert_noop`, `uncompressed`; `raw_pdf` (a one-page PDF written byte by byte: chosen header lines, content-stream compressor, /ID, unreferenced objects and an incremental update).
-- **`middleware/tests/stat_bounds.py`**: `CHECK_FAILURE`, `two_sided_z`, `Z`, `rel_std_of_std`, `slot_kurtosis`, `slot_tail`, `max_abs_bound`, `leaker_score_band`, `binomial_bound`; tested in `test_stat_bounds.py`.
+- **`middleware/tests/conftest.py`**: `SMALL_CONFIG`, `USERS` (alice, bob, carol, dave); PDF builders `make_pdf` (pages, Form XObjects, `/UserUnit`), `text_document` (default 12 pages × 50 lines: 1,224 Signal values in two blocks at N = 2048, integer coordinates, one scaled text space per page) and `glyph_document` (pdfium-style, every glyph placed with `dx 0 Td`, C14: by default 4 pages × 20 lines of 12 glyphs plus a scaled glyph line per page, 1,096 Signal values and 928 baseline zeros); `word_origins` (PyMuPDF word positions); module-scoped fixtures `store` (four users), `document`, `payload` and `copies` (each user's copy decrypted from the serialized payload) and `glyph_payload` (the glyph document, its payload and each user's copy), so each test file gets its own store; attack and edit helpers `round_operands`, `resave_stripped`, `insert_noop`, `uncompressed`; `raw_pdf` (a one-page PDF written byte by byte: chosen header lines, content-stream compressor, /ID, unreferenced objects and an incremental update).
+- **`middleware/tests/stat_bounds.py`**: `CHECK_FAILURE`, `two_sided_z`, `Z`, `rel_std_of_std`, `slot_kurtosis`, `slot_tail`, `max_abs_bound`, `leaker_score_band`, `binomial_bound`; tested in `test_stat_bounds.py`. `DECODING_ERROR` (1e-6 pt): the bound on a decrypted value's distance from original + expected watermark at `SMALL_CONFIG` (e_sys/Δ, A16: measured std 2.45e-8 pt, so 40 std), times κ when shaped.
 - **`engine/python/tests/test_bindings.py`** has its own module fixtures: `keys` (an engine, its keys and three users), `signal` (2,500 values in three blocks), `own_objects` and `foreign` (one object of each kind from this engine and from a base-2^11 engine).
 
 ---
@@ -331,9 +331,9 @@ Calibration of the accusation threshold over about 10⁴ innocent scores (G3, A1
 
 ## Middleware tests (`middleware/tests/`)
 
-### `test_signal.py` (fast, 63 functions, 92 collected)
+### `test_signal.py` (fast, 68 functions, 105 collected)
 
-The Signal/Syntax split (`ldw.signal`, C1–C10, D5): which values are Signal, their units, chains, offsets, written precision, the fingerprint, the public read/rewrite API and the file-level properties a copy keeps (C11). Synthetic PDFs from `make_pdf`/`text_document`, and from `raw_pdf` for the file-level tests; no store. `assert_round_trip` checks that the Syntax has zeros, and that injecting the original Signal restores every word position (10⁻⁴ pt) and the extracted values.
+The Signal/Syntax split (`ldw.signal`, C1–C10, C14, D5): which values are Signal, their units, chains, offsets, written precision, the baseline zeros, the fingerprint, the public read/rewrite API and the file-level properties a copy keeps (C11). Synthetic PDFs from `make_pdf`/`text_document`/`glyph_document`, and from `raw_pdf` for the file-level tests; no store. `assert_round_trip` checks that the Syntax has zeros, and that injecting the original Signal restores every word position (10⁻⁴ pt) and the extracted values.
 
 | Test | What it checks | Kind | Tier | Protects |
 |---|---|---|---|---|
@@ -363,7 +363,7 @@ The Signal/Syntax split (`ldw.signal`, C1–C10, D5): which values are Signal, t
 | `test_error_feedback_keeps_every_position_within_half_a_step` | along a 300-line chain at 3 decimals, every position is within 0.0005 pt of its target; rounding the differences without feedback drifts beyond 0.002 pt | exact (seeded) | fast | C7, C8 |
 | `test_format_keeps_integer_digits` | `format_operand` cases (integers, negative zero, trailing zeros, rounding) | exact | fast | C7 |
 | `test_unreadable_instructions_are_skipped` | an unmatched `Q`, malformed `cm`/`Td`, a `Td` with k below the write step and an inline image stay in the Syntax, written back unchanged | exact | fast | C6, C7 |
-| `test_operands_are_written_exactly` | operands below 10⁻⁶ or beyond 15 significant digits keep their digits (pikepdf's own encoding rounds them); a k = 40 value gets 7 decimals | exact | fast | C7 |
+| `test_operands_are_written_exactly` | operands below 10⁻⁶ or beyond 15 significant digits keep their digits (pikepdf's own encoding rounds them); a k = 40 value gets 7 decimals (its ty, written 0, is a baseline zero) | exact | fast | C7 |
 | `test_resources_inherited_from_the_page_tree` | a page without `/Resources` uses its parent's Form XObjects | exact | fast | C5 |
 | `test_form_xobject_drawn_at_several_scales_takes_its_first_unit` | a form drawn at scale 2 then 1 takes k = 2, and its second use moves half as far | exact | fast | C5, TODO "Middleware coverage gaps" |
 | `test_malformed_manifests_are_rejected` | undecodable, non-JSON and non-object manifests, and an unknown format, raise named `ValueError`s | error path | fast | C6 |
@@ -387,10 +387,10 @@ The Signal/Syntax split (`ldw.signal`, C1–C10, D5): which values are Signal, t
 | `test_rewrite_signal_with_a_manifest_writes_like_inject` | with the manifest, rewriting with None or the copy's own values changes nothing; shifted floats get the matched decimals and land within half a step of the intended positions (error feedback); without a manifest or with a legacy one, `decimals_for(k)` and no feedback | exact | fast | C7, C10 |
 | `test_rewrite_signal_checks_the_manifest` | a manifest of another count, or without the document's classes, raises | error path | fast | C7, C10 |
 | `test_malformed_decimals_raise_value_error` (8 cases: missing, a list, negative, float, string, boolean, a missing class, an unknown class) | `inject` and `rewrite_signal` raise "malformed Signal manifest", never fall back to another rule | error path | fast | C7 |
-| `test_every_manifest_format_is_read_and_others_rejected` | `extract` reads formats 1, 2 and 3 (shaped, C13) alike; formats 0, 4, None, "2" and true are refused | error path | fast | C7, C13, D4 |
+| `test_every_manifest_format_is_read_and_others_rejected` | `extract` reads formats 1, 2 and 3 (shaped, C13) alike, every walk value (`split(..., baseline_zeros=False)` gives format 2); format 4 (C14) reads the walk without its baseline zeros; formats 0, 5, None, "2" and true are refused | error path | fast | C7, C13, C14, D4 |
 | `test_no_private_signal_name_is_used_outside_signal_py` | no file in `middleware/`, `evaluation/`, `corpus/` or `scripts/` uses a private `signal._*` name (the pattern is checked against probes first) | exact | fast | C10 |
 | `test_fingerprint_definition` | the fingerprint is the SHA-256 of the documented per-slot lines (format 1) | exact | fast | D5 |
-| `test_layout_and_manifest_round_trip` | manifest format 2 (count, offsets, decimals) round-trips through `dump_manifest`/`load_manifest`; `Layout.signal` equals `extract` | exact | fast | C6 |
+| `test_layout_and_manifest_round_trip` | manifest format 4 (count, offsets, decimals, baseline zeros) round-trips through `dump_manifest`/`load_manifest`; `Layout.signal` equals `extract` | exact | fast | C6 |
 | `test_malformed_offsets_raise_value_error` (15 cases: a list, out-of-range, negative and non-integer indices, strings, booleans, None, NaN, infinities, 1e400, a huge integer, a JSON 1e400) | `extract` and `inject` raise "malformed Signal manifest", not another exception or a non-finite value | error path | fast | C3 (fix in c031353) |
 | `test_inject_refuses_non_finite_values` (NaN, +inf, −inf) | `inject` raises naming the value's index | error path | fast | C10, A25 |
 | `test_copies_keep_the_header_lines_and_version` (4 headers: qpdf's length, longer with CR/CRLF ends, a long binary comment, text on the header line alone) | the Syntax PDF and a copy start with the original's header and comment lines byte for byte, have its version and open without warnings | exact | fast | C11 |
@@ -400,6 +400,11 @@ The Signal/Syntax split (`ldw.signal`, C1–C10, D5): which values are Signal, t
 | `test_rewritten_content_streams_keep_the_zlib_level` (levels 1, 6, 9) | a rewritten content stream is exactly `zlib.compress(data, level)` at the original's level | exact | fast | C11 |
 | `test_an_unknown_compressor_keeps_its_zlib_header_level` | a stream no zlib level reproduces (memLevel 1) is rewritten with the same two zlib header bytes | exact | fast | C11 |
 | `test_no_earlier_revision_or_orphan_reaches_the_syntax_or_a_copy` | an incremental update's earlier content stream and an unreferenced stream, both holding clean coordinates, appear in neither the Syntax PDF nor a copy (raw bytes, every decoded stream, and the copy fully uncompressed) | security invariant | fast | C11 |
+| `test_baseline_zeros_leave_the_signal` | `split` lists exactly the `Td` ty written as 0 (`0.0`, `-0` too; not tx = 0, `TD`, or 0.001) as `baseline_zeros` (format 4) and leaves them out of the Signal: M = walk values − zeros on a glyph document; `signal_slots` maps the Signal to the walk; Syntax, fingerprint and walk equal the pre-C14 split's (`baseline_zeros=False`, format 2); `Layout.signal_chains` skips the zeros to the nearest Signal ancestor and equals `chains` for format 2 | exact | fast | C14, C8, D5 |
+| `test_a_copy_writes_baseline_zeros_as_0_and_glyphs_share_their_baseline` | on a pdfium-style page (seeded stand-in watermark) every baseline zero's operand is written `0` exactly where the original's is, the x operands move, and PyMuPDF finds 6 baselines of 8 glyphs each in the copy as in the original (every line shifted as one); each zero sits at its predecessor's position | exact (seeded) | fast | C14 |
+| `test_chains_through_baseline_zeros_keep_error_feedback` | 200 lines interleaving kept values and zeros at k = 0.75, a zero anchoring the y chain: every Signal position is within half its step of the target at depths over 500, `extract` gives the walk positions at `signal_slots`, every zero is written 0 at its predecessor's position | exact (seeded) | fast | C14, C7, C8 |
+| `test_baseline_zeros_come_from_the_manifest_only` | an attacker writing a kept ty as 0 and a zero as 0.5 changes what a re-detection would find, not the Signal read with the manifest (M values at the manifest's slots); `rewrite_signal` visits every walk value; the edited zero moves its chain's next line start by 0.5 pt | exact | fast | C14, C10 |
+| `test_malformed_baseline_zeros_raise_value_error` (9 cases: missing, a string, floats, booleans, unsorted, repeated, negative, outside the walk, a `Td` tx) | `extract` (but for the tx case, which it cannot see), `inject` and `rewrite_signal` refuse them; `baseline_zeros` in format 2 is refused | error path | fast | C14 |
 
 ### `test_payload.py` (fast, 14 functions, 30 collected)
 
@@ -458,9 +463,9 @@ The broadcaster's store (D6, D8, D9): conftest's store, or a fresh store per tes
 | `test_documents_are_stored_as_specified` | `document()` returns record, original (f64 LE in `original.bin`) and manifest; `meta.json` has name, count, dither, fingerprint and creation time; an existing document id is never overwritten | exact | fast | D5, D6 |
 | `test_concurrent_add_user_processes` | two processes adding the same id: exactly one succeeds and its credential is the stored one | end-to-end | slow | D6 |
 
-### `test_client.py` (11 functions; 1 slow)
+### `test_client.py` (13 functions, 14 collected; 1 slow)
 
-Client decryption (§5.2): conftest's store, payload and the four users' copies.
+Client decryption (§5.2): conftest's store, payload and the four users' copies, and the glyph document's (`glyph_payload`).
 
 | Test | What it checks | Kind | Tier | Protects |
 |---|---|---|---|---|
@@ -475,8 +480,10 @@ Client decryption (§5.2): conftest's store, payload and the four users' copies.
 | `test_the_pdf_id_does_not_depend_on_the_time` | two decryptions 1.1 s apart are byte-identical | exact | slow | (fix in c031353) |
 | `test_a_signed_payload_with_a_corrupt_syntax_fails_authentication` | a correctly signed payload with a corrupt C_syn is refused by AES-GCM | error path | fast | D2 |
 | `test_documents_encrypted_before_the_precision_change_keep_the_c7_rule` | a payload and stored document with a format-1 manifest (an old broadcaster's split) decrypt with the former rule (6 decimals at k = 1, `decimals_for(k)` at most) and the copy accuses its user (ε = 10⁻⁷, score 1 within 10⁻⁴) | statistical, end-to-end | fast | C7, D4 |
+| `test_a_copy_keeps_the_originals_baseline_zeros` | on the glyph document (M = 1,096, 928 zeros) every user's copy writes each baseline zero as 0 at its predecessor's position, every Signal value is the original plus the user's expected watermark within half a 0.001 pt step plus `DECODING_ERROR` (1e-6 pt, 40 std of e_sys/Δ), and PyMuPDF finds 21 baselines of 12 glyphs on a page | exact | fast | C14, C7 |
+| `test_payloads_split_before_baseline_zeros_still_decrypt_and_trace` (unshaped, `map9`) | a glyph document encrypted by the pre-C14 split has a format-2 (shaped: 3) manifest of all 2,024 walk values; bob's copy writes the zeros with the watermark (at most a binomial bound of them 0, per alternate half, at `CHECK_FAILURE`/2 each) and accuses only bob on 2,024 coordinates (ε = 10⁻⁷) | statistical, end-to-end | fast | C14, C13, D4 |
 
-### `test_broadcast.py` (fast, 9 functions)
+### `test_broadcast.py` (fast, 10 functions)
 
 The broadcaster (`encrypt_document`): the grid dither (C9), input checks and the untraceable-document warning (D14).
 
@@ -491,8 +498,9 @@ The broadcaster (`encrypt_document`): the grid dither (C9), input checks and the
 | `test_tiny_document_warns_and_still_round_trips` | a two-value document raises `UntraceableDocumentWarning` (estimate 4.1 ≥ 1 at n = 4), and is still encrypted and decrypted with both values | exact | fast | D14, A15 |
 | `test_ordinary_document_does_not_warn` | the standard document (M = 1,224) raises no such warning | exact | fast | D14 |
 | `test_warning_counts_at_least_one_user` | in a store without users the estimate uses n = 1 and says so | exact | fast | D14 |
+| `test_baseline_zeros_are_not_encrypted` | a small glyph document (9 Signal values, 5 zeros, 14 walk values) warns with M = 9; the stored manifest is `split`'s (format 4), the stored original its Signal and the record's length 9 | exact | fast | C14, D14 |
 
-### `test_shaping.py` (fast, 12 functions, 20 collected)
+### `test_shaping.py` (fast, 13 functions, 21 collected)
 
 Perceptual shaping (`shaping.py`, C13): the classifier, the maps, a shaped copy and its trace. Conftest's store (a shaped copy of the standard-sized document for bob is a module fixture).
 
@@ -502,22 +510,24 @@ Perceptual shaping (`shaping.py`, C13): the classifier, the maps, a shaped copy 
 | `test_glyph_positioned_lines_and_the_other_classes` | on a page with a 12 pt leading, a line positioned glyph by glyph (6 pt steps) has its baselines in glyph-y and a word-positioned one (40 pt) in inline-y; aligned line starts, inline positions and a `cm` block get their classes | exact | fast | C13 |
 | `test_named_and_custom_maps` | `map9`'s amplitudes (0.15, line spacing 0.1, glyph baselines 0.05), a returned copy; a custom map keeps 0.05 elsewhere; unknown names and classes, empty maps, amplitudes below 0.05 or above 1, booleans, strings and NaN are refused | exact, error path | fast | C13 |
 | `test_kappa_and_the_effective_count` | κ = amplitude / 0.05; M_eff = (Σκ²)²/Σκ⁴ (M for uniform κ, 2500/410 for five values at 1 and five at 3, 0 for none) | exact | fast | C13 |
-| `test_a_manifests_scales_are_checked` | format 2 has no scales; a format-3 manifest returns its κ; shaping in format 2, a missing or short κ list, κ outside [1, 20], infinite, NaN, boolean or a string are refused | error path | fast | C13 |
-| `test_a_shaped_copy_carries_kappa_times_the_watermark` | the stored manifest is map9's with κ from the classes; every written position equals the original plus κ times bob's expected watermark within half a 0.001 pt step plus 1e-8 (dividing by κ and multiplying back distorts nothing), and the unshaped writer given m + κw writes the same layout within one step | exact | fast | C13, C7 |
-| `test_values_at_the_edges_survive_shaping` | at κ = 20 (1 pt RMS), `cm` values at ±1023.999 (the coarse offsets' edge, C3), 1024.5, 5000.25, 0 and 0.001 come back as original + 20w within half a step plus 1e-7 | exact | fast | C13, C3, A12 |
+| `test_a_manifests_scales_are_checked` | format 2 has no scales; a format-3 manifest returns its κ; shaping in format 2, a missing or short κ list, κ outside [1, 20], infinite, NaN, boolean or a string are refused; format 4 has scales only with `shaping` (and `shape` keeps it format 4), formats 1 and 3 cannot be shaped | error path | fast | C13, C14 |
+| `test_a_shaped_copy_carries_kappa_times_the_watermark` | the stored manifest is map9's with κ from the classes; every written position equals the original plus κ times bob's expected watermark within half a 0.001 pt step plus κ `DECODING_ERROR` (dividing by κ and multiplying back distorts nothing), and the unshaped writer given m + κw writes the same layout within one step | exact | fast | C13, C7 |
+| `test_values_at_the_edges_survive_shaping` | at κ = 20 (1 pt RMS), `cm` values at ±1023.999 (the coarse offsets' edge, C3), 1024.5, 5000.25, 0 and 0.001 come back as original + 20w within half a step plus 20 `DECODING_ERROR` | exact | fast | C13, C3, A12 |
 | `test_the_leaker_of_a_shaped_copy_is_accused` | the trace of bob's shaped copy names the shaped map, accuses only bob, whose scores in both domains are 1 within `leaker_score_band`, and keeps every innocent under both thresholds | statistical, end-to-end | fast | C13, A15, E3 |
-| `test_unshaped_documents_are_unchanged` | without a map the stored manifest is format 2 without shaping and the trace reports none | exact | fast | C13 |
+| `test_unshaped_documents_are_unchanged` | without a map the stored manifest is format 4 without shaping and the trace reports none | exact | fast | C13 |
 | `test_shaping_with_the_dither_warns_and_encrypts` | `ShapingWithDitherWarning` with both (the document is still shaped), none with either alone | exact | fast | C13, C9 |
 | `test_the_untraceable_warning_counts_what_a_shaped_document_is_worth` | a 44-value document shaped unevenly is worth 4 values and warns (D14 with M_eff), the same document unshaped does not | exact | fast | C13, D14 |
 | `test_a_bad_map_is_refused_before_anything_is_stored` | an unknown class is refused and no document is added | error path | fast | C13 |
+| `test_a_shaped_document_with_baseline_zeros` | the glyph document with `map9`: format 4 with `shaping`, κ the walk's classes' at `signal_slots` (1,096), carol's copy writes the zeros as 0 and the original plus κ times her watermark within half a step plus κ `DECODING_ERROR`, and only carol is accused (ε = 10⁻⁷, score 1 within `leaker_score_band`) | statistical, end-to-end | fast | C13, C14 |
 
-### `test_trace.py` (fast, 25 functions, 29 collected)
+### `test_trace.py` (fast, 26 functions, 30 collected)
 
-Tracing a leaked PDF (`trace_document`; §6, A15, D5, E3): conftest's store and copies, and a `twice` fixture (the same PDF encrypted twice in a two-user store).
+Tracing a leaked PDF (`trace_document`; §6, A15, D5, E3): conftest's store and copies, the glyph document's copies (`glyph_payload`), and a `twice` fixture (the same PDF encrypted twice in a two-user store).
 
 | Test | What it checks | Kind | Tier | Protects |
 |---|---|---|---|---|
 | `test_trace_single_leaker` | each of the four copies accuses exactly its user at ε = 10⁻⁷, with score 1 within `leaker_score_band` (1.4·10⁻³ at M = 1,224) | statistical, end-to-end | fast | A15, TM 2–3 |
+| `test_the_leaker_of_a_glyph_positioned_copy_is_accused` | each of the four copies of the glyph document is traced on its 1,096 Signal values (928 baseline zeros skipped in both domains) and accuses exactly its user at ε = 10⁻⁷, with scores 1 within `leaker_score_band` in both domains | statistical, end-to-end | fast | C14, A15, E3 |
 | `test_trace_averaging_coalition` | the average of alice's and bob's copies accuses both, with no coalition size given | statistical, end-to-end | fast | A15, TM 2 |
 | `test_every_copy_has_the_documents_fingerprint` | the stored fingerprint is the original's and every copy's | exact | fast | D5 |
 | `test_trace_after_stripping_metadata_and_resaving` | a re-saved copy without metadata is matched and traced | end-to-end | fast | D5 |
@@ -582,7 +592,7 @@ The corpus (F7): nine real PDFs in `corpus/`, pinned by `corpus/manifest.json`. 
 | `test_the_corpus_covers_what_it_should` | the manifest's fingerprint format is current; the corpus has two columns, tables, a reused form, CJK, offsets, several blocks, whole numbers, k ≥ 30, and distinct fingerprints | exact | fast | F7 |
 | `test_each_pdf_matches_the_manifest` (9 documents) | the SHA-256 and everything `corpus/manifest.py` describes (count, units, offsets, chains, decimals per class, fingerprint, …) equal the manifest | exact | fast (`reportlab-integer`: slow) | F7, C2, C3, C8, D5 |
 | `test_split_and_inject_restore_the_syntax` (8 documents) | split and inject give the same decoded streams, the values within 20 write steps, and the same text | exact | fast (`reportlab-integer`: slow) | C6, C7 |
-| `test_copies_follow_the_originals_decimals_per_class` (9 documents) | the manifest's decimals per class equal the original's and the pinned ones; a copy (seeded stand-in watermark) writes at most the matched decimals, each position within half a step; per class no more than the original except where a clamp acts, which happens exactly on `reportlab-integer`, `scan`, `gs-redistilled`, `xelatex-cjk` (whole-number classes, 0.001 pt) and `chromium-page` (the C7 step) | exact (seeded) | fast (`reportlab-integer`: slow) | C7 |
+| `test_copies_follow_the_originals_decimals_per_class` (9 documents) | the manifest's decimals per class equal the original's and the pinned ones; a copy (seeded stand-in watermark) writes at most the matched decimals, each Signal position within half a step and each baseline zero (C14) as 0; per class no more than the original except where a clamp acts, which happens exactly on `reportlab-integer`, `scan`, `gs-redistilled`, `xelatex-cjk` (whole-number classes, 0.001 pt) and `chromium-page` (the C7 step) | exact (seeded) | fast (`reportlab-integer`: slow) | C7 |
 | `test_a_leaked_copy_is_traced_to_its_user` (8 documents) | bob's copy keeps the text; at most bob is accused at ε = 10⁻⁷; bob scores 1 within `leaker_score_band(M, 0.001)` in each domain (the written rounding) and is accused exactly when a threshold is below 1 (outside that guard band); documents of 200+ values must accuse him | statistical, end-to-end | fast (`reportlab-integer`: slow) | A15, TM 2–3 |
 | `test_large_operand_units_shift_by_points_not_units` | in `cairo-slides`, values at k > 5 and at k = 1 both move by about σ_w in points (σ in 0.02–0.1 pt), each written with at most its unit's C7 decimals | statistical | fast | C2, C7 |
 | `test_the_same_form_xobject_is_drawn_more_than_once` | `latex-article` really draws one Form XObject several times (the C5 case is exercised) | exact | fast | C5 |
