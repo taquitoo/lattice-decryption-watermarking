@@ -42,6 +42,13 @@
    "frozen_at_commit": "4c2be4f",
    "note": "the run of 2026-11-12 reported in EVALUATION.md X16; working tree of chore/review-fixes on top of the commit recorded"
   },
+  "X19-measures": {
+   "bytes": 6267273,
+   "sha256": "2851bf47c4dafde2ac0b9bdaa088b895f5e83661b172e79bd60069994ff626bc",
+   "result_written": "2026-12-08",
+   "frozen_at_commit": "6db336c",
+   "note": "X19 run of 2026-12-07 and the fixed-tolerance pass of 2026-12-08; size_study.py as committed with it"
+  },
   "X2": {
    "bytes": 215406,
    "sha256": "f3f97699b176f353823153edf2b9e2c82966bb4927d8c37cbb9eb916eef8b901",

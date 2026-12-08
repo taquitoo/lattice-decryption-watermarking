@@ -1,0 +1,13 @@
+{
+ "f05": {
+  "verdict": "not acceptable",
+  "note": "It's very readable, but clearly noticeable. The thing is that the up and down characters are very noticeable for 0.05 as well."
+ },
+ "f17": {
+  "verdict": "acceptable"
+ },
+ "f20": {
+  "verdict": "acceptable",
+  "note": "It's visible, but not as blatant. In many lines it's not noticeable, it's just a few ones where you can clearly see it, so I'd deem it as somewhat acceptable. I've noticed as well that for the \"Current 0.05\" option, whereas some lines get better, some other lines do get worse than with map 9."
+ }
+}

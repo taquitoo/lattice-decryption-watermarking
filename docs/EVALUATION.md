@@ -28,6 +28,7 @@ Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ 
   - [X15. Perceptual shaping maps](#x15-perceptual-shaping-maps-against-rounding): ten maps of a public scale per value, against rounding a copy to whole points (both domains), on 84 documents; the map of the opt-in feature (C13) and the render checks behind it.
   - [X16. Performance](#x16-performance): the time of every operation, the sizes, and the document pipeline against the same PDF handling without the scheme.
   - [X17. Re-distilled leaks](#x17-re-distilled-leaks): copies re-saved by nine PDF tools (159 documents): whether they are traced, whether the watermark survives in the glyph positions, and which identification checks survive.
+  - [X19. Watermark size](#x19-watermark-size): the plain watermark and `map9` from 0.05 down to 0.005 pt, against rounding, noise, drift, blind snapping and coalitions (84 documents), and the cost of keeping baseline zeros (C14).
 - **Other measurements:**
   - [Exposure](#exposure-how-predictable-real-layouts-are): how many of a document's values an attacker can predict without any key.
   - [Wild corpus survey](#wild-corpus-survey): sizes, units, decimals and predictability of 2,000 web PDFs by producer family.
@@ -610,6 +611,37 @@ The members' spread carries the same factor: at 5 blocks A14's model was 10% low
 - **Info Title** is missing from 47% of documents and survives only Ghostscript, whose leaks the layout fingerprint already identifies. **XMP DocumentID** survives no rewriting tool: it is gone exactly when it would be needed. Neither adds value, so the metadata hint stays unimplemented (TODO.md, the user's rule of 2026-11-20).
 - **A changed Producer** reliably marks a re-distilled file.
 - The raw data, the leaks and `REPORT.md` are in `build/evaluation/x17/`. The leaks are derived from wild PDFs, so they are never committed (F13). The leak set is reused to compare the identification methods (D16, D17) on the branch.
+
+## X19. Watermark size
+
+`evaluation/size_study.py` (not in `run.py`). Run of 2026-12-07 (about 5 CPU hours, 3 workers), and an added pass on 2026-12-08 (`--fixed-tolerances`, about 3 CPU hours). The question: how small can σ_w be and still serve? Nothing justifies 0.05 pt from first principles (TODO.md, "Justify σ_w = 0.05 pt better"). X15's 84 documents, records, store and leakers (5 records, 20 users, ε = 10⁻⁶, both domains): no encryption runs; each copy is rebuilt from the record's expected watermarks, scaled by a public factor f to every value (exactly the copy a scale Δ/f would give), and written as the client writes it (C7). At f = 1 the plain copy and its traces reproduce X15's exactly. Sizes f = 1, 0.8, 0.6, 0.4, 0.2, 0.1 (0.05 to 0.005 pt RMS), for the plain watermark and for `map9` with every amplitude times f; and at f = 1 both again with baseline zeros kept (C14). Attacks on each copy: rounding every position to 0.01–1 pt or every operand to 0.01–1 unit; Gaussian noise of 0.01–0.1 pt; X11's blind snapping attacks and coherent drift; coalitions averaging 2, 4 and 8 copies. Re-distillation (X17) is not included: such leaks are not traced at any size yet. Cells: documents with the leaker accused in all 5 records; raw per-user scores in `build/evaluation/X19/` (and `fixed/`), measures frozen as `X19-measures`.
+
+**No false accusation** in any trace of either pass (84 documents × 5 records; 14 copies × 27 attacks, then 10 copies × 11 snapping attacks; both domains).
+
+**What the size does not change:** the clean leak (median margin 7.13 at every size, every leaker accused down to 0.005 pt) and coalitions (97%, 93% and 84% of the members of coalitions of 2, 4 and 8 accused at every size). Both follow from the per-trace threshold: the leaker's score against everyone else's depends on M, not on the amplitude, while the written step (≤ 0.001 pt, C7) stays small against the watermark.
+
+**What it changes: every displacement the leaker adds** (plain watermark):
+
+| attack | 0.05 | 0.04 | 0.03 | 0.02 | 0.01 | 0.005 |
+|---|---:|---:|---:|---:|---:|---:|
+| positions rounded to 0.01 pt | 84 | 84 | 84 | 84 | 84 | 83 |
+| positions rounded to 0.1 pt | 82 | 82 | 80 | 75 | 56 | 39 |
+| positions rounded to 1 pt | 43 | 38 | 27 | 14 | 0 | 0 |
+| noise 0.025 pt | 84 | 83 | 81 | 80 | 68 | 47 |
+| noise 0.05 pt | 81 | 80 | 78 | 67 | 47 | 38 |
+| noise 0.1 pt | 73 | 69 | 59 | 48 | 38 | 5 |
+| drift 0.1 pt | 76 | 71 | 66 | 54 | 41 | 26 |
+| X11 metric snapping | 83 | 83 | 82 | 80 | 78 | 76 |
+| X11 C1 light | 80 | 77 | 76 | 70 | 63 | 59 |
+| X11 C2 medium | 46 | 42 | 33 | 22 | 11 | 7 |
+| X11 C3 strong | 28 | 21 | 13 | 5 | 0 | 2 |
+
+- **Snapping at today's tolerances.** The first run scaled X11's tolerances with the size, as an attacker reading the public σ_w would; a smaller tolerance snaps less, and those attacks came out *weaker* as the watermark shrank (C3: 28 documents at 0.05 pt, 43 at 0.005 pt). An attacker need not scale them, so the table gives the added pass, with the 0.05 pt tolerances on every smaller copy; the scaled results stay in the raw data.
+- **Which documents fail first:** the large wild per-family files (M ≈ 10,000–16,000) hold at almost every size; the small ones and those whose positions sit on whole points fail first.
+- **Reading it against visibility:** what matters is the displacement a leaker can add unseen. If 0.05 pt is about the visible limit, a leaker can add 0.05 pt of noise for free: the watermark holds on 81 documents at 0.05 pt, 78 at 0.03, 67 at 0.02 and 47 at 0.01. Re-saving tools write 2–3 decimals (rounding to 0.01 pt or finer): harmless at every size. The visual judgement of the sizes is still to be made (TODO.md).
+- **`map9`** follows the same pattern from its larger start (1 pt rounding: 64 documents at f = 1, 44 at f = 0.4, 4 at f = 0.1). Scaled to the plain watermark's RMS (f = 0.4, 0.057 pt) it resists rounding to 1 pt like the plain one (44 documents against 43), so most of shaping's gain comes from its larger amplitude.
+- **Baseline zeros kept (C14, at f = 1):** 32 of the 84 documents have them, 43–48% of the Signal on pdfium, Canva, Skia, Qt/wkhtmltopdf and PDFlib. Clean margins shrink as √(1 − share) (Canva 17.2 → 12.4); rounding and coalitions almost unchanged (losses only on two small documents, M = 186 and 310); against font-metric snapping the glyph-positioned documents lose most (plain: pdfium's leaker escapes C2 in 4 of 5 records; `map9`: Qt/wkhtmltopdf's escapes metric snapping and C2 in all 5). Details in DECISIONS.md C14.
+- **Limits:** the copies come from X15's records, encrypted before C14 (the baseline-zero copies are simulated on them); the size is simulated by a public scale, exact for the watermark but not for the coarse offsets of a larger Δ (C3: the no-wrap bound halves at half the size); visibility is not measured here.
 
 ## Exposure: how predictable real layouts are
 
