@@ -17,6 +17,7 @@ Throughout, the score is the normalized correlation S_j = ⟨w_leak, w_exp,j⟩ 
   - [X1. Separation as the document grows](#x1-separation-as-the-document-grows): how the leaker's score separates from innocent users' as the number of Signal values M grows.
   - [X2. Quantization and noise](#x2-quantization-and-noise-eq-9): rounding a copy to a coarser grid or adding noise, against the predicted limit δ\* (Eq 9). Includes rounding whole-number originals back to their grid.
   - [X3. Averaging coalitions](#x3-averaging-coalitions-eq-10): leaks averaged from c copies, against the collusion bounds (Eq 10).
+  - [X3b. Averaging coalitions that add noise](#x3b-averaging-coalitions-that-add-noise): leaks averaged from c copies plus noise no larger than the watermark.
   - [X4. Attacks on a real PDF](#x4-attacks-on-a-real-pdf-the-corpuss-latex-article): the corpus's LaTeX article through the real pipeline, its operands rounded to fewer decimals or copies averaged, scored in both domains.
   - [X5. Rounding round originals, and the dither](#x5-rounding-back-to-the-grid-of-round-originals-and-the-dither): whole-number documents rounded back to their grid, and what the dither (C9) keeps.
   - [X6. An invisible offset?](#x6-can-an-invisible-offset-do-the-same): whether a per-block offset that keeps alignments survives snapping (it does not).
@@ -51,7 +52,7 @@ What the project claims about the implementation, where each claim is measured, 
 | 4 | A single leaker is identified | X1 (from M = 64 values), X4, X17 | Holds for leaks that keep the watermark's statistics (see 10) and the content streams' structure: **a copy re-saved by a tool that rewrites the streams (cairo, Ghostscript, MuPDF's convert, a print to PDF) is not traced**, although the watermark survives in its glyph positions (X17) |
 | 5 | No innocent user is accused, whatever the leakers do | The per-trace bound (A15); X7 (119,760 innocent scores); no false accusation in any experiment | Holds given the sampler assumption, which has one measured deviation (the introduction above; THREAT_MODEL.md) |
 | 6 | Tracing survives quantization up to δ\* | X2, X4 | Holds with the corrected δ\* (Eq 9 is about 6× too optimistic) |
-| 7 | Averaging coalitions are caught: every member up to c\*/4, half at c\* | X3, X8, X13 | Holds for coalitions that combine their copies; c\* levels off on long documents (X13). **A coalition of ℓ + 1 = 9 recipients removes the watermark completely from its keys and the payload alone** (found 2026-12-09, verified at N = 2,048 and 2^15: PAPER_CORRECTIONS item 31, `docs/dev-logs/coalition-recovery-2026-12-09/`); 2 to 8 members: rough estimate only (8 within reach, 7 not; TODO.md, "Coalitions"). Plain averaging only: averaging plus noise is not measured |
+| 7 | Averaging coalitions are caught: every member up to c\*/4, half at c\* | X3, X3b, X8, X13 | Holds for coalitions that combine their copies; c\* levels off on long documents (X13). **A coalition of ℓ + 1 = 9 recipients removes the watermark completely from its keys and the payload alone** (found 2026-12-09, verified at N = 2,048 and 2^15: PAPER_CORRECTIONS item 31, `docs/dev-logs/coalition-recovery-2026-12-09/`); 2 to 8 members: rough estimate only (8 within reach, 7 not; TODO.md, "Coalitions"). **With noise no larger than the watermark the ceiling falls to about √M/(zρ)** (X3b: ≈ 19 at M = 4,096, ≈ 40 at 16,384 for a leak less displaced than one copy) |
 | 8 | Publishing copies does not reveal the user's key | Written precision (C7) and signed payloads (D8); "Security estimate" | Holds by estimate; key recovery from unrounded values is not demonstrated at a small N (TODO.md) |
 | 9 | The scheme is secure at 128 bits | "Security estimate" (A22) | Holds against outsiders by estimate; the analysis for users is not written (TODO.md, "Apply the paper corrections"); coalitions of ℓ + 1 recipients recover each ciphertext's e₁ (row 7) |
 | 10 | Tracing resists a leaker who knows the scheme | X5, X6, X11, X15 | **Does not hold** on small or regular documents (X11), nor on whole-number documents under rounding without shaping (X5); with the opt-in shaping (C13) the leaker survives rounding to 1 pt on 64 of 84 documents (X15), at a visible cost |
@@ -67,6 +68,7 @@ What the project claims about the implementation, where each claim is measured, 
 - **Quantization (Eq 9).** The per-trace threshold narrows with the attacker's noise, so tracing survives a step δ up to **δ\* = σ_w √(12 (M/z² − (1 + 1/ℓ)))** ≈ σ_w √(12M)/z: 1.3 pt for the LaTeX article (crossover measured between 1 and 2 pt) and 3.7–3.9 pt for a full block (between 2 and 4 pt). With the old fixed threshold it was 0.42–0.78 pt. **Eq 9's σ_w √(12M) is still about 6× (= z) too optimistic** (7.6 and 22–23 pt), but the form √M is now right.
 - **Coalitions near the bounds (X8):** every member is caught at c\*/4 (2,400 member scores, none missed) and half at c\*, as the Gaussian member model predicts to within about 1 point at every c; the members' score tail is Gaussian down to 3.5σ.
 - **Collusion (Eq 10).** Half of an averaging coalition is caught at **c\* = M/(z²(1 + 1/ℓ) f)** (f = 1 on one block; X13): ≈ 97–103 at M = 4,096 (49% caught at c = 96) and ≈ 370–410 at M = 16,384 (90% at c = 256), without the tracer knowing c. Every member was caught up to c = 32 and 128, about c\*/3. In the paper's notation, C_B = √(2(1 + 1/ℓ)) ≈ 1.5 for the estimate.
+- **Collusion with noise (X3b, 2026-12-09): the c\* bounds hold only for plain averaging.** A coalition that adds noise of RMS ρσ_w to its average is caught only up to c ≈ √M/(zρ) (half the members): at ρ = 0.5, whose leak is less displaced than one copy, ≈ 19 at M = 4,096 and ≈ 40 at M = 16,384 (plain averaging: ≈ 96 and ≈ 366). Every point as predicted; no false accusation.
 - **Attacks on the real PDF behave as the model predicts** (X4). Rounding the operands to one decimal is traced in both domains; rounding to whole points escapes, at 0.65 pt RMS of visible damage.
 - **Rounding back to the grid of round originals removes the watermark completely** when a document's coordinates are integers (X5). **The opt-in dither (C9) now gets the leaker accused**: from A = 0.75 pt against operand rounding and from A = 1 pt against position rounding, with margins of 1.8–2.8× (it reached only 0.5× the fixed threshold). It is still visible, so it stays off by default. An invisible alternative (a rigid shift per text block) loses its trace to an attacker who snaps blocks back to the grid (X6).
 - **Written precision (X10, 2026-10-27).** Writing the document's own decimals with error feedback costs at most 0.6% of σ_w on every document whose producer writes decimals, leaves tracing unchanged, and removes the "more decimals than the producer" giveaway on all of them. Whole-number documents cannot be matched (the watermark needs 2–3 decimals), and no rule restores the originals' exact zeros. Implemented the same day (C7: per class, steps between the former C7 step and 0.001 pt): at most 5·10⁻⁴ pt added on every corpus document, leaker margins unchanged.
@@ -162,6 +164,32 @@ c users average their copies (w_leak = (1/c) Σ w_k). The 50 users outside the c
   - The factor 4 of Eq 27 asks for every member, not half of them.
   - For the paper's example (M = 10⁵, n = 10⁴, ε = 10⁻⁶): **c\* ≈ 1,930** (half the coalition caught), and Eq 27 gives **≈ 480**. The paper's "on the order of 10³" sits between the two.
 - **ℓ enters, weakly,** through the innocent spread's 1 + 1/ℓ (the spread of the per-slot energy of e1). This contradicts §6.3's statement that "ℓ does not factor into this spatial collusion bound".
+
+## X3b. Averaging coalitions that add noise
+
+c users average their copies and add Gaussian noise of RMS ρσ_w (ρ = 0, 0.5, 1, 2; one noise draw per encryption and ρ, shared by every c). Otherwise as X3: 50 innocent users, 3 encryptions per point, the per-trace threshold. Run 2026-12-09 (`run.py --only X3b`, 10 min; `docs/evaluation/data/X3b.json.gz`).
+
+| M | ρ | leak RMS (pt) | every member caught up to | half caught at (predicted) |
+|---:|---:|---:|---:|---:|
+| 1,024 | 0 | 0.050 → 0.006 | 12 | ≈ 24 (25) |
+| | 0.5 | 0.055 → 0.026 | 6 | ≈ 9 (8) |
+| | 1 | 0.070 → 0.051 | 3 | ≈ 5 (4) |
+| | 2 | 0.111 → 0.100 | 1 | ≈ 2.5 (2) |
+| 4,096 | 0 | 0.050 → 0.006 | 48 | > 64 (96) |
+| | 0.5 | 0.056 → 0.026 | 12 | ≈ 19 (19) |
+| | 1 | 0.070 → 0.050 | 6 | ≈ 10 (10) |
+| | 2 | 0.112 → 0.101 | 3 | ≈ 5 (5) |
+| 16,384 | 0 | 0.050 → 0.006 | ≥ 64 | > 64 (366) |
+| | 0.5 | 0.056 → 0.026 | 24 | ≈ 40 (40) |
+| | 1 | 0.071 → 0.050 | 12 | ≈ 20 (20) |
+| | 2 | 0.112 → 0.100 | 6 | ≈ 11 (10) |
+
+Leak RMS: the leak's displacement from the original at c = 1 → c = 64. "Every member caught up to": the largest c measured with 100% (the next c had 71–96%). Predicted: `common.guilty_mean` against z × `innocent_std` with the noise.
+
+- **A little noise collapses the ceiling from linear to square-root in M.** A member's expected score is (1/c)/(1/c + ρ²) and the threshold z√(((1 + 1/ℓ)/c + ρ²)/M)/(1/c + ρ²), so half the members are caught up to c ≈ √M/(zρ) once ρ²c ≫ 1, against c\* ∝ M for plain averaging. The predictions hold at every point.
+- **The noise costs the coalition nothing visible.** At ρ = 0.5 every coalition of c ≥ 2 leaks a layout *less* displaced than a single copy (σ_w√(1/c + 0.25) < σ_w), yet the ceiling falls from ≈ 96 to ≈ 19 at M = 4,096 and from ≈ 366 to ≈ 40 at M = 16,384. At ρ = 1 the leak is displaced like one copy (0.050 pt RMS).
+- **This is the classical limit of any additive watermark:** O(√(M/ln n)) colluders defeat it by averaging plus noise (Ergün, Kilian, Kumar, Eurocrypt 1999). The c\* bounds of X3, X8 and X13 hold only for coalitions that do not add noise.
+- **Innocent users were never accused:** 0 of 21,600 innocent scores over 432 traces.
 
 ## X4. Attacks on a real PDF (the corpus's LaTeX article)
 
@@ -744,7 +772,7 @@ The scheme's hardness assumptions at production parameters, with the lattice est
 - "Out of range" means the estimator finds no attack with a block size below the lattice dimension (it returns ∞). To quantify the margin, each instance was re-estimated with its dimensions halved until the cost became finite.
 - **The binding constraint is encryption and the trapdoor**, as in any RLWE scheme with q ≈ 2^58: the Homomorphic Encryption Standard allows log q ≈ 54–109 at N = 2,048–4,096 for 128 bits, matching the 93 / 239-bit pair. N = 2^15 is 8× more than 128-bit security needs at this modulus; N was chosen for packing (16,384 coordinates per ciphertext) and the 64-bit modulus, not for security. At N = 2^15 the HE Standard allows log q up to 881 for 128 bits, against our 58. The encryption instance counts 9N samples (c0's 8 polynomials and c1); since a₀ = 1, the first is u + e1₀, which only puts u in normal form (its width already equals the error's), so 8N are effective. That was not rerun; since the leak instances stop getting cheaper at m = 4n, 8N instead of 9N should not change the figures.
 - **Leaked copies do not endanger the key** while the written rounding stays at or above the 10⁻⁹ pt floor (`signal.MIN_SAFE_STEP`): every leak instance is far out of range at production, with any number of equations. **The number of equations matters** (rerun of 2026-11-20, `docs/evaluation/data/security-2026-11-20.json.gz`, image pinned by digest): with m = n the estimator swaps secret and error, so it attacks an error of the key's size (2^24.7) instead of the rounding; from m = 2n it uses the normal form, where the unknown has the rounding's size, and the cost falls until m = 4n, beyond which it no longer changes (8n gives the same figures). The rows "m ≥ 4n" are therefore the attacker's best case and the ones to quote: the margin is 8N/2^7 = 2,048 for every rounding, one halving less than the m = n rows showed at 10⁻⁶ pt, and only 2 bits above 128 at the 10⁻⁹ pt floor. Reaching m = 4n takes 64 full blocks of one user's copies (a block publishes N/2 real equations), about 230 PIC-sized documents. A shaped copy (C13) exposes the raw value at the class step divided by κ ≤ 20, i.e. at 5 × 10⁻⁸ pt, between the two other floors. The model otherwise favours the attacker (every equation published exactly up to rounding) but is heuristic: the rounding error is deterministic (LWR-like) and treated as Gaussian, and the estimate is the rough core-SVP one. Below an error of about 1 per coefficient (steps under ~4 × 10⁻¹² pt, or the raw doubles of `decrypt_signal`), the equations solve by linear algebra, which no estimate covers.
-- **Colluders can average their keys**: (1/c) Σ s_i = s + ḡ with ḡ of standard deviation σ_g/√c, a valid key whose decryptions carry exactly the averaged watermark. This is the averaging attack of §6.3, traced as in X3, not a new one.
+- **Colluders can average their keys**: (1/c) Σ s_i = s + ḡ with ḡ of standard deviation σ_g/√c, a valid key whose decryptions carry exactly the averaged watermark. This is the averaging attack of §6.3, traced as in X3, not a new one. Pooling keys is: ℓ + 1 = 9 recipients recover e1 and the clean document (PAPER_CORRECTIONS item 31).
 
 ## Reproducing
 

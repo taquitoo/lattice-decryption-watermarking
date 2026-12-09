@@ -3,6 +3,8 @@
 X1  separation: leaker and innocent scores as the number of values M grows
 X2  quantization and noise (Eq 9): the leaker's score against the threshold
 X3  averaging coalitions (Eq 10): which members are caught as c grows
+X3b averaging coalitions that add noise (TODO.md "Coalitions"; not in the
+    default full run: about 10 minutes)
 X4  real PDF (corpus: latex-article): attacks applied to the decrypted file
 X5  grid dither: an integer-coordinate PDF rounded back to its grid
 X6  invisible offsets: rigid per-block shifts against a grid-snapping attacker
@@ -246,6 +248,72 @@ def collusion(
                     f"{rows[-1]['member_mean']:.3f}"
                 )
     return {"innocents": innocents, "epsilon": EPSILON, "rows": rows}
+
+
+def collusion_noise(
+    pop: Population,
+    Ms: list[int],
+    cs: list[int],
+    noises: list[float],
+    innocents: int,
+    records: int,
+) -> dict:
+    """X3b: coalitions of c users average their copies and add Gaussian noise
+    of RMS noise * sigma_w (TODO.md, "Coalitions"). Raw data only: every
+    member's and innocent's score, the per-trace threshold and deviation, and
+    the leak's RMS displacement from the original; the measures and the
+    comparison with common.guilty_mean / innocent_std come afterwards.
+
+    Members are users[innocents:innocents + c], as in X3. For each M, record
+    and noise level one noise vector (seeded) is drawn and added to every c's
+    average, so the levels and sizes differ only in what they vary.
+    """
+    engine = pop.engine
+    users = pop.ensure(innocents + max(cs))
+    rng = random.Random(31)
+    rows = []
+    for M in Ms:
+        for r in range(records):
+            values = _layout(M, rng)
+            ct, record = engine.encrypt_signal(pop.public_key, values)
+            copies: list[list[float]] = []
+            for noise in noises:
+                draw = [rng.gauss(0.0, noise * SIGMA_W) for _ in range(M)]
+                for c in cs:
+                    while len(copies) < c:
+                        copies.append(
+                            engine.decrypt_signal(users[innocents + len(copies)], ct)
+                        )
+                    leak = [sum(col) / c + d for col, d in zip(zip(*copies[:c]), draw)]
+                    w = residual(leak, values)
+                    scored = users[: innocents + c]
+                    t = trace(pop, w, record, scored, c_max=c)
+                    rows.append(
+                        {
+                            "M": M,
+                            "record": r,
+                            "noise": noise,
+                            "c": c,
+                            "n": len(scored),
+                            "rms": math.sqrt(sum(x * x for x in w) / M),
+                            "threshold": t["threshold"],
+                            "deviation": t["deviation"],
+                            "estimate": t["estimate"],
+                            "members": t["scores"][innocents:],
+                            "innocents": t["scores"][:innocents],
+                        }
+                    )
+                    caught = sum(s > t["threshold"] for s in rows[-1]["members"])
+                    log(
+                        f"X3b M={M} r={r} noise={noise} c={c}: caught "
+                        f"{caught}/{c}, threshold {t['threshold']:.3f}"
+                    )
+    return {
+        "innocents": innocents,
+        "epsilon": EPSILON,
+        "sigma_w": SIGMA_W,
+        "rows": rows,
+    }
 
 
 TAIL_TS = [1.0, 2.0, 3.0, 3.5, 4.0, 4.5]  # X8's member tail points

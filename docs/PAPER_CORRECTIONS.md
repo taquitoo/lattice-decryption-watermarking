@@ -46,6 +46,7 @@ Notation used below: k = ⌈log_b q⌉ is the number of gadget digits (the paper
 | 29 | §7.2, Eq 12 | Clarify | the 0.15 pt envelope bounds glyph spacing; the Signal moves whole lines, whose tolerance (alignment) is a separate budget |
 | 30 | §7.1, the three reasons for N = 2^15 | Error | security needs only N ≥ 4,096; a larger N does not smooth the slot watermark; N buys packing and the collusion ceiling |
 | 31 | §6.3 (new) | Gap | a coalition of ℓ + 1 recipients recovers e₁ from their keys and the ciphertext, hence the clean plaintext: averaging is not the strongest coalition |
+| 32 | §6.3, Eq 10 | Gap | the collusion bound holds for plain averaging only; averaging plus noise no larger than the watermark caps coalitions at about √M/(zρ) |
 
 ---
 
@@ -653,4 +654,25 @@ coalitions restricted to combining their copies.
 
 **Why:** it bounds every collusion claim of §6.3 and the abstract; the scheme's traceability against coalitions holds only below ℓ + 1 users until a countermeasure exists.
 
-**Evidence:** `docs/dev-logs/coalition-recovery-2026-12-09/` (the probe and its output); TODO.md, "Coalitions of ℓ + 1 recipients remove the watermark". Fable review 1 (finding 1) had concluded the opposite, from a simulation that placed the offsets in the real nullspace of a, where the system loses rank; the offsets are in the nullspace only mod q.
+**Evidence:** `docs/dev-logs/coalition-recovery-2026-12-09/` (the probe and its output); TODO.md, "Coalitions". Fable review 1 (finding 1) had concluded the opposite, from a simulation that placed the offsets in the real nullspace of a, where the system loses rank; the offsets are in the nullspace only mod q.
+
+## 32. §6.3, Eq 10: the collusion bound assumes plain averaging [Gap]
+
+**The paper's bound** (Eq 10, "on the order of 10³" colluders) models a coalition that averages its copies. A coalition that also adds independent noise of RMS ρσ_w drowns the averaged watermark: a member's score is (1/c)/(1/c + ρ²) against a threshold z√(((1 + 1/ℓ)/c + ρ²)/M)/(1/c + ρ²), so half the members are caught only up to c ≈ √M/(zρ) once ρ²c ≫ 1, not c\* ∝ M. At ρ = 0.5 the leak is less displaced than a single copy.
+
+**Add to §6.3:**
+
+```latex
+\paragraph{Noisy coalitions.} The bound above assumes that colluders only
+average their copies. Colluders who add independent noise of standard
+deviation $\rho\sigma_w$ to the average reduce a member's expected score to
+$(1/c)/(1/c + \rho^2)$, and the coalition escapes from about
+$c \approx \sqrt{M}/(z\rho)$ members, even for $\rho < 1$, where the leak is
+displaced less than a single copy. This is the classical limit of additive
+watermarks~\cite{ergun1999note}: $O(\sqrt{M/\ln n})$ colluders suffice
+against any of them.
+```
+
+**Measured (EVALUATION.md X3b):** half the members caught at c ≈ 19 (ρ = 0.5) and ≈ 10 (ρ = 1) for M = 4,096, ≈ 40 and ≈ 20 for M = 16,384, as predicted, against ≈ 96 and ≈ 366 for plain averaging.
+
+**Evidence:** EVALUATION.md X3b (`docs/evaluation/data/X3b.json.gz`); Ergün, Kilian, Kumar, "A note on the limits of collusion-resistant watermarks", Eurocrypt 1999.

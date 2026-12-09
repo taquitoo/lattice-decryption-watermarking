@@ -70,6 +70,13 @@
    "frozen_at_commit": "4c2be4f",
    "note": "the run of 2026-10-22 reported in EVALUATION.md (per-trace threshold); frozen later from build/evaluation, not at the run's commit"
   },
+  "X3b": {
+   "bytes": 882255,
+   "sha256": "8b6fc412b927f9cf9ba4582e054b3aba72834247878adb6c69956e27ce58890b",
+   "result_written": "2026-12-09",
+   "frozen_at_commit": "66d8535",
+   "note": "X3b full run 2026-12-09 (432 traces, 10 min, branch chore/fable-followup)"
+  },
   "X4": {
    "bytes": 3976,
    "sha256": "efbdd862d14e0f3b36cdc135aa93c5e53b2edbcf8961fde9ff27c9da2d42dae8",
