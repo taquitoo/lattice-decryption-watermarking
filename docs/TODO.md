@@ -236,7 +236,7 @@ Evaluate how well current AI models can spot and remove the watermark. Can they 
 
 ### Project wrap-up (when the project ends)
 - **Delete the wild corpus's data:** `~/.cache/ldw/wild-corpus` (3.7 GB of PDFs and 0.3 GB of metadata, DECISIONS.md F13), any `build/wild-data` left by a local `scripts/ci.sh wild`, and the `wild.yml` schedule if the repository outlives the project.
-- **Experimental branches (the user, 2026-11-09; explorations, DECISIONS.md G12):** `experiment/matched-detection` and `experiment/drift-counter` (both unfinished, left as they are, 2026-11-18) and `experiment/dither-modes` (suspended; kept for now in case the dither's deprecation needs justifying, 2026-11-18) keep their code off `main` on purpose; recover from them if needed, otherwise delete them (and their worktrees under `build/worktrees/`) at the end. Merged as design studies on 2026-11-18: `experiment/structure-check` (C12), `experiment/per-block-keys` (A28) and `experiment/perceptual-render` (C13, X15).
+- **Experimental branches (the user, 2026-11-09; explorations, DECISIONS.md G12):** `experiment/matched-detection` and `experiment/drift-counter` (both unfinished, left as they are, 2026-11-18) and `experiment/dither-modes` (suspended; kept for now in case the dither's deprecation needs justifying, 2026-11-18) keep their code off `main` on purpose; recover from them if needed, otherwise delete them (and their worktrees under `build/worktrees/`) at the end. Merged as design studies on 2026-11-18: `experiment/structure-check` (C12), `experiment/per-block-keys` (A28) and `experiment/perceptual-render` (C13, X15); the first two's branches and worktrees were removed on 2026-12-09 (their untracked results, D0's and `perblock.json`, copied to `build/evaluation/archive/`), and `experiment/perceptual-render`'s worktree stays for X15's raw data (X19 reads it).
 - **Other local data outside git:** the evaluation stores in `build/evaluation/` (X7, X10, X11 …), the `ldw-corpus` (about 2.5 GB) and `sagemath/sagemath` Docker images.
 
 ### Distribution and environment (later)
@@ -252,6 +252,9 @@ Evaluate how well current AI models can spot and remove the watermark. Can they 
 ## Completed
 
 Each entry: what was done, how, and where (branch; DECISIONS entries; tests).
+
+### Every study ported to C14 (2026-12-09)
+C14 had pinned X10, X11, X12, X15, D0 and the render studies to the behaviour before it (`common.pre_c14`, `split(..., baseline_zeros=False)`), so a rerun would have measured the old system. All are ported (DECISIONS.md C14, "Experiments"): the harness traces the Signal values and keeps the baseline zeros at 0, X19 reads an X15 run made since C14. Checked with a smoke run on chromium-page and latex-article (X11 against the real tracer, X10's client copy byte for byte, A1's validation, X15, D0, X12, X19 on a C14-native X15 run). The published numbers predate C14 until the final rerun (EVALUATION.md). Standing rule since (the user, CLAUDE.md): a feature updates every study it touches.
 
 ### Jumping letters fixed; map 9 confirmed (2026-12-07 to 2026-12-09)
 The visual check of map 9 rejected pdfium (f05): letters jumped even at 0.05 pt, because pdfium, Canva, Skia, Qt and PDFlib place every glyph with its own `dx 0 Td` and C8 gave each glyph's baseline its own shift. C14 (`feature/baseline-zeros`, merged in 6f975c4) keeps those vertical zeros at 0 and out of the Signal; manifest format 4. Its cost was measured first in X19. The re-check under C14 (2026-12-09) found no jumping letters on f05, f17 or f20, so C13's map 9 is no longer preliminary.

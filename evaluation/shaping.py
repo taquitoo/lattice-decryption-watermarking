@@ -78,9 +78,11 @@ class KappaEncoding(snapping.Encoding):
         return np.array(grid_values(orig_view), dtype=bool)
 
     def shape(self, copy, view, w, manifest, orig_view):
-        kappa = np.where(self.selected(orig_view), self.amplitude / SIGMA_W, 1.0)
-        T = (np.array(view.points) + (kappa - 1.0) * w).tolist()
-        copy, _ = snapping.write(copy, view, T, manifest)
+        # Over the Signal values (C14: not the baseline zeros)
+        kappa = np.where(
+            self.selected(orig_view)[view.slots], self.amplitude / SIGMA_W, 1.0
+        )
+        copy, _ = snapping.write(copy, view, view.moved((kappa - 1.0) * w), manifest)
         return copy, kappa
 
 
@@ -113,7 +115,7 @@ def validate(store, ids, keys, name: str, encoding: KappaEncoding) -> dict:
     r = case.w  # the clean shaped copy's residual
     W = np.array([engine.expected_watermark(case.record, k, msk) for k in keys])
     KW = kappa * W
-    has_chains = any(q is not None for q in case.view.prev)
+    has_chains = any(q is not None for q in case.view.sprev)
     eps = EPSILON / 2 if has_chains else EPSILON
     rr = float(r @ r)
     brute = {
@@ -123,7 +125,7 @@ def validate(store, ids, keys, name: str, encoding: KappaEncoding) -> dict:
         / rr,
     }
     if has_chains:
-        D = _dense_chain(case.view.prev)
+        D = _dense_chain(case.view.sprev)
         d = D @ r
         dd = float(d @ d)
         v = kappa * (D.T @ d)
@@ -140,7 +142,7 @@ def validate(store, ids, keys, name: str, encoding: KappaEncoding) -> dict:
     out = {
         "document": name,
         "encoding": encoding.name,
-        "M": orig_view.M,
+        "M": len(case.view.slots),
         "scaled": int(np.sum(kappa > 1)),
         "max_abs_diff": diff,
         "leaker": brute["scores"][li],
@@ -277,7 +279,7 @@ def validate_weights(store, ids, keys, name, encoding) -> dict:
     orig_view = snapping.View(signal.signal_values(pdf))
     case = snapping.CopyCase(store, ids, keys, pdf, orig_view, 0, encoding)
     engine, msk, n = store.engine, store.master_key, len(keys)
-    kappa, r, prev, li = case.kappa, case.w, case.view.prev, case.li
+    kappa, r, prev, li = case.kappa, case.w, case.view.sprev, case.li
     W = np.array([engine.expected_watermark(case.record, k, msk) for k in keys])
     eps = case.scorer.eps
     D = _dense_chain(prev)
@@ -345,19 +347,18 @@ def weights_check(store, ids, keys, docs, records, encodings) -> dict:
             for rec in range(records):
                 case = snapping.CopyCase(store, ids, keys, pdf, orig_view, rec, enc)
                 view = case.view
-                kappa = (
-                    np.ones(view.M) if case.kappa is None else np.asarray(case.kappa)
-                )
+                M = len(view.slots)
+                kappa = np.ones(M) if case.kappa is None else np.asarray(case.kappa)
                 W = case.scorer.W / kappa
                 for attack in WEIGHT_ATTACKS:
                     spec = bench.CATALOGUE[attack]
                     T = snapping.apply(view, spec["steps"], None)
                     _, R = snapping.write(case.copy, view, T, case.manifest)
-                    r = np.array(R) - case.offsets - case.orig
+                    r = view.signal(R) - case.offsets - case.orig
                     for p in POWERS:
                         row = {
                             "document": name,
-                            "M": view.M,
+                            "M": M,
                             "encoding": enc.name,
                             "record": rec,
                             "attack": attack,
@@ -372,7 +373,7 @@ def weights_check(store, ids, keys, docs, records, encodings) -> dict:
                                 W,
                                 r,
                                 kappa,
-                                view.prev,
+                                view.sprev,
                                 case.li,
                                 case.scorer.eps,
                                 p,

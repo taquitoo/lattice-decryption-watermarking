@@ -729,8 +729,8 @@ def split(pdf_bytes: bytes, *, baseline_zeros: bool = True):
     are not in the Signal (format 4).
 
     baseline_zeros=False gives the manifest of format 2 and the Signal of
-    every walk value, as split did before C14: for documents and
-    measurements of that time only (the broadcaster always uses the default).
+    every walk value, as split did before C14: for the tests of payloads
+    from that time only (the broadcaster and every study use the default).
     """
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
         streams, slots = _walk(pdf)

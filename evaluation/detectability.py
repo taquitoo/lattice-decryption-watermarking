@@ -77,7 +77,14 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "corpus" / "wild"))
 
-from common import RESULTS, SIGMA_W, corpus_pdf, log, pre_c14  # noqa: E402
+from common import (  # noqa: E402
+    RESULTS,
+    SIGMA_W,
+    corpus_pdf,
+    legacy_copy,
+    log,
+    walk_positions,
+)
 
 GAP = 0.15  # pt: values closer than this are one alignment cluster (X11's gap)
 GRID_TOL = 1e-6  # pt: "on a grid" means exactly, below every written step
@@ -442,21 +449,21 @@ def simulated_copies(data: bytes, seed: int) -> dict[str, bytes]:
     position, so its operand, the difference, is written as 0)."""
     from ldw import signal
 
-    syntax, manifest, values = signal.split(data, baseline_zeros=False)  # as X12 ran
+    syntax, manifest, values = signal.split(data)
     rng = random.Random(seed)
     noisy = [v + rng.gauss(0, SIGMA_W) for v in values]
-    legacy = {
-        "format": signal.LEGACY_MANIFEST_FORMAT,
-        "count": manifest["count"],
-        "offsets": manifest["offsets"],
-    }
-    exempt = list(noisy)
-    for i, v in enumerate(signal.signal_values(data)):
+    # "exempt" over the walk: since C14 the baseline zeros are exempt already
+    walk = signal.signal_values(data)
+    P = walk_positions(walk, manifest, noisy)
+    for v in walk:
         if v.written == 0:
-            exempt[i] = exempt[v.prev] if v.prev is not None else values[i]
+            P[v.index] = P[v.prev] if v.prev is not None else v.point
+    slots = signal.signal_slots(manifest)
+    offsets = manifest["offsets"]
+    exempt = [P[w] - float(offsets.get(str(j), 0.0)) for j, w in enumerate(slots)]
     return {
         "matched": signal.inject(syntax, manifest, noisy),
-        "legacy": signal.inject(syntax, legacy, noisy),
+        "legacy": legacy_copy(syntax, manifest, walk, noisy),
         "exempt": signal.inject(syntax, manifest, exempt),
     }
 
@@ -614,8 +621,7 @@ def corpus(store_path, users: int, documents) -> dict:
     for name in documents:
         start = time.time()
         pdf = _corpus_pdf(name)
-        with pre_c14():  # X12 indexes the Signal by walk position
-            payload = Payload.from_bytes(encrypt_document(store, pdf).to_bytes())
+        payload = Payload.from_bytes(encrypt_document(store, pdf).to_bytes())
         _, original, manifest = store.document(payload.doc_id.hex)
         engine = Engine(**payload.config)
         row: dict = {
@@ -624,11 +630,7 @@ def corpus(store_path, users: int, documents) -> dict:
             "real": [],
             "real_legacy": [],
         }
-        legacy = {
-            "format": signal.LEGACY_MANIFEST_FORMAT,
-            "count": manifest["count"],
-            "offsets": manifest["offsets"],
-        }
+        walk = signal.signal_values(pdf)
         for u in ids:
             copy = decrypt_document(payload, credentials[u])
             user_key = engine.load_user_key(
@@ -639,7 +641,9 @@ def corpus(store_path, users: int, documents) -> dict:
             )
             assert signal.inject(copy, manifest, values) == copy, name
             row["real"].append(features(copy))
-            row["real_legacy"].append(features(signal.inject(copy, legacy, values)))
+            row["real_legacy"].append(
+                features(legacy_copy(copy, manifest, walk, values))
+            )
         sims = simulated_copies(pdf, seed=12)
         row["simulated"] = {k: features(v) for k, v in sims.items()}
         row["changes"] = pair_changes(row["original"], row["real"][0])

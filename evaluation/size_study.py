@@ -19,7 +19,11 @@ under 1% of the values), so coalitions need no decryption either; the leaker's p
 copy at f = 1 is X15's decrypted one itself. Copies and attacks are computed on positions and written back as the client and
 `snapping.write` write them (C7: the copy's decimals per class, error feedback along
 chains), without rewriting the PDF; at f = 1 the plain copy and its scores reproduce
-X15's exactly (asserted on every record).
+X15's exactly (asserted on every record). Since C14 (2026-12-08) X15 itself keeps the
+baseline zeros out of the Signal: on an X15 run made since (it saves `slots`), every
+copy keeps them, the "bz" copies are skipped as identical to the plain ones, and traces
+are over the Signal values. The first run of X19 (2026-12-07/08) used X15's run of
+2026-11-15, from before C14.
 
 Attacks (each copy):
 - none; rounding every position (absolute) to 0.01, 0.1, 0.5, 1 pt or every operand to
@@ -125,6 +129,9 @@ def written(view, T, decimals=None) -> np.ndarray:
     for i in range(view.M):
         q = view.prev[i]
         base = R[q] if q is not None else 0.0
+        if i in view.pinned:  # a baseline zero of a C14 copy keeps its operand 0
+            R[i] = base
+            continue
         if T[i] == pts[i] and (q is None or R[q] == pts[q]):
             R[i] = pts[i]
             continue
@@ -249,16 +256,26 @@ def run_one(store, ids, keys, line, pdf, records, attacks=ATTACKS) -> dict:
     z = np.load(X15_DIR / "X15" / line["file"])
     values = signal.signal_values(pdf)
     orig_view = snapping.View(values)
-    M = orig_view.M
-    assert M == line["M"]
+    M = orig_view.M  # the walk; the copies are built on it
     prev = orig_view.prev
     bz = bz_mask(values)
     prev_bz = ancestors(prev, bz)
+    # An X15 run since C14 ("slots" saved) has the baseline zeros out of its Signal
+    # already: every copy keeps them (the "bz" copies are the plain ones), and tracing
+    # is over the Signal values (`sig`), chained by `sprev`. Before C14 the Signal is
+    # the walk and the "bz" copies simulate C14 with a mask, as first run.
+    c14 = "slots" in z.files
+    sig = z["slots"] if c14 else np.arange(M)
+    assert len(sig) == line["M"]
+    if c14:
+        assert np.array_equal(np.flatnonzero(bz), np.setdiff1d(np.arange(M), sig))
+        sprev = [None if q < 0 else int(q) for q in z["sprev"]]
     cls = shaping_maps.classes_of(pdf)
     kappa9 = np.array([MAP9[c] / shaping_maps.SIGMA_W for c in cls])
     predictions = snapping.metric_predictions(pdf, orig_view)
     syntax = signal.split(pdf)[0]
-    eps = EPSILON / 2 if any(q is not None for q in prev) else EPSILON
+    trace_prev = sprev if c14 else prev
+    eps = EPSILON / 2 if any(q is not None for q in trace_prev) else EPSILON
     nc, na, nu = len(COPIES), len(attacks), len(ids)
     shape4, shape3 = (records, nc, na, nu), (records, nc, na)
     a = {
@@ -280,30 +297,38 @@ def run_one(store, ids, keys, line, pdf, records, attacks=ATTACKS) -> dict:
         record, original, manifest = store.document(line["doc_ids"][rec])
         orig = np.array(original)
         offsets = z["offsets"]
-        base_pts = orig + offsets  # the original's positions
+        base_pts = np.array(orig_view.points)  # the original's positions (walk)
+        assert np.array_equal(base_pts[sig], orig + offsets), line["doc"]
         copy = signal.inject(syntax, manifest, (orig + z["w0"][rec]).tolist())
-        view = snapping.View(signal.signal_values(copy))
+        view = snapping.View(signal.signal_values(copy), manifest)
         cdec = client_decimals(values, manifest)
-        assert np.array_equal(np.array(view.points) - offsets - orig, z["r"][rec, 0, 0])
+        assert np.array_equal(
+            view.signal(view.points) - offsets - orig, z["r"][rec, 0, 0]
+        )
         W = np.array(
             [store.engine.expected_watermark(record, k, store.master_key) for k in keys]
-        )
+        )  # over the Signal
+        W_walk = np.zeros((len(keys), M))  # the baseline zeros take their chain's
+        W_walk[:, sig] = W
         li = ids.index(line["leakers"][rec])
         # The expected watermark is the leaker's decrypted one, up to the written step
         assert np.max(np.abs(W[li] - z["w0"][rec])) < 1e-3, line["doc"]
         tracer = Tracer(store.engine, record, W, eps)
         for ci, (vname, vmap, f, keep_bz, snap_s) in enumerate(COPIES):
             kappa = f * (kappa9 if vmap is not None else np.ones(M))
-            mask = bz if keep_bz else None
-            if keep_bz and not bz.any():
+            mask = bz if (keep_bz or c14) else None
+            if keep_bz and (c14 or not bz.any()):
                 continue  # the same copy as without
             if fixed and (keep_bz or f == 1.0):
                 continue  # at f = 1 the fixed tolerances are the scaled ones
-            ctx = tracer.prepare(kappa, mask, prev_bz if keep_bz else prev)
+            if c14:
+                ctx = tracer.prepare(kappa[sig], None, sprev)
+            else:
+                ctx = tracer.prepare(kappa, mask, prev_bz if keep_bz else prev)
 
             def copy_of(j):
                 return written(
-                    view, base_pts + watermark(W[j], kappa, mask, prev), cdec
+                    view, base_pts + watermark(W_walk[j], kappa, mask, prev), cdec
                 )
 
             R0 = copy_of(li)
@@ -315,7 +340,7 @@ def run_one(store, ids, keys, line, pdf, records, attacks=ATTACKS) -> dict:
                 one_step = np.array([v.k * 10.0**-d for v, d in zip(values, cdec)])
                 assert np.all(dd <= 1.001 * one_step), line["doc"]
                 R0 = np.array(view.points)
-            if keep_bz:  # the kept zeros are written as the operand 0
+            if mask is not None:  # the kept zeros are written as the operand 0
                 ops = np.array(view.operands(R0.tolist()))
                 assert np.all(ops[bz] == 0.0), line["doc"]
             c = R0 - base_pts
@@ -353,7 +378,11 @@ def run_one(store, ids, keys, line, pdf, records, attacks=ATTACKS) -> dict:
                 d = R - R0
                 a["att_rms"][rec, ci, ai] = np.sqrt(np.mean(d * d))
                 a["att_q997"][rec, ci, ai] = np.quantile(np.abs(d), 0.997)
-                if not np.any(np.where(mask, 0.0, r) if mask is not None else r):
+                if c14:
+                    r = r[sig]
+                if not np.any(
+                    np.where(mask, 0.0, r) if mask is not None and not c14 else r
+                ):
                     a["erased"][rec, ci, ai] = True
                     continue
                 t = tracer.score(ctx, r)

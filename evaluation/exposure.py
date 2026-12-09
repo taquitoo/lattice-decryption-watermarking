@@ -77,9 +77,7 @@ def measure(pdf_bytes: bytes) -> dict:
     # original's decimals per operator class, steps between the former
     # 1e-6..1e-5 pt and 0.001 pt): the values plus a stand-in watermark of
     # 0.05 pt (seeded)
-    syntax, manifest, values = signal.split(
-        pdf_bytes, baseline_zeros=False
-    )  # as studied
+    syntax, manifest, values = signal.split(pdf_bytes)
     rng = random.Random(5)
     noisy = [v + rng.gauss(0, 0.05) for v in values]
     injected = signal.inject(syntax, manifest, noisy)

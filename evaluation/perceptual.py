@@ -410,13 +410,16 @@ def grid(documents) -> dict:
 def displaced(pdf, cls, pages, klass, page, rms, seed):
     """A copy where only the class's values move, normalized so the RMS over
     the class's values on `page` is exactly `rms` (the same draws at every
-    level). Returns (copy, displacement)."""
+    level). `cls` and `pages` are over the walk; the displacement returned is
+    over the Signal (C14: the baseline zeros keep their 0 and follow their
+    line, as the client writes them). Returns (copy, displacement)."""
     from ldw import signal
 
-    syntax, manifest, signal_ = signal.split(pdf, baseline_zeros=False)  # as X15 ran
+    syntax, manifest, signal_ = signal.split(pdf)
+    slots = signal.signal_slots(manifest)
     rng = random.Random(seed)
-    z = np.array([rng.gauss(0, 1) if c == klass else 0.0 for c in cls])
-    on = np.array([c == klass and p == page for c, p in zip(cls, pages)])
+    z = np.array([rng.gauss(0, 1) if cls[i] == klass else 0.0 for i in slots])
+    on = np.array([cls[i] == klass and pages[i] == page for i in slots])
     z /= np.sqrt(np.mean(z[on] ** 2))
     d = rms * z
     return signal.inject(syntax, manifest, list(np.array(signal_) + d)), d
@@ -506,17 +509,20 @@ def render(documents, levels, classes=None) -> dict:
             clip = best_crop(pdf, top, page)
             save_page(pdf, page, OUT / f"{name}-{klass}-original.png")
             save_page(pdf, page, OUT / f"{name}-{klass}-original-zoom.png", clip)
-            on = [c == klass and p == page for c, p in zip(cls, pages)]
+            # Measured over the Signal values (C14: a baseline zero follows
+            # its line and is not a coordinate of its own)
+            slots = signal.signal_slots(signal.split(pdf)[1])
+            on = [cls[i] == klass and pages[i] == page for i in slots]
             rows = {}
             for rms in levels:
                 copy, d = displaced(pdf, cls, pages, klass, page, rms, seed)
                 save_page(copy, page, OUT / f"{name}-{klass}-{rms:g}.png")
                 save_page(copy, page, OUT / f"{name}-{klass}-{rms:g}-zoom.png", clip)
                 # displacement as written back (rounding included)
-                got = np.array([v.point for v in signal.signal_values(copy)])
-                ref = np.array([v.point for v in values])
+                got = np.array([v.point for v in signal.signal_values(copy)])[slots]
+                ref = np.array([v.point for v in values])[slots]
                 moved = (got - ref)[on]
-                rest = np.abs((got - ref)[[c != klass for c in cls]])
+                rest = np.abs((got - ref)[[cls[i] != klass for i in slots]])
                 rows[f"{rms:g}"] = {
                     "rms": float(np.sqrt(np.mean(moved**2))),
                     "max": float(np.max(np.abs(moved))),

@@ -63,7 +63,7 @@ import numpy as np  # noqa: E402
 
 import bench  # noqa: E402
 import snapping  # noqa: E402
-from common import EPSILON, RESULTS, log, pre_c14, save  # noqa: E402
+from common import EPSILON, RESULTS, log, save  # noqa: E402
 from snapping import TOL, View, _chain_diff, _rms  # noqa: E402
 
 ANCHOR_T = 0.2  # pt: the largest offset an anchor/gap snap removes
@@ -228,8 +228,13 @@ def run_document(store, ids, keys, name, pdf, records, attacks) -> dict:
 
     engine, msk = store.engine, store.master_key
     orig_view = View(signal.signal_values(pdf))
-    M = orig_view.M
-    rep = groups(orig_view)
+    # The Signal (C14: the walk without its baseline zeros); each group's
+    # representative is its first Signal member
+    slots = signal.signal_slots(signal.split(pdf)[1])
+    M = len(slots)
+    first: dict = {}
+    walk_rep = groups(orig_view)
+    rep = np.array([first.setdefault(walk_rep[i], j) for j, i in enumerate(slots)])
     grouped = np.bincount(rep, minlength=M)[rep] > 1
     n_groups = len(set(rep[grouped].tolist()))
     m_eff = n_groups + int((~grouped).sum())
@@ -243,8 +248,7 @@ def run_document(store, ids, keys, name, pdf, records, attacks) -> dict:
         li = rec % len(ids)
         recs = []
         for _ in range(2):
-            with pre_c14():  # D0 indexes the Signal by walk position
-                p = Payload.from_bytes(encrypt_document(store, pdf).to_bytes())
+            p = Payload.from_bytes(encrypt_document(store, pdf).to_bytes())
             record, original, manifest = store.document(p.doc_id.hex)
             recs.append((p, record, np.array(original), manifest))
         (p1, rec1, orig, manifest), (_, rec2, _, _) = recs
@@ -252,8 +256,9 @@ def run_document(store, ids, keys, name, pdf, records, attacks) -> dict:
             [float(manifest["offsets"].get(str(i), 0.0)) for i in range(M)]
         )
         copy = decrypt_document(p1, store.credential(ids[li]))
-        cview = View(signal.signal_values(copy))
-        w = np.array(cview.points) - offsets - orig  # the leaker's w_i
+        cview = View(signal.signal_values(copy), manifest)
+        assert cview.slots == slots, name
+        w = cview.signal(cview.points) - offsets - orig  # the leaker's w_i
         W1 = np.array([engine.expected_watermark(rec1, k, msk) for k in keys])
         W2 = np.array([engine.expected_watermark(rec2, k, msk) for k in keys])
         for enc_name, (enc, bv) in ENCODINGS.items():
@@ -269,10 +274,8 @@ def run_document(store, ids, keys, name, pdf, records, attacks) -> dict:
                     bb, aa = (1.0, 1.0) if bv == "free" else (bv, math.sqrt(1 - bv**2))
                     a[grouped], b[grouped] = aa, bb
                     wt = a * w + b * broadcast(rep, W2[li])
-                ecopy, _ = snapping.write(
-                    copy, cview, list(orig + offsets + wt), manifest
-                )
-                eview = View(signal.signal_values(ecopy))
+                ecopy, _ = snapping.write(copy, cview, cview.moved(wt - w), manifest)
+                eview = View(signal.signal_values(ecopy), manifest)
             preds = snapping.metric_predictions(ecopy, eview)
             seen: dict = {}
             for att in attacks:
@@ -280,7 +283,7 @@ def run_document(store, ids, keys, name, pdf, records, attacks) -> dict:
                 attacked, R = snapping.write(ecopy, eview, T, manifest)
                 P = np.array([v.point for v in signal.signal_values(attacked)])
                 assert np.max(np.abs(P - np.array(R))) < 1e-9, (name, att)
-                r = P - offsets - orig
+                r = eview.signal(P) - offsets - orig
                 row = {
                     "document": name,
                     "encoding": enc_name,
@@ -296,7 +299,7 @@ def run_document(store, ids, keys, name, pdf, records, attacks) -> dict:
                 key = r.tobytes()
                 if key not in seen:
                     seen[key] = score(
-                        enc, engine, rec1, rec2, W1, W2, rep, a, b, cview.prev, r
+                        enc, engine, rec1, rec2, W1, W2, rep, a, b, cview.sprev, r
                     )
                 doms = seen[key]
                 accused = set()

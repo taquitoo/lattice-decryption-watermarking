@@ -62,14 +62,18 @@ def displaced(pdf: bytes, rms: float, form: str, seed: int):
     """A copy with displacement of RMS `rms` pt, written as the client does."""
     from ldw import signal
 
-    syntax, manifest, values = signal.split(pdf, baseline_zeros=False)  # as studied
+    syntax, manifest, values = signal.split(pdf)
     rng = random.Random(seed)
     d = [rng.gauss(0, rms) for _ in values]
     if form == "aligned":
+        # The groups are over the walk; a baseline zero (C14) is not a Signal
+        # value and keeps its 0
+        at = {w: j for j, w in enumerate(signal.signal_slots(manifest))}
         for g in groups_of(signal.signal_values(pdf)):
             shared = rng.gauss(0, rms)
             for i in g:
-                d[i] = shared
+                if i in at:
+                    d[at[i]] = shared
     return signal.inject(syntax, manifest, [v + x for v, x in zip(values, d)])
 
 

@@ -113,18 +113,21 @@ def build() -> dict:
         values = signal.signal_values(pdf)
         _v, pages, cls, _info = perceptual.classify(pdf)
         page = Counter(pages).most_common(1)[0][0]  # the page with most coordinates
-        syntax, manifest, sig = signal.split(pdf, baseline_zeros=False)  # as studied
+        # As the client writes since C14: the baseline zeros keep their 0, so
+        # the draw and the measured RMS are over the Signal values
+        syntax, manifest, sig = signal.split(pdf)
+        slots = signal.signal_slots(manifest)
         seed = SEED + 100 + di
         z = draw(len(sig), seed)
-        on = np.array([p == page for p in pages])
+        on = np.array([pages[i] == page for i in slots])
         z /= np.sqrt(np.mean(z[on] ** 2))
         save(pdf, page, OUT / f"{fid}-orig.png", 96)
         save(pdf, page, OUT / f"{fid}-orig-2x.png", 192)
         for letter, level in zip(LETTERS, LEVELS):
             copy = signal.inject(syntax, manifest, list(np.array(sig) + level * z))
             # the written copy's displacement on the page (C7 rounding included)
-            got = np.array([v.point for v in signal.signal_values(copy)])
-            orig = np.array([v.point for v in values])
+            got = np.array([v.point for v in signal.signal_values(copy)])[slots]
+            orig = np.array([v.point for v in values])[slots]
             rms = float(np.sqrt(np.mean((got - orig)[on] ** 2)))
             assert abs(rms - level) < 1e-3, (name, level, rms)
             save(copy, page, OUT / f"{fid}-{letter}.png", 96)

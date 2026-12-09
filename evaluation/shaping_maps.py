@@ -11,9 +11,13 @@ users are scored in both domains with the per-trace thresholds (A15).
 
 Nothing is aggregated here. Everything needed to measure later is saved per document
 in build/evaluation/X15/: `index.jsonl` (one line per document: source, stratum or family,
-M, the store's doc id and the leaker of each record, status) and `<n>.npz` with
-- per coordinate: original position `points`, coarse `offsets`, chain predecessor `prev`
-  (-1: none), `axis`, original operand `written` (exact text), `classes`, `kappa` (map x M)
+M (the Signal's size), the walk's size, the store's doc id and the leaker of each record,
+status) and `<n>.npz` with
+- per walk value (`signal_values`): original position `points`, chain predecessor `prev`
+  (-1: none), `axis`, original operand `written` (exact text), `classes`
+- per Signal value (since C14 the walk without its baseline zeros): its walk index
+  `slots`, coarse `offsets`, its chain predecessor among the Signal values `sprev`,
+  `kappa` (map x M); runs before C14 saved no `slots` or `sprev` (Signal = walk)
 - per record: the leaker's watermark before shaping `w0` (record x M)
 - per record, map and attack: the residual `r` (position minus original; attack "none" is
   the shaped copy), every user's `scores` and the `threshold`, the operand domain's
@@ -187,11 +191,14 @@ def run_one(store, ids, keys, name, pdf, records, check) -> tuple[dict, dict]:
     from ldw import signal
 
     orig_view = snapping.View(signal.signal_values(pdf))
-    M = orig_view.M
+    # The Signal (C14: the walk without the baseline zeros); the arrays
+    # points .. classes are over the walk, kappa, w0, r over the Signal
+    slots = signal.signal_slots(signal.split(pdf)[1])
+    M = len(slots)
     if M < MIN_M:
         raise ValueError(f"M = {M} < MIN_M = {MIN_M}: untraceable under any map")
     cls = classes_of(pdf)
-    kappa = np.array([[MAPS[n][c] / SIGMA_W for c in cls] for n in MAPS])
+    kappa = np.array([[MAPS[n][cls[i]] / SIGMA_W for i in slots] for n in MAPS])
     nm, na, nu = len(MAPS), len(ATTACKS), len(ids)
     a = {
         "points": np.array(orig_view.points),
@@ -199,6 +206,7 @@ def run_one(store, ids, keys, name, pdf, records, check) -> tuple[dict, dict]:
         "axis": np.array(orig_view.axis),
         "written": np.array([str(x) for x in orig_view.written]),
         "classes": np.array(cls),
+        "slots": np.array(slots),
         "kappa": kappa,
         "w0": np.zeros((records, M)),
         "r": np.zeros((records, nm, na, M)),
@@ -208,15 +216,17 @@ def run_one(store, ids, keys, name, pdf, records, check) -> tuple[dict, dict]:
         "op_threshold": np.full((records, nm, na), np.nan),
         "erased": np.zeros((records, nm, na), dtype=bool),
     }
-    idx = {"M": M, "doc_ids": [], "leakers": []}
+    idx = {"M": M, "walk": orig_view.M, "doc_ids": [], "leakers": []}
     paired = Paired()
     for rec in range(records):
         paired.rec = rec
         base = snapping.CopyCase(store, ids, keys, pdf, orig_view, rec, paired)
         idx["doc_ids"].append(base.doc_id)
         idx["leakers"].append(base.leaker)
+        assert base.view.slots == slots, name
         if rec == 0:
             a["offsets"] = base.offsets
+            a["sprev"] = np.array([-1 if q is None else q for q in base.view.sprev])
         a["w0"][rec] = base.w
         for mi in range(nm):
             _map_attacks(store, ids, keys, base, kappa[mi], a, rec, mi, name, check)
@@ -230,18 +240,18 @@ def _map_attacks(store, ids, keys, base, k, a, rec, mi, name, check) -> None:
     if np.all(k == 1.0):
         copy, view, kk = base.copy, base.view, None
     else:
-        T = (np.array(base.view.points) + (k - 1.0) * base.w).tolist()
+        T = base.view.moved((k - 1.0) * base.w)
         copy, _ = snapping.write(base.copy, base.view, T, base.manifest)
-        view, kk = snapping.View(signal.signal_values(copy)), k
+        view, kk = snapping.View(signal.signal_values(copy), base.manifest), k
     scorer = snapping.Scorer(store.engine, base.record, keys, store.master_key,
-                             view.prev, epsilon=EPSILON, kappa=kk)  # fmt: skip
+                             view.sprev, epsilon=EPSILON, kappa=kk)  # fmt: skip
     for ai, attack in enumerate(ATTACKS):
         spec = bench.CATALOGUE[attack]
         T = snapping.apply(view, spec["steps"], None)
         attacked, R = snapping.write(copy, view, T, base.manifest)
         P = np.array([v.point for v in signal.signal_values(attacked)])
         assert np.max(np.abs(P - np.array(R))) < 1e-9, (name, attack)
-        r = P - base.offsets - base.orig
+        r = view.signal(P) - base.offsets - base.orig
         a["r"][rec, mi, ai] = r
         if not np.any(r):
             a["erased"][rec, mi, ai] = True
@@ -293,8 +303,12 @@ def add_maps(args) -> None:
         )
         z["glyph_y"] = np.array([c == "glyph-y" for c in cls])
         R, M, nu, na = line["records"], line["M"], len(ids), len(ATTACKS)
+        # Runs before C14 saved no slots: their Signal was the whole walk
+        slots = z["slots"] if "slots" in z else np.arange(len(cls))
         b = {
-            "kappa": np.array([[MAPS[n][c] / SIGMA_W for c in cls] for n in new]),
+            "kappa": np.array(
+                [[MAPS[n][cls[i]] / SIGMA_W for i in slots] for n in new]
+            ),
             "r": np.zeros((R, len(new), na, M)),
             "scores": np.full((R, len(new), na, nu), np.nan),
             "threshold": np.full((R, len(new), na), np.nan),
@@ -306,8 +320,8 @@ def add_maps(args) -> None:
             record, original, manifest = store.document(line["doc_ids"][rec])
             orig = np.array(original)
             copy = signal.inject(syntax, manifest, (orig + z["w0"][rec]).tolist())
-            view = snapping.View(signal.signal_values(copy))
-            w = np.array(view.points) - z["offsets"] - orig
+            view = snapping.View(signal.signal_values(copy), manifest)
+            w = view.signal(view.points) - z["offsets"] - orig
             # The rebuilt copy is the one the run traced (exactly)
             assert np.array_equal(w, z["r"][rec, 0, 0]), (line["doc"], rec)
             base = SimpleNamespace(copy=copy, view=view, w=w, manifest=manifest,
@@ -433,7 +447,8 @@ def threshold_factor(line, z, store_size: int | None) -> float:
     n0 = len(line["users"])
     if not store_size or store_size == n0:
         return 1.0
-    eps = EPSILON / 2 if np.any(z["prev"] >= 0) else EPSILON  # as the Scorer splits it
+    prev = z["sprev"] if "sprev" in z.files else z["prev"]  # the Signal's chains (C14)
+    eps = EPSILON / 2 if np.any(prev >= 0) else EPSILON  # as the Scorer splits it
     return float(np.sqrt(np.log(store_size / eps) / np.log(n0 / eps)))
 
 
@@ -483,7 +498,8 @@ def measure(store_size: int | None = None) -> dict:
         if line["status"] != "ok":
             continue
         z = np.load(OUT / line["file"])
-        whole = np.abs(z["points"] - np.round(z["points"])) < perceptual.GRID_TOL
+        pts = z["points"][z["slots"]] if "slots" in z.files else z["points"]
+        whole = np.abs(pts - np.round(pts)) < perceptual.GRID_TOL
         docs[line["doc"]] = {
             "group": _group(line),
             "family": line["group"] if line["source"] == "wild-family" else None,

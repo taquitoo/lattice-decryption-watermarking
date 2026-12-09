@@ -46,9 +46,10 @@ from common import (
     member_std,
     corpus_pdf,
     corpus_values,
-    pre_c14,
+    legacy_copy,
     residual,
     trace,
+    walk_positions,
     z_squared,
 )
 
@@ -903,7 +904,12 @@ def _precision_rules(originals: list) -> dict[str, dict]:
 
 
 def _write_rule(
-    copy: bytes, entries: list, targets: list[float], decimals, feedback: bool
+    copy: bytes,
+    entries: list,
+    targets: list[float],
+    decimals,
+    feedback: bool,
+    pinned=frozenset(),
 ):
     """Rewrite the copy's Signal operands so that they encode `targets`
     (absolute positions, page points; chains as in C8) with decimals[i]
@@ -911,7 +917,8 @@ def _write_rule(
     rounded difference of the targets (independent rounding, so errors
     accumulate down a chain); with feedback it is the rounded difference
     from the previous position as it will be read back, so each position
-    carries one rounding error. Returns the PDF and the positions a reader
+    carries one rounding error. A `pinned` walk index (a baseline zero, C14)
+    keeps the copy's operand, 0. Returns the PDF and the positions a reader
     will compute (the reader's own arithmetic)."""
     from ldw import signal
 
@@ -920,7 +927,10 @@ def _write_rule(
         base = 0.0
         if v.prev is not None:
             base = read_back[v.prev] if feedback else targets[v.prev]
-        x = signal.format_operand((p - base) / v.k, d)
+        if v.index in pinned:
+            x = v.written
+        else:
+            x = signal.format_operand((p - base) / v.k, d)
         operands.append(x)
         read_back.append(
             float(x) * v.k + (read_back[v.prev] if v.prev is not None else 0.0)
@@ -1004,12 +1014,16 @@ def written_precision(
     for name in documents:
         pdf = _precision_pdf(name)
         originals = signal.signal_values(pdf)
-        M = len(originals)
+        # The Signal (C14: the walk without its baseline zeros): errors and
+        # depths are over it; the rules write (and detectability reads) the walk
+        slots = signal.signal_slots(signal.split(pdf)[1])
+        M = len(slots)
         rules = _precision_rules(originals)
         depths = _depths([v.prev for v in originals])
         n_records = records if M >= 500 else small_records
         doc = {
             "M": M,
+            "walk": len(originals),
             "records": n_records,
             "k": sorted({round(v.k, 4) for v in originals}),
             "max_depth": max(depths),
@@ -1031,10 +1045,11 @@ def written_precision(
         doc_start = time.time()
         for rec in range(n_records):
             leaker = ids[rec % users]
-            with pre_c14():  # X10 indexes the Signal by walk position
-                payload = Payload.from_bytes(encrypt_document(store, pdf).to_bytes())
+            payload = Payload.from_bytes(encrypt_document(store, pdf).to_bytes())
             doc_id = payload.doc_id.hex
             _, original, manifest = store.document(doc_id)
+            assert signal.signal_slots(manifest) == slots, name
+            pinned = frozenset(range(len(originals))) - set(slots)
             copy = decrypt_document(payload, credentials[leaker])
             # The raw decrypted values, as the client computes them
             engine = Engine(**payload.config)
@@ -1046,18 +1061,13 @@ def written_precision(
             )
             # Sanity check: the client's copy is inject() of these values
             assert signal.inject(copy, manifest, values) == copy, name
+            # Absolute positions over the walk: the Signal plus the manifest's
+            # coarse offsets (C3), a baseline zero on its chain's position
+            entries = signal.signal_values(copy)
+            targets = walk_positions(entries, manifest, values)
             # R0: the former rule (C7 step, no feedback), as a document
             # encrypted before 2026-10-27 is still written
-            legacy = {
-                "format": signal.LEGACY_MANIFEST_FORMAT,
-                "count": manifest["count"],
-                "offsets": manifest["offsets"],
-            }
-            former = signal.inject(copy, legacy, values)
-            # Absolute positions: the Signal plus the manifest's coarse offsets (C3)
-            offsets = [float(manifest["offsets"].get(str(i), 0.0)) for i in range(M)]
-            targets = [v + o for v, o in zip(values, offsets)]
-            entries = signal.signal_values(copy)
+            former = legacy_copy(copy, manifest, entries, values)
             watermark = residual(values, original)
             traced: dict[bytes, dict] = {}
             for rule, spec in rules.items():
@@ -1065,7 +1075,12 @@ def written_precision(
                     pdf_rule = former
                 else:
                     pdf_rule, intended = _write_rule(
-                        copy, entries, targets, spec["decimals"], spec["feedback"]
+                        copy,
+                        entries,
+                        targets,
+                        spec["decimals"],
+                        spec["feedback"],
+                        pinned,
                     )
                 if rule == IMPLEMENTED:
                     # The client writes exactly this rule (C7)
@@ -1080,14 +1095,13 @@ def written_precision(
                     ), (name, rule)
                     if spec["feedback"]:
                         assert all(
-                            abs(a - t) <= 0.5 * v.k * 10.0**-d + 1e-9
-                            for a, t, v, d in zip(
-                                positions, targets, entries, spec["decimals"]
-                            )
+                            abs(positions[i] - targets[i])
+                            <= 0.5 * entries[i].k * 10.0 ** -spec["decimals"][i] + 1e-9
+                            for i in slots
                         ), (name, rule)
-                error = [a - t for a, t in zip(positions, targets)]
+                error = [positions[i] - targets[i] for i in slots]
                 shown = residual(signal.extract(pdf_rule, manifest), original)
-                for e, depth in zip(error, depths):
+                for e, depth in zip(error, (depths[i] for i in slots)):
                     acc = doc["depth_sq"][rule].setdefault(_depth_bucket(depth), [0, 0])
                     acc[0] += e * e
                     acc[1] += 1

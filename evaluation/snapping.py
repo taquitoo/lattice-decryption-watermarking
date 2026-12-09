@@ -68,7 +68,6 @@ from common import (  # noqa: E402
     SIGMA_W,
     corpus_pdf,
     log,
-    pre_c14,
     save,
 )
 
@@ -110,12 +109,22 @@ def _class(operator: str) -> str:
 
 
 class View:
-    """A PDF's Signal values in walk order, with the relations the attacks
-    use. prev: the text-line chain (C8), as the PDF encodes it; seq: the
-    previous value of the same sequence (the chain, or else the previous
-    value of the same operator and operand position)."""
+    """A PDF's walk values (`signal_values`) in walk order, with the relations
+    the attacks use. prev: the text-line chain (C8), as the PDF encodes it;
+    seq: the previous value of the same sequence (the chain, or else the
+    previous value of the same operator and operand position).
 
-    def __init__(self, values):
+    With the document's `manifest` (a copy's view), `slots` are the walk
+    indices of its Signal values and `pinned` the rest, the baseline zeros
+    (C14): residuals and scores are over `slots`, chained by `sprev` (each
+    Signal value's nearest Signal ancestor, as `Layout.signal_chains`), and
+    `write` keeps every pinned operand at its 0. Without a manifest (the
+    original, or a manifest before format 4) every walk value is a Signal
+    value."""
+
+    def __init__(self, values, manifest=None):
+        from ldw import signal
+
         self.values = values
         self.M = len(values)
         self.ops = [v.operator for v in values]
@@ -125,6 +134,17 @@ class View:
         self.prev = [v.prev for v in values]
         self.points = [v.point for v in values]
         self.written = [v.written for v in values]
+        self.slots = (
+            list(range(self.M)) if manifest is None else signal.signal_slots(manifest)
+        )
+        self.pinned = set(range(self.M)) - set(self.slots)
+        at = {w: j for j, w in enumerate(self.slots)}
+        self.sprev: list[int | None] = []
+        for w in self.slots:
+            q = self.prev[w]
+            while q is not None and q in self.pinned:
+                q = self.prev[q]
+            self.sprev.append(None if q is None else at[q])
         last: dict = {}
         self.seq: list[int | None] = []
         for i, v in enumerate(values):
@@ -152,6 +172,17 @@ class View:
         for o, q in zip(ops_pt, self.prev):
             T.append(o + (T[q] if q is not None else 0.0))
         return T
+
+    def signal(self, xs) -> np.ndarray:
+        """The Signal values' entries of a walk-indexed array."""
+        return np.asarray(xs, dtype=float)[self.slots]
+
+    def moved(self, d) -> list[float]:
+        """Walk positions with the Signal values displaced by d (Signal
+        order); the pinned values follow their chain (write keeps them 0)."""
+        T = np.array(self.points, dtype=float)
+        T[self.slots] += np.asarray(d, dtype=float)
+        return T.tolist()
 
     def round_pt(self, i: int, x: float) -> float:
         """x (pt) rounded to the copy's decimals of value i's unit."""
@@ -897,7 +928,9 @@ def write(copy: bytes, view: View, T: list[float], manifest: dict):
     """The attacked copy: each value whose position (or chain predecessor)
     changed gets the operand that writes T, rounded to the copy's decimals
     with error feedback along chains (as the client writes), through
-    rewrite_signal with exact Decimals. Returns (pdf, read-back positions)."""
+    rewrite_signal with exact Decimals. A pinned value (a baseline zero,
+    C14) keeps its operand 0 whatever T says, as the client writes it.
+    Returns (pdf, read-back positions)."""
     from ldw import signal
 
     new: dict[int, Decimal] = {}
@@ -905,6 +938,9 @@ def write(copy: bytes, view: View, T: list[float], manifest: dict):
     for i in range(view.M):
         q = view.prev[i]
         base = R[q] if q is not None else 0.0
+        if i in view.pinned:
+            R.append(base)
+            continue
         if T[i] == view.points[i] and (q is None or R[q] == view.points[q]):
             R.append(view.points[i])
             continue
@@ -1081,7 +1117,8 @@ class Encoding:
     `encrypt(store, pdf)` returns the payload; `shape(copy, view, w, manifest,
     orig_view)` turns the leaker's decrypted copy into the copy this encoding
     would publish and returns (copy, kappa) with kappa the public per-value
-    scale (None: unscaled). The baseline is the current pipeline; subclasses
+    scale (None: unscaled). `w` and kappa are over the Signal values
+    (`view.slots`; since C14 the baseline zeros are not among them). The baseline is the current pipeline; subclasses
     simulate a defence before (or instead of) implementing it in `ldw`."""
 
     name = "baseline"
@@ -1090,8 +1127,7 @@ class Encoding:
     def encrypt(self, store, pdf: bytes):
         from ldw import encrypt_document
 
-        with pre_c14():  # X11 and X15 index the Signal by walk position
-            return encrypt_document(store, pdf)
+        return encrypt_document(store, pdf)
 
     def shape(self, copy, view, w, manifest, orig_view):
         return copy, None
@@ -1108,26 +1144,28 @@ class CopyCase:
         from ldw import Payload, decrypt_document, signal
 
         engine, msk = store.engine, store.master_key
-        M = orig_view.M
         self.leaker = ids[rec % len(ids)]
         self.li = ids.index(self.leaker)
         payload = Payload.from_bytes(encoding.encrypt(store, pdf).to_bytes())
         self.doc_id = payload.doc_id.hex
         self.record, original, self.manifest = store.document(self.doc_id)
         copy = decrypt_document(payload, store.credential(self.leaker))
-        view = View(signal.signal_values(copy))
+        view = View(signal.signal_values(copy), self.manifest)
         self.offsets = np.array(
-            [float(self.manifest["offsets"].get(str(i), 0.0)) for i in range(M)]
+            [
+                float(self.manifest["offsets"].get(str(i), 0.0))
+                for i in range(len(view.slots))
+            ]
         )
         self.orig = np.array(original)
-        w = np.array(view.points) - self.offsets - self.orig
+        w = view.signal(view.points) - self.offsets - self.orig
         copy, self.kappa = encoding.shape(copy, view, w, self.manifest, orig_view)
         if self.kappa is not None:
-            view = View(signal.signal_values(copy))
-            w = np.array(view.points) - self.offsets - self.orig
+            view = View(signal.signal_values(copy), self.manifest)
+            w = view.signal(view.points) - self.offsets - self.orig
         self.copy, self.view, self.w = copy, view, w
         self.scorer = Scorer(
-            engine, self.record, keys, msk, view.prev, kappa=self.kappa
+            engine, self.record, keys, msk, view.sprev, kappa=self.kappa
         )
 
 
@@ -1149,7 +1187,7 @@ def run_document(
     from ldw import signal, trace_document
 
     orig_view = View(signal.signal_values(pdf))
-    M = orig_view.M
+    M = orig_view.M  # the walk until the first copy gives the Signal
     surface = predictable(orig_view)
     catalogue = catalogue or _sweep()
     rows = []
@@ -1167,13 +1205,14 @@ def run_document(
         )
         preds = metric_predictions(copy, view)
         scorer = case.scorer
-        Dw = _chain_diff(view.prev, w)
+        M = len(view.slots)  # the Signal; the walk is orig_view.M
+        Dw = _chain_diff(view.sprev, w)
         orig_pts = np.array(orig_view.points)
         orig_ops = orig_view.written
         orig_seq = _seq_diff(orig_view, orig_view.points)
         copy_seq = _seq_diff(view, view.points)
         groups = defaultdict(list)  # the original's aligned groups per axis
-        for i in range(M):
+        for i in range(orig_view.M):
             groups[(orig_view.axis[i], round(orig_view.points[i], 6))].append(i)
         groups = [g for g in groups.values() if len(g) > 1]
 
@@ -1195,7 +1234,7 @@ def run_document(
             P = np.array([v.point for v in back])
             # The read-back positions are what write() intended
             assert np.max(np.abs(P - np.array(R))) < 1e-9, (name, attack)
-            r = P - offsets - orig
+            r = view.signal(P) - offsets - orig
             row = {
                 "document": name,
                 "encoding": encoding.name,
@@ -1237,7 +1276,7 @@ def run_document(
                 align_spread=spread(P),
                 align_spread_copy=copy_spread,
                 abs_acc=_accounting(w, r),
-                op_acc=_accounting(Dw, _chain_diff(view.prev, r))
+                op_acc=_accounting(Dw, _chain_diff(view.sprev, r))
                 if scorer.has_chains
                 else None,
             )
@@ -1300,8 +1339,9 @@ def run_document(
         )
     return {
         "M": M,
+        "walk": orig_view.M,
         "records": records,
-        "surface": {f: sum(x) / M for f, x in surface.items()},
+        "surface": {f: sum(x) / orig_view.M for f, x in surface.items()},
         "metric_available": preds is not None,
         "metric_candidates": None if preds is None else len(preds),
         "decimals": View(signal.signal_values(pdf)).decimals,

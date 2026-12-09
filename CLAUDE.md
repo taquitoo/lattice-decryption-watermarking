@@ -57,6 +57,7 @@ uv run pre-commit run --all-files          # lint/format (only sees files git kn
   - Written precision (C7): a copy writes each value with its class's matched decimals (step between ~1e-6 and 0.001 pt). A step below ~1e-9 pt, or publishing the raw `decrypt_signal` doubles, makes the user key recoverable.
   - File writes (C11): only the latest, reachable objects are written, never an earlier revision or an orphan (they can hold the clean coordinates).
   - Payloads: `Payload.verify` (the Ed25519 signature, D8) must run before any lattice decryption; the GCM tag alone lets any recipient forge a payload and leak their key.
+- **A change updates everything it touches (the user, 2026-12-09):** a new feature or decision updates, in the same piece of work, the code, the tests, the docs and the experiments it affects. Port every experiment to the new behaviour, never pin one to the old (a rerun must measure what ships), and mark the published numbers it changes as measured before it until the rerun.
 - **Wild corpus PDFs:** never commit or redistribute them (Common Crawl and Digital Corpora terms); reports hold identifiers and aggregates only.
 
 ## Parameters (paper §7, as implemented)

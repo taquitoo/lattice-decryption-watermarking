@@ -7,8 +7,6 @@ randomness (grid offsets, noise) is seeded per experiment.
 
 from __future__ import annotations
 
-import contextlib
-import functools
 import gzip
 import json
 import math
@@ -55,22 +53,47 @@ class Population:
         return self.users[:count]
 
 
-@contextlib.contextmanager
-def pre_c14():
-    """Within it, `encrypt_document` splits documents as before C14
-    (DECISIONS.md C14, 2026-12-07): every walk value is a Signal value, the
-    baseline zeros included (manifest format 2). For the studies whose code
-    indexes the Signal by walk position (`signal_values`) and whose recorded
-    runs predate C14 (X10, X11, X12, X15, D0), so a rerun measures what they
-    measured. Not thread-safe (it swaps `ldw.signal.split`)."""
+def walk_positions(walk, manifest: dict, values) -> list[float]:
+    """Absolute positions over the walk (`signal_values`) of a document whose
+    Signal holds `values` (without the manifest's coarse offsets, C3): a
+    Signal value at its value plus offset, a baseline zero (C14) at its chain
+    predecessor's position (its operand stays 0), or 0 at a chain start."""
     from ldw import signal
 
-    split = signal.split
-    signal.split = functools.partial(split, baseline_zeros=False)
-    try:
-        yield
-    finally:
-        signal.split = split
+    slots = signal.signal_slots(manifest)
+    at = dict(zip(slots, range(len(slots))))
+    offsets = manifest.get("offsets", {})
+    out: list[float] = []
+    for v in walk:
+        j = at.get(v.index)
+        if j is None:
+            out.append(out[v.prev] if v.prev is not None else 0.0)
+        else:
+            out.append(values[j] + float(offsets.get(str(j), 0.0)))
+    return out
+
+
+def legacy_copy(syntax: bytes, manifest: dict, walk, values) -> bytes:
+    """The copy written by the former rule (a format-1 manifest: the C7 step,
+    no feedback, every walk value in the Signal) from a document's Signal
+    `values`, as a document encrypted before 2026-10-27 is still written.
+    Since C14 the Signal can skip the walk's baseline zeros: they are given
+    their chain's position (operand 0) and the offsets are keyed by walk index."""
+    from ldw import signal
+
+    slots = signal.signal_slots(manifest)
+    offsets = {str(slots[int(i)]): o for i, o in manifest["offsets"].items()}
+    legacy = {
+        "format": signal.LEGACY_MANIFEST_FORMAT,
+        "count": len(walk),
+        "offsets": offsets,
+    }
+    P = walk_positions(walk, manifest, values)
+    return signal.inject(
+        syntax,
+        legacy,
+        [p - float(offsets.get(str(i), 0.0)) for i, p in enumerate(P)],
+    )
 
 
 def residual(leaked: list[float], original: list[float]) -> list[float]:
