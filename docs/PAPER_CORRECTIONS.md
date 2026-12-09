@@ -44,6 +44,8 @@ Notation used below: k = ⌈log_b q⌉ is the number of gadget digits (the paper
 | 27 | §6 (new) | Gap | the threat model: tracing assumes the leaked layout is derived from the leaker's copy; re-typesetting defeats it |
 | 28 | §2.5 | Error | describes MP12's statistical (uniform Ā, LHL) instantiation; OpenFHE uses the Ring-LWE one, Ā = [1, â], R = [e; r] |
 | 29 | §7.2, Eq 12 | Clarify | the 0.15 pt envelope bounds glyph spacing; the Signal moves whole lines, whose tolerance (alignment) is a separate budget |
+| 30 | §7.1, the three reasons for N = 2^15 | Error | security needs only N ≥ 4,096; a larger N does not smooth the slot watermark; N buys packing and the collusion ceiling |
+| 31 | §6.3 (new) | Gap | a coalition of ℓ + 1 recipients recovers e₁ from their keys and the ciphertext, hence the clean plaintext: averaging is not the strongest coalition |
 
 ---
 
@@ -603,3 +605,52 @@ visible amplitude for line positions is discussed in Section~6.
 ```
 
 **Evidence:** DECISIONS.md G9 (the budgets and the render study, `evaluation/render.py`), C9 (the dither's visibility at 0.29 pt RMS); TODO.md, "Resist rounding to round originals without visible cost".
+
+## 30. §7.1, the three reasons for N = 2^15 [Error]
+
+**Paper:** "our spread-spectrum architecture strictly necessitates a massive monolithic ring dimension of N = 2^15 for three critical reasons: 1. Amortization of Ciphertext Expansion … 2. Statistical Smoothness: … A massive N improves the averaging behavior of the polynomial products, suppressing localized coefficient spikes that could exceed typographic constraints and cause visual degradation. 3. Lattice Density and Security: … Retaining a massive N ensures the lattice volume to modulus ratio remains sufficiently dense, preventing standard lattice reduction attacks without artificially inflating the trapdoor width ℓ."
+
+**Replace with:**
+
+```latex
+We instantiate the scheme with $N = 2^{15}$. Security does not require it:
+at $q \approx 2^{58}$ every assumption keeps 128 bits down to $N = 4096$
+(Section~7.1, concrete security). The ring size is a trade-off between the
+payload and the number of coordinates a block holds: one block carries
+$N/2 = 16{,}384$ coordinates, so the mask vector's cost is amortized over
+more of them, and the ceiling on traceable coalitions of long documents,
+which grows with $N$, is higher. Its cost is a payload floor of two blocks
+(about 4.7~MB) and user keys of about 2~MB each.
+```
+
+**Why:**
+- (a) Reason 2 is wrong for the coordinates the scheme uses. A coordinate is a slot, and in the slot domain the ring product becomes a product slot by slot: given e₁, slot k's variance over users is proportional to Σ_j |σ_k(e₁,j)|², a sum of ℓ terms whose distribution (χ²_{2ℓ}/2ℓ) does not depend on N. The watermark's tails (kurtosis 3(1 + 1/ℓ)) are therefore the same at every N, and a larger N has more slots, so its largest shift grows slightly. Only in the coefficient domain does the product average over N terms (DECISIONS.md A8).
+- (b) Reason 3 overstates: item 22's estimates keep 128 bits down to N = 4,096 at this modulus (239 bits there, 93 at N = 2,048); N = 2^15 is 8× more than security needs.
+- (c) Reason 1 is the real one, together with the collusion ceiling (c\* of long documents levels off at about 6,300 colluders for n = 1,000 at N = 2^15, about 1,600 at N = 2^13; Fable review 2, §1.3).
+
+**Evidence:** EVALUATION.md "Security estimate"; DECISIONS.md A8, A22; `docs/dev-logs/fable-reviews-2026-11-15/review-2.md` §1.3.
+
+## 31. §6.3, new paragraph: coalitions of ℓ + 1 recipients remove the watermark [Gap]
+
+**The paper's coalition model** (§6.3) is averaging: colluders combine their copies linearly, and the averaged watermark is still traced up to c\*. A coalition can do much better from its keys alone.
+
+**The attack (found 2026-12-09, verified at N = 2,048 and 2^15):** two recipients know s_i − s_j = g_i − g_j, a short vector with ⟨a, g_i − g_j⟩ ≡ 0 mod q. For the public c₀ = u·a + e₁, ⟨c₀, g_i − g_j⟩ ≡ ⟨e₁, g_i − g_j⟩ mod q, and the right side is far below q/2 (about 10¹⁰ against 10¹⁷), so centering gives it exactly over the integers. With ℓ + 1 = 9 recipients the ℓ differences give ℓ ring equations in the ℓ unknowns e₁,j over ℚ[X]/(Xᴺ + 1); the system is singular mod q (a is in its kernel) but generically regular over ℚ, because ⟨a, g⟩ vanishes only mod q. Solving it (an 8 × 8 complex system per slot) gives e₁ exactly, then u = c₀,₀ − e₁,₀ (a₀ = 1), then c₁ − u·b = Δm + e₂: the clean plaintext to about σ_err/Δ. Measured: every coefficient of e₁ exact (16,384 at N = 2,048; 262,144 at N = 2^15), the clean coordinates within 1.8·10⁻¹⁰ pt (1.4·10⁻¹¹ at 2^15), against 0.17–0.25 pt for a member's copy. No copy is needed, only the payload. Coalitions of 2 to ℓ recipients obtain part of these equations (a smaller lattice problem), which is not analysed.
+
+**Add to §6.3:**
+
+```latex
+\paragraph{Algebraic coalitions.} The differences of two user keys are short
+vectors in the lattice $\{\mathbf{x} : \langle \mathbf{a}, \mathbf{x}\rangle
+\equiv 0 \bmod q\}$. For any ciphertext, $\langle \mathbf{c}_0,
+\mathbf{s}_i - \mathbf{s}_j\rangle$ reduced mod $q$ and centered equals
+$\langle \mathbf{e}_1, \mathbf{g}_i - \mathbf{g}_j\rangle$ over the integers.
+A coalition of $\ell + 1$ recipients obtains $\ell$ independent such
+equations, solves them for $\mathbf{e}_1$, and recovers the ephemeral $u$ and
+the plaintext without any watermark. The collusion bounds of this section
+therefore hold only for coalitions of at most $\ell$ users, or against
+coalitions restricted to combining their copies.
+```
+
+**Why:** it bounds every collusion claim of §6.3 and the abstract; the scheme's traceability against coalitions holds only below ℓ + 1 users until a countermeasure exists.
+
+**Evidence:** `docs/dev-logs/coalition-recovery-2026-12-09/` (the probe and its output); TODO.md, "Coalitions of ℓ + 1 recipients remove the watermark". Fable review 1 (finding 1) had concluded the opposite, from a simulation that placed the offsets in the real nullspace of a, where the system loses rank; the offsets are in the nullspace only mod q.
