@@ -828,3 +828,56 @@ def load_manifest(data: bytes) -> dict:
     if not isinstance(manifest, dict):
         raise ValueError("malformed Signal manifest")
     return manifest
+
+
+# Slot shapes (DECISIONS.md D18): what the tracer aligns a partial leak with
+# when no stored fingerprint matches it (a truncated copy, a page deleted or
+# inserted). Format of shape.json in the store.
+SHAPE_FORMAT = 1
+
+
+def _shapes(slots: list[_Slot], streams: list[_Stream]) -> dict:
+    """The walk's slots as streams of tokens: one stream per maximal run of
+    consecutive slots from one content stream (a page drawing a Form XObject
+    splits around it), in slot order. A token is _fingerprint's line with the
+    chain link written as the distance back to the predecessor ("-" for none),
+    so deleting earlier content does not change it."""
+    out: list[dict] = []
+    tokens: list[str] = []
+    current = None
+    for n, slot in enumerate(slots):
+        if slot.stream != current and tokens:
+            out.append(tokens)
+            tokens = []
+        current = slot.stream
+        operator = streams[slot.stream].instructions[slot.instruction][1]
+        link = "-" if slot.prev is None else n - slot.prev
+        tokens.append(f"{operator} {slot.operand} {slot.k:.9g} {link}")
+    if tokens:
+        out.append(tokens)
+    return {
+        "format": SHAPE_FORMAT,
+        "streams": [
+            {"hash": hashlib.sha256("\n".join(t).encode()).hexdigest(), "tokens": t}
+            for t in out
+        ],
+    }
+
+
+def shapes(pdf_bytes: bytes) -> dict:
+    """The slot shapes of a PDF (format SHAPE_FORMAT): {"format", "streams":
+    [{"hash", "tokens"}, ...]}. Concatenated, the tokens are the Signal's
+    values in walk order; like the fingerprint, they hold no operand value, so
+    the original, its Syntax PDF and every copy have the same shapes."""
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        streams, slots = _walk(pdf)
+        return _shapes(slots, streams)
+
+
+def dump_shapes(shapes: dict) -> bytes:
+    return json.dumps(shapes, separators=(",", ":")).encode()
+
+
+def manifest_offsets(manifest: dict) -> list[float]:
+    """The coarse offset (C3) of each of the manifest's values, by index."""
+    return _offsets(manifest, manifest.get("count"))

@@ -241,3 +241,102 @@ def uncompressed(pdf_bytes: bytes) -> bytes:
             object_stream_mode=pikepdf.ObjectStreamMode.disable,
         )
         return out.getvalue()
+
+
+# Partial leaks (DECISIONS.md D18): copies edited with pikepdf
+
+
+def _edit(pdf_bytes: bytes, fn) -> bytes:
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        fn(pdf)
+        out = io.BytesIO()
+        pdf.save(out)
+        return out.getvalue()
+
+
+def drop_pages(pdf_bytes: bytes, indices) -> bytes:
+    """The PDF without the given pages (0-based)."""
+
+    def fn(pdf):
+        for i in sorted(indices, reverse=True):
+            del pdf.pages[i]
+
+    return _edit(pdf_bytes, fn)
+
+
+def drop_last_text_block(pdf_bytes: bytes, page: int) -> bytes:
+    """The page's last BT ... ET block removed (its last lines of text)."""
+
+    def fn(pdf):
+        p = pdf.pages[page]
+        ins = list(pikepdf.parse_content_stream(p))
+        ops = [str(i.operator) for i in ins]
+        end = len(ops) - 1 - ops[::-1].index("ET")
+        start = end - ops[end::-1].index("BT")
+        p.obj.Contents = pdf.make_stream(
+            pikepdf.unparse_content_stream(ins[:start] + ins[end + 1 :])
+        )
+
+    return _edit(pdf_bytes, fn)
+
+
+def drop_last_lines(pdf_bytes: bytes, page: int, lines: int) -> bytes:
+    """The page's first text block loses its last `lines` lines: the
+    instructions from its lines-th last Td up to its ET."""
+
+    def fn(pdf):
+        p = pdf.pages[page]
+        ins = list(pikepdf.parse_content_stream(p))
+        ops = [str(i.operator) for i in ins]
+        end = ops.index("ET")
+        tds = [i for i in range(end) if ops[i] in ("Td", "TD")]
+        start = tds[-lines]
+        p.obj.Contents = pdf.make_stream(
+            pikepdf.unparse_content_stream(ins[:start] + ins[end:])
+        )
+
+    return _edit(pdf_bytes, fn)
+
+
+def insert_pages(pdf_bytes: bytes, donor: bytes, where: dict[int, list[int]]) -> bytes:
+    """Before page p of pdf_bytes (p = its page count: at the end), the
+    donor's pages where[p], in order."""
+    with (
+        pikepdf.open(io.BytesIO(pdf_bytes)) as pdf,
+        pikepdf.open(io.BytesIO(donor)) as d,
+    ):
+        n = len(pdf.pages)
+        for p in sorted(where, reverse=True):
+            for k in reversed(where[p]):
+                if p >= n:
+                    pdf.pages.append(d.pages[k])
+                else:
+                    pdf.pages.insert(p, d.pages[k])
+        out = io.BytesIO()
+        pdf.save(out)
+        return out.getvalue()
+
+
+def random_pages(count: int, seed: int) -> bytes:
+    """`count` pages of random text lines and cm translations (seeded)."""
+    import random
+
+    rng = random.Random(seed)
+    pages = []
+    for _ in range(count):
+        ops = []
+        for _ in range(rng.randint(5, 15)):
+            ops.append(
+                b"q 1 0 0 1 %.2f %.2f cm BT /F1 %d Tf %.3f %.3f Td (r) Tj "
+                b"0 %.3f Td (s) Tj ET Q"
+                % (
+                    rng.uniform(0, 600),
+                    rng.uniform(0, 800),
+                    rng.choice([8, 10, 12]),
+                    rng.uniform(0, 100),
+                    rng.uniform(0, 100),
+                    rng.uniform(-20, 0),
+                )
+            )
+        pages.append(b"\n".join(ops))
+    return make_pdf(pages)

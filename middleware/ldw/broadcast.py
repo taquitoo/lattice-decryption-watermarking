@@ -165,5 +165,14 @@ def encrypt_document(
     )
     payload.sign(store.signing_key)
     fingerprint = signal.fingerprint(syntax_pdf)  # = the original's (D5)
-    store.add_document(doc_id.hex, record, values, manifest, name, fingerprint, dither)
+    store.add_document(
+        doc_id.hex,
+        record,
+        values,
+        manifest,
+        name,
+        fingerprint,
+        dither,
+        signal.shapes(syntax_pdf),  # = the original's (D18)
+    )
     return payload

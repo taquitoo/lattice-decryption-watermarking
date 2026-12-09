@@ -136,19 +136,36 @@ def _trace(args) -> None:
     )
     bound = f"P[any innocent user accused] <= {args.epsilon}, whatever the leakers did"
     if isinstance(result, NoAccusation):
-        print(
-            f"The file's structure matches {len(result.candidates)} stored "
-            f"documents ({', '.join(result.candidates)}); traced against each."
-        )
+        if any(r.aligned is not None for r in result.results.values()):
+            print(
+                f"Part of the file aligns with {len(result.candidates)} stored "
+                f"documents ({', '.join(result.candidates)}); traced against each."
+            )
+        else:
+            print(
+                f"The file's structure matches {len(result.candidates)} stored "
+                f"documents ({', '.join(result.candidates)}); traced against each."
+            )
         print(bound)
         print("No user accused.")
         if all(r.untraceable for r in result.results.values()):
             print(_UNTRACEABLE)
         return
     print(f"Document {result.doc_id}, {result.coordinates} layout values")
+    if result.aligned is not None:
+        print(
+            "Identified by aligning its values (part of the document is missing "
+            f"or changed): {result.aligned} of {result.coordinates} values"
+        )
     if result.shaping is not None:
         print(f"(shaped with the {result.shaping} map; scores weighted by its scales)")
-    if len(result.candidates) > 1:
+    if len(result.candidates) > 1 and result.aligned is not None:
+        print(
+            f"(the file aligns with {len(result.candidates)} stored documents; "
+            "this is the first, by aligned values, whose records produce an "
+            "accusation)"
+        )
+    elif len(result.candidates) > 1:
         print(
             f"(the structure matches {len(result.candidates)} stored documents; "
             "this is the one whose records produce an accusation)"
@@ -243,7 +260,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-o", "--output", required=True)
     p.set_defaults(func=_decrypt)
 
-    p = sub.add_parser("trace", help="find the user(s) behind a leaked PDF")
+    p = sub.add_parser(
+        "trace",
+        help="find the user(s) behind a leaked PDF",
+        description="Find the user(s) behind a leaked PDF. The document is "
+        "recognized by its structure; a copy with part of it missing or changed "
+        "(pages cut off, deleted or inserted, lines removed) is aligned with the "
+        "stored documents and traced on the values it still shares with them "
+        "(DECISIONS.md D18).",
+    )
     p.add_argument("store")
     p.add_argument("pdf")
     p.add_argument("--doc-id", help="stored document id (default: detect)")

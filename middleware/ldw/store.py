@@ -10,6 +10,8 @@
     STORE/documents/<doc_id>/manifest.json Signal manifest (count, offsets, decimals)
     STORE/documents/<doc_id>/meta.json     name, count, dither, creation time,
                                            structural fingerprint (D5)
+    STORE/documents/<doc_id>/shape.json    slot shapes (D18), for partial leaks;
+                                           absent for documents encrypted before
 
 Every directory is 0700 and every file 0600, whatever the umask, and each file
 is created once, atomically, never through a symlink (_write_private). A store
@@ -259,9 +261,10 @@ class Store:
         name: str,
         fingerprint: str,
         dither: float = 0.0,
+        shapes: dict | None = None,
     ) -> None:
         """Record a document for tracing; `fingerprint` is signal.fingerprint()
-        of its Syntax PDF (D5)."""
+        of its Syntax PDF (D5), `shapes` its signal.shapes() (D18)."""
         d = self._doc_dir(doc_id)
         _mkdir_private(d)
         _write_private(d / "signal.rec", record.to_bytes())
@@ -275,6 +278,8 @@ class Store:
             "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
         _write_private(d / "meta.json", (json.dumps(meta, indent=2) + "\n").encode())
+        if shapes is not None:
+            _write_private(d / "shape.json", signal.dump_shapes(shapes))
 
     def documents(self) -> dict[str, dict]:
         """Metadata of every stored document by id."""
@@ -312,3 +317,25 @@ class Store:
         manifest = json.loads((d / "manifest.json").read_text())
         record = self.engine.load_signal_record((d / "signal.rec").read_bytes())
         return record, original, manifest
+
+    def shapes(self, doc_id: str) -> dict | None:
+        """A stored document's slot shapes (D18), or None for a document
+        encrypted before them (or with another SHAPE_FORMAT): re-encrypt it to
+        trace its partial copies."""
+        path = self._doc_dir(doc_id) / "shape.json"
+        if not path.is_file():
+            return None
+        shapes = json.loads(path.read_text())
+        if shapes.get("format") != signal.SHAPE_FORMAT:
+            return None
+        return shapes
+
+    def original(self, doc_id: str) -> tuple[list[float], dict]:
+        """(original Signal, manifest) of a stored document, without loading
+        its record (D18 scores every stored document against a partial leak)."""
+        d = self._doc_dir(doc_id)
+        if not (d / "meta.json").is_file():
+            raise ValueError(f"unknown document {doc_id}")
+        raw = (d / "original.bin").read_bytes()
+        original = list(struct.unpack(f"<{len(raw) // 8}d", raw))
+        return original, json.loads((d / "manifest.json").read_text())

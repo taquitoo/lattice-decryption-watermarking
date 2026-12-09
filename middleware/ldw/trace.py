@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from . import shaping, signal
+from . import align, shaping, signal
 from .store import Store
 
 
@@ -55,13 +55,21 @@ class TraceResult:
     candidates: list[str] = field(default_factory=list)
     # The document's shaping map (DECISIONS.md C13), None when it is not shaped
     shaping: str | None = None
+    # Traced by alignment (DECISIONS.md D18; no stored fingerprint matched the
+    # leak): the stored values aligned with the leak's; None otherwise
+    aligned: int | None = None
+
+
+class NoMatchingDocument(ValueError):
+    """No stored document has the leaked PDF's structural fingerprint (D5)."""
 
 
 @dataclass
 class NoAccusation:
-    """Several stored documents match the leak's structure and none of them
-    produces an accusation. `results` holds the trace against each (each at
-    epsilon / len(candidates))."""
+    """Several stored documents match the leak's structure (or align with it,
+    D18) and none of them produces an accusation. `results` holds the trace
+    against each (each at epsilon / len(candidates)); a candidate whose
+    layout equals its original is left out."""
 
     candidates: list[str]
     results: dict[str, TraceResult]
@@ -77,7 +85,7 @@ def find_document(store: Store, leaked_pdf: bytes | signal.Layout) -> list[str]:
     )
     matches = [d for d, fp in store.fingerprints().items() if fp == layout.fingerprint]
     if not matches:
-        raise ValueError("no stored document matches this file's structure")
+        raise NoMatchingDocument("no stored document matches this file's structure")
     return matches
 
 
@@ -125,7 +133,9 @@ def trace_document(
     the one that produces an accusation is returned, NoAccusation if none
     does, and ValueError (pass doc_id) if more than one does. Each of k
     candidate traces uses epsilon / k, so the bound still holds over all of
-    them (union bound).
+    them (union bound). When no fingerprint matches (part of the document is
+    missing or changed), the leak is aligned with the stored documents by
+    their slot shapes and traced on the aligned values (D18).
     """
     if not 0 < epsilon < 1:
         # Each domain and candidate gets a share of epsilon, so a value >= 1
@@ -145,7 +155,10 @@ def trace_document(
         result.candidates = [doc_id]
         return result
 
-    candidates = find_document(store, layout)
+    try:
+        candidates = find_document(store, layout)
+    except NoMatchingDocument as e:  # a partial or edited copy: align it (D18)
+        return _trace_by_alignment(store, leaked_pdf, layout, n, epsilon, batch_size, e)
     if len(candidates) == 1:
         result = _trace(store, layout, candidates[0], n, epsilon, batch_size)
         result.candidates = candidates
@@ -194,10 +207,26 @@ def _trace(
             "original (e.g. rounded back to round original coordinates; "
             "see DECISIONS.md C9)"
         )
+    return _score(
+        store, doc_id, record, manifest, residual, layout.chains, n, epsilon, batch_size
+    )
 
+
+def _score(
+    store: Store,
+    doc_id: str,
+    record,
+    manifest: dict,
+    residual: list[float],
+    prev: list[int | None],
+    n: int,
+    epsilon: float,
+    batch_size: int,
+) -> TraceResult:
+    """Score the store's n users against a residual over a stored document's
+    values (prev: its text-line chain links), in both domains (E3)."""
     engine, msk = store.engine, store.master_key
     kappas = shaping.kappa_of(manifest)  # None: not shaped
-    prev = layout.chains
     has_chains = any(q is not None for q in prev)
     eps = epsilon / 2 if has_chains else epsilon
 
@@ -250,3 +279,83 @@ def _trace(
         operand_threshold,
         shaping=manifest["shaping"]["map"] if kappas is not None else None,
     )
+
+
+def _trace_aligned(
+    store: Store,
+    layout: signal.Layout,
+    doc_id: str,
+    pairs: list[tuple[int, int]],
+    n: int,
+    epsilon: float,
+    batch_size: int,
+) -> TraceResult:
+    """Trace a partial leak against one stored document on its aligned values
+    (D18): the residual is the leak value (decoded with the stored slot's
+    coarse offset, C3) minus the original on the aligned stored slots and 0
+    elsewhere; text-line chains link only aligned neighbours. A15's threshold
+    holds for any residual vector, so the scoring is _trace's."""
+    record, original, manifest = store.document(doc_id)
+    offsets = signal.manifest_offsets(manifest)
+    residual = [0.0] * len(original)
+    for i, j in pairs:
+        residual[i] = layout.positions[j] - offsets[i] - original[i]
+    if not any(residual):
+        raise ValueError(
+            "the leaked copy carries no watermark on its aligned values: they "
+            "equal the original's"
+        )
+    prev = align.chains(pairs, layout.chains, len(original))
+    result = _score(
+        store, doc_id, record, manifest, residual, prev, n, epsilon, batch_size
+    )
+    result.aligned = len(pairs)
+    return result
+
+
+def _trace_by_alignment(
+    store: Store,
+    leaked_pdf: bytes,
+    layout: signal.Layout,
+    n: int,
+    epsilon: float,
+    batch_size: int,
+    no_match: NoMatchingDocument,
+) -> TraceResult | NoAccusation:
+    """No stored fingerprint matches the leak (D18): the k stored documents
+    whose alignment score reaches the floor are its candidates, fixed from
+    the leak and the store before any score, and traced best first at
+    epsilon / k each (union bound), stopping at the first accusation."""
+    found, without = align.candidates(
+        store, signal.shapes(leaked_pdf), layout.positions, n, epsilon
+    )
+    if not found:
+        message = str(no_match)
+        if without:
+            message += (
+                f", and {len(without)} stored document(s) have no slot shapes to "
+                f"align a partial copy with (encrypted before DECISIONS.md D18; "
+                f"re-encrypt them): {', '.join(without)}"
+            )
+        raise NoMatchingDocument(message)
+    ids = [c.doc_id for c in found]
+    eps = epsilon / len(found)
+    results, errors = {}, []
+    for c in found:
+        try:
+            result = _trace_aligned(
+                store, layout, c.doc_id, c.pairs, n, eps, batch_size
+            )
+        except ValueError as e:  # the aligned values equal this original
+            errors.append(e)
+            continue
+        result.candidates = ids
+        result.epsilon = epsilon  # the bound over all candidate traces
+        results[c.doc_id] = result
+        if result.accused:
+            return result
+    if not results:
+        raise errors[0]
+    if len(ids) == 1:
+        return results[ids[0]]
+    return NoAccusation(ids, results)
