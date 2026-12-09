@@ -12,11 +12,11 @@ References in the tables are to `docs/DECISIONS.md` (A1, C7, …), `docs/THREAT_
 |---|---|---|---|---|
 | C++ engine tests | `engine/tests/test_*.cpp` | CTest | the scheme, tracing, serialization and configuration, white-box where useful | 6 executables, 141 checks |
 | Python engine tests | `engine/python/tests/` | pytest | the `ldw_engine` bindings: objects, bytes, parameter checks, errors; a large threshold calibration | 2 files, 24 functions, 55 collected tests |
-| Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, the statistics helpers, and the maintenance scripts | 13 files, 230 functions, 346 collected tests |
+| Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, the statistics helpers, and the maintenance scripts | 14 files, 262 functions, 387 collected tests |
 | Corpus checks | `middleware/tests/test_corpus.py` with `corpus/` | pytest | nine real PDFs pinned by `corpus/manifest.json` and run through the whole pipeline | part of the middleware tests (38 collected tests) |
 | Wild corpus | `corpus/wild/run.py` with a fetched sample | `standard` by hand; `small` weekly in CI (`wild.yml`) | the Signal traversal on a producer-stratified sample of web PDFs (SafeDocs), and a survey of what they contain | 200 (`small`) or 2,000 (`standard`) files |
 
-In total: 141 C++ checks and 254 Python test functions (401 collected tests once parametrized: 389 in the fast tier, 12 in the slow one).
+In total: 141 C++ checks and 286 Python test functions (442 collected tests once parametrized: 428 in the fast tier, 14 in the slow one).
 
 The rules behind the layout are DECISIONS.md F6 (module tests: one executable or file per module, shared helpers in one place, no monolith), F7 (the corpus), F8 (tiers), F9 (statistical bounds), F10 (coverage), F11 (CI) and F12 (development logs: the reasoning behind many of the bounds below is in `docs/dev-logs/`).
 
@@ -70,7 +70,7 @@ The tables classify each check:
 ### Shared helpers and fixtures
 
 - **`engine/tests/test_util.hpp`**: `Check` and `Finish` (one line per check, exit code), `ThrowsInvalid`, vector helpers (`Dot`, `MaxAbs`, `Sub`), `Centered(poly)` (coefficients centred mod q, for white-box checks), `PeakRssKb`/`CurrentRssKb` (memory checks), `Sci`, and the statistics: `kCheckFailure` = 10⁻⁷, `TwoSidedZ`, `RelStdOfSampleStd`, `UpperGammaQ`, `IncompleteBeta`, `InvertCdf`, `ChiSquareStdWindow`, `FStdWindow`, `SlotKurtosis`, `SlotTail`; `SmallConfig()` (N = 2048, Δ = `kSmallScale`).
-- **`middleware/tests/conftest.py`**: `SMALL_CONFIG`, `USERS` (alice, bob, carol, dave); PDF builders `make_pdf` (pages, Form XObjects, `/UserUnit`), `text_document` (default 12 pages × 50 lines: 1,224 Signal values in two blocks at N = 2048, integer coordinates, one scaled text space per page; `origin` moves each page's text block) and `glyph_document` (pdfium-style, every glyph placed with `dx 0 Td`, C14: by default 4 pages × 20 lines of 12 glyphs plus a scaled glyph line per page, 1,096 Signal values and 928 baseline zeros); `word_origins` (PyMuPDF word positions); module-scoped fixtures `store` (four users), `document`, `sibling_pdf` (the document with each page's text block moved by 5 pt in x and y: same structure and count, all but 24 values 5 pt away), `payload` and `copies` (each user's copy decrypted from the serialized payload) and `glyph_payload` (the glyph document, its payload and each user's copy), so each test file gets its own store; attack and edit helpers `round_operands`, `resave_stripped`, `insert_noop`, `uncompressed`; leak makers `redistill` (PyMuPDF's clean and garbage collection: content streams rewritten, as `mutool clean -s`), `retypeset` (every glyph PyMuPDF finds drawn alone at its absolute origin with Tm, in a seeded random order, by pikepdf), `stand_in_copy` (every Signal value moved by seeded N(0, 0.05²) pt, a copy without a store), `delete_page`, `append_pages`; `raw_pdf` (a one-page PDF written byte by byte: chosen header lines, content-stream compressor, /ID, unreferenced objects and an incremental update).
+- **`middleware/tests/conftest.py`**: `SMALL_CONFIG`, `USERS` (alice, bob, carol, dave); PDF builders `make_pdf` (pages, Form XObjects, `/UserUnit`), `text_document` (default 12 pages × 50 lines: 1,224 Signal values in two blocks at N = 2048, integer coordinates, one scaled text space per page; `origin` moves each page's text block) and `glyph_document` (pdfium-style, every glyph placed with `dx 0 Td`, C14: by default 4 pages × 20 lines of 12 glyphs plus a scaled glyph line per page, 1,096 Signal values and 928 baseline zeros); `word_origins` (PyMuPDF word positions); module-scoped fixtures `store` (four users), `document`, `sibling_pdf` (the document with each page's text block moved by 5 pt in x and y: same structure and count, all but 24 values 5 pt away), `payload` and `copies` (each user's copy decrypted from the serialized payload) and `glyph_payload` (the glyph document, its payload and each user's copy), so each test file gets its own store; attack and edit helpers `round_operands`, `resave_stripped`, `insert_noop`, `uncompressed`; leak makers `redistill` (PyMuPDF's clean and garbage collection: content streams rewritten, as `mutool clean -s`), `retypeset` (every glyph PyMuPDF finds drawn alone at its absolute origin with Tm, in a seeded random order, by pikepdf), `stand_in_copy` (every Signal value moved by seeded N(0, 0.05²) pt, a copy without a store), `delete_page`, `append_pages`; partial-leak edits (D18) `drop_pages`, `drop_last_text_block`, `drop_last_lines`, `insert_pages` and `random_pages` (seeded pages of random text); `raw_pdf` (a one-page PDF written byte by byte: chosen header lines, content-stream compressor, /ID, unreferenced objects and an incremental update).
 - **`middleware/tests/stat_bounds.py`**: `CHECK_FAILURE`, `two_sided_z`, `Z`, `rel_std_of_std`, `slot_kurtosis`, `slot_tail`, `max_abs_bound`, `leaker_score_band`, `binomial_bound`; tested in `test_stat_bounds.py`. `DECODING_ERROR` (1e-6 pt): the bound on a decrypted value's distance from original + expected watermark at `SMALL_CONFIG` (e_sys/Δ, A16: measured std 2.45e-8 pt, so 40 std), times κ when shaped.
 - **`engine/python/tests/test_bindings.py`** has its own module fixtures: `keys` (an engine, its keys and three users), `signal` (2,500 values in three blocks), `own_objects` and `foreign` (one object of each kind from this engine and from a base-2^11 engine).
 
@@ -331,7 +331,7 @@ Calibration of the accusation threshold over about 10⁴ innocent scores (G3, A1
 
 ## Middleware tests (`middleware/tests/`)
 
-### `test_signal.py` (fast, 68 functions, 105 collected)
+### `test_signal.py` (fast, 71 functions, 108 collected)
 
 The Signal/Syntax split (`ldw.signal`, C1–C10, C14, D5): which values are Signal, their units, chains, offsets, written precision, the baseline zeros, the fingerprint, the public read/rewrite API and the file-level properties a copy keeps (C11). Synthetic PDFs from `make_pdf`/`text_document`/`glyph_document`, and from `raw_pdf` for the file-level tests; no store. `assert_round_trip` checks that the Syntax has zeros, and that injecting the original Signal restores every word position (10⁻⁴ pt) and the extracted values.
 
@@ -405,6 +405,9 @@ The Signal/Syntax split (`ldw.signal`, C1–C10, C14, D5): which values are Sign
 | `test_chains_through_baseline_zeros_keep_error_feedback` | 200 lines interleaving kept values and zeros at k = 0.75, a zero anchoring the y chain: every Signal position is within half its step of the target at depths over 500, `extract` gives the walk positions at `signal_slots`, every zero is written 0 at its predecessor's position | exact (seeded) | fast | C14, C7, C8 |
 | `test_baseline_zeros_come_from_the_manifest_only` | an attacker writing a kept ty as 0 and a zero as 0.5 changes what a re-detection would find, not the Signal read with the manifest (M values at the manifest's slots); `rewrite_signal` visits every walk value; the edited zero moves its chain's next line start by 0.5 pt | exact | fast | C14, C10 |
 | `test_malformed_baseline_zeros_raise_value_error` (9 cases: missing, a string, floats, booleans, unsorted, repeated, negative, outside the walk, a `Td` tx) | `extract` (but for the tx case, which it cannot see), `inject` and `rewrite_signal` refuse them; `baseline_zeros` in format 2 is refused | error path | fast | C14 |
+| `test_shapes_equal_for_original_syntax_and_copy` | the slot shapes (format 1) of a page drawing a Form XObject are the same for the original, its Syntax PDF and a copy | exact | fast | D18 |
+| `test_shapes_join_to_the_fingerprint_order` | concatenated, the tokens are the walk's values in order (operator, operand, k, chain distance or `-`), one per value; each stream's hash is the SHA-256 of its tokens (a text document and `PIC.pdf`) | exact | fast | D18, D5 |
+| `test_shapes_size` | `PIC.pdf`'s `shape.json` is under 100 KB | exact | fast | D18 |
 
 ### `test_payload.py` (fast, 14 functions, 30 collected)
 
@@ -437,7 +440,7 @@ User credential files (D9), from conftest's store.
 | `test_each_credential_failure_is_named` | a newer version, truncation at each section, trailing bytes and a 31-byte broadcaster key each have their message | error path | fast | D9 |
 | `test_credential_layout` | magic LDWK, u16 version 1, u64 32 and the broadcaster key, u64 length and the user key | exact | fast | D9 |
 
-### `test_store.py` (21 functions, 26 collected; 1 slow)
+### `test_store.py` (22 functions, 27 collected; 1 slow)
 
 The broadcaster's store (D6, D8, D9, D16): conftest's store, or a fresh store per test in `tmp_path`.
 
@@ -451,7 +454,7 @@ The broadcaster's store (D6, D8, D9, D16): conftest's store, or a fresh store pe
 | `test_user_ids_with_dots_dashes_and_underscores_pass` | valid ids with `.`, `-`, `_` are accepted | exact | fast | D6 |
 | `test_a_planted_symlink_is_never_followed` | a dangling symlink at a user's key path makes `add_user` fail and writes nothing at its target; `_write_private` refuses it without leaving a temporary file | error path | fast | D6, TM trust (store) |
 | `test_a_second_add_user_for_one_id_fails` | a second `add_user` fails; a simulated concurrent one finishing after the existence check also fails and the winner's credential stays | error path | fast | D6 |
-| `test_modes_do_not_follow_the_umask` (umask 000, 022, 077, 277) | every store directory is 0700 and every file (the eleven kinds) 0600, also under 0277, which only the explicit `fchmod`/`chmod` survive | exact | fast | D6 |
+| `test_modes_do_not_follow_the_umask` (umask 000, 022, 077, 277) | every store directory is 0700 and every file (the twelve kinds, `shape.json` included) 0600, also under 0277, which only the explicit `fchmod`/`chmod` survive | exact | fast | D6 |
 | `test_stores_writable_by_others_are_refused` (root, `users`, `documents`) | 0755 is accepted and left; 0775 and 0757 are refused naming the directory, mode and `chmod go-w` | error path | fast | D6 |
 | `test_stores_without_a_signing_key_are_rejected` | a store without `signing.key` is refused | error path | fast | D8 |
 | `test_create_refuses_a_non_empty_directory` | | error path | fast | D6 |
@@ -464,6 +467,7 @@ The broadcaster's store (D6, D8, D9, D16): conftest's store, or a fresh store pe
 | `test_documents_without_the_newer_records_are_listed_without_them` | a document without `layout.json`, with an unreadable `render.json` and without a structural fingerprint is left out of `identification()` and `fingerprints()` without an error, and keeps its count | exact | fast | D16 |
 | `test_store_original_matches_document` | `original()` returns `document()`'s original and manifest without the record; an unknown id raises | exact, error path | fast | D16 |
 | `test_concurrent_add_user_processes` | two processes adding the same id: exactly one succeeds and its credential is the stored one | end-to-end | slow | D6 |
+| `test_old_documents_have_no_shapes` | `encrypt_document` writes `shape.json` (0600) equal to `signal.shapes`; `original()` returns `document()`'s original and manifest; a document added without shapes (before D18) has none | exact | fast | D18, D6 |
 
 ### `test_client.py` (13 functions, 14 collected; 1 slow)
 
@@ -522,9 +526,25 @@ Perceptual shaping (`shaping.py`, C13): the classifier, the maps, a shaped copy 
 | `test_a_bad_map_is_refused_before_anything_is_stored` | an unknown class is refused and no document is added | error path | fast | C13 |
 | `test_a_shaped_document_with_baseline_zeros` | the glyph document with `map9`: format 4 with `shaping`, κ the walk's classes' at `signal_slots` (1,096), carol's copy writes the zeros as 0 and the original plus κ times her watermark within half a step plus κ `DECODING_ERROR`, and only carol is accused (ε = 10⁻⁷, score 1 within `leaker_score_band`) | statistical, end-to-end | fast | C13, C14 |
 
-### `test_trace.py` (fast, 46 functions, 56 collected)
+### `test_align.py` (fast, 9 functions)
 
-Tracing a leaked PDF (`trace_document`; §6, A15, D5, D16, D17, E3): conftest's store and copies, the glyph document's copies (`glyph_payload`), a `twice` fixture (the same PDF encrypted twice in a two-user store), a `siblings` fixture (a two-user store with the standard document, `sibling_pdf` and the document moved by 10 pt: one structure, one count, and alice's and bob's copies of each), and a `several` fixture (a two-user store with `a.pdf`, 3 pages of 40 lines; `b.pdf`, its template with 30 lines; `c.pdf`, 123 cm translations with a.pdf's Signal count and no text; and alice's and bob's copies of a.pdf).
+Aligning a partial leak with a stored document by slot shapes (`ldw.align`, D18): synthetic shapes, and `latex-article` (12 pages, 1,908 values) with a seeded 0.05 pt stand-in watermark, edited with conftest's partial-leak helpers. Deterministic: no store, no engine.
+
+| Test | What it checks | Kind | Tier | Protects |
+|---|---|---|---|---|
+| `test_identical_shapes_align_every_slot` | identical shapes (synthetic, and a full copy) pair every slot with itself; every value agrees | exact | fast | D18 |
+| `test_last_page_removed_aligns_the_rest` | without its last page, every remaining value is paired with itself and agrees | exact | fast | D18 |
+| `test_last_lines_of_a_stream_removed` | without its page's last text block, every remaining value aligns (the stream's by the slot pass), shifted by the removed count after it | exact | fast | D18 |
+| `test_middle_page_deleted` | without a middle page, every other page's values align in order and agree | exact | fast | D18 |
+| `test_foreign_page_inserted` | a page of another corpus document inserted in the middle: every stored value aligns, none of the foreign ones does, the score is the document's count | exact | fast | D18 |
+| `test_many_random_pages_inserted` | three times the document's values in random pages spread between its pages: the score is unchanged | exact | fast | D18 |
+| `test_unrelated_documents_score_below_the_floor` | `floor` is 2(1 + 1/ℓ) ln(n/(ε/2)); four corpus documents from different producers score below it against each other | exact | fast | D18 |
+| `test_identical_pages_pair_in_place` | twelve streams of one shape, the fifth cut short: each stream pairs with the one at its own place and the cut one by the slot pass (difflib's longest-run-first match paired the last seven with the first seven) | exact | fast | D18 |
+| `test_long_changed_streams_pair_only_their_ends` | above `MAX_TOKEN_MATCH` a changed stream pair keeps only its common prefix and suffix; below it the middle's equal run is paired too | exact | fast | D18 |
+
+### `test_trace.py` (55 functions, 65 collected; 2 slow)
+
+Tracing a leaked PDF (`trace_document`; §6, A15, D5, D16, D17, D18, E3): conftest's store and copies, the glyph document's copies (`glyph_payload`), a `twice` fixture (the same PDF encrypted twice in a two-user store), a `siblings` fixture (a two-user store with the standard document, `sibling_pdf` and the document moved by 10 pt: one structure, one count, and alice's and bob's copies of each), and a `several` fixture (a two-user store with `a.pdf`, 3 pages of 40 lines; `b.pdf`, its template with 30 lines; `c.pdf`, 123 cm translations with a.pdf's Signal count and no text; and alice's and bob's copies of a.pdf), and an `aligned_store` fixture (20 users; a 6-page and a related 4-page text document, each with every user's copy).
 
 | Test | What it checks | Kind | Tier | Protects |
 |---|---|---|---|---|
@@ -558,7 +578,7 @@ Tracing a leaked PDF (`trace_document`; §6, A15, D5, D16, D17, E3): conftest's 
 | `test_a_redistilled_leak_is_identified_not_traced` (re-distilled, retypeset, stripped and re-distilled; layout, render) | with the opt-in method, no document can be traced; `NoAccusation` with no results, no label, and the method names a.pdf (score ≥ 0.95, c.pdf below `PLAUSIBLE`), listed as restructured | end-to-end | fast | D16, D17 |
 | `test_by_default_a_redistilled_leak_is_rejected_with_a_hint` | the default chain computes no leak fingerprint (`identify.fingerprint` patched to fail); a re-distilled copy is "no stored document matches", saying it may have been re-distilled and suggesting `--identify layout` | error path | fast | D16 |
 | `test_a_structure_match_below_the_tracing_floor_identifies_nothing` | a 4-value leak whose structure matches its document: `min_structure_values` equals (1 + 1/ℓ)·2 ln(n/ε) and exceeds 4; the same-count document of another structure stays a candidate, the matched one is traced first, no trace is labelled (`small_match`, `min_values` set) and its trace is untraceable (ε = 10⁻⁷) | statistical, exact | fast | D5, D16 |
-| `test_a_leak_with_a_page_deleted_or_added_is_identified` (deleted, added) | with `method="layout"`, a copy with a page deleted or one added is identified as a.pdf and reported restructured, not excluded | end-to-end | fast | D16 |
+| `test_a_leak_with_a_page_deleted_or_added_is_traced_by_alignment` (deleted, added) | a copy with a page deleted or one added matches no stored walk count; it is aligned (D18) and alice is accused against a.pdf at ε = 10⁻⁷, labelled "aligned", before any opt-in method is computed (no scores) | statistical, end-to-end | fast | D16, D18 |
 | `test_a_removed_structural_fingerprint_only_fails_to_help` | the same PDF encrypted twice beside a same-count document of another structure (three candidates, ε/3 each): with one encryption's structural fingerprint removed, its copy ties with the other on the difference, loses the structure tie-break and accuses second, labelled "values"; the same with `method="layout"` and with its layout and render fingerprints removed (ε = 10⁻⁷ per call) | statistical, end-to-end | fast | D16, TM 3 |
 | `test_a_structure_collision_never_drops_the_real_document` | with the stored fingerprints patched so that c.pdf has the leak's and a.pdf another, a.pdf stays a candidate and alice is accused through it (fix (a): X17's counter-examples) | statistical, end-to-end | fast | D16, TM 3 |
 | `test_rank_candidates_puts_the_leaked_document_first` | a copy of the 5 pt sibling ranks it before the standard document: it agrees on every value (difference below 0.3 pt), the other only on the 24 shared scaled-text values (difference about 5 pt) | statistical, exact | fast | D16 |
@@ -575,6 +595,14 @@ Tracing a leaked PDF (`trace_document`; §6, A15, D5, D16, D17, E3): conftest's 
 | `test_a_file_that_is_not_a_pdf_is_rejected` | "cannot read the leaked file as a PDF" | error path | fast | |
 | `test_the_document_can_be_named_by_prefix_or_name` | `doc_id` as an 8-digit prefix, the stored name or the upper-case id traces a.pdf alone at all of ε (the same threshold as the full id); an unknown name, an ambiguous name (`twice`: both ids listed) and a re-distilled copy of the named document ("not implemented yet") are errors | end-to-end, error path | fast | D16 |
 | `test_an_unknown_method_is_rejected` | | error path | fast | D17 |
+| `test_score_refactor_changes_nothing` | for alice's and dave's copies, `_trace`'s scores and thresholds are the engine's own for the residual (both domains), and the aligned path with every slot aligned to itself gives identical scores, thresholds and accusations (deterministic) | exact | fast | D18, A15, E3 |
+| `test_a_copy_with_its_last_page_removed_accuses_the_leaker` | each user's copy without its last page is traced by alignment against the right document alone, accuses exactly its user at ε = 10⁻⁷, with 1,122 of 1,224 values aligned | statistical, end-to-end | fast | D18, TM 2–3 |
+| `test_a_copy_with_its_last_lines_removed_accuses_the_leaker` | a copy whose page lost its last 20 lines (a stream cut inside) accuses its user, every remaining value aligned | statistical, end-to-end | fast | D18, TM 2 |
+| `test_a_copy_with_random_pages_inserted_accuses_the_leaker` | 150 random pages (over three times the document's values) inserted between and after the pages: every stored value aligns and the leaker is accused | statistical, end-to-end | fast | D18, TM 2 |
+| `test_aligned_candidates_are_fixed_before_any_score` | in a 20-user store with two related documents (`aligned_store`), every alignment read (`align.candidates`, `Store.original`) happens before the first engine score; a leak of A without its last page has candidates [A, B], A first, and accuses its leaker | exact, statistical | slow | D18, A15 |
+| `test_aligned_traces_accuse_no_innocent` | partial leaks of both documents: the leaker is accused and every innocent's \|score\| over its sub-Gaussian deviation stays below √(2 ln(2·38/10⁻⁷)) in both domains | statistical | slow | D18, A15, TM 3 |
+| `test_old_document_without_shapes_is_named_in_the_error` | a partial copy of a document stored without `shape.json` is not traced: the no-candidate error names the document, asking to re-encrypt it | error path | fast | D18 |
+| `test_an_aligned_trace_passes_its_chains_through_baseline_zeros` | the glyph document (1,096 Signal values, 928 baseline zeros), every walk slot aligned to itself: the agreeing pairs are the Signal values only, 928 zeros recorded, `align.chains` equals `Layout.signal_chains`, and the aligned trace scores exactly as `_trace` and accuses only the leaker | exact, end-to-end | fast | D18, C14 |
 
 ### `test_identify.py` (fast, 16 functions, 25 collected)
 
@@ -599,7 +627,7 @@ Identifying the stored document a leak was made from without its structure (`ldw
 | `test_resolve_document` | the id, the dashed upper-case id, a unique prefix and the stored name resolve; a string that is a prefix of two ids and the name of a third, and a name stored twice, are ambiguous (listed); unknown references fail | exact, error path | fast | D16 |
 | `test_real_redistillers` (pdftocairo, mutool convert) | where the tool is installed (skipped otherwise): the copy loses its structure and both methods rank its document first at ≥ 0.9 | end-to-end | fast | D16, D17 |
 
-### `test_cli.py` (12 functions, 13 collected; 1 slow)
+### `test_cli.py` (13 functions, 14 collected; 1 slow)
 
 The `ldw` command line, end to end (D7), each test with its own store at N = 2048.
 
@@ -617,6 +645,7 @@ The `ldw` command line, end to end (D7), each test with its own store at N = 204
 | `test_cli_shaping` | `encrypt --shape` says the document is shaped with map9, the trace report says so and its first ACCUSED line is the leaker; `--shape-map FILE` stores a custom map; a map file that is not JSON, not an object or out of range exits 1 with its reason; `--shape` with `--shape-map` is a usage error | end-to-end, error path | fast | C13, D7 |
 | `test_cli_warns_on_shaping_with_the_dither` | `encrypt --shape --dither 1` exits 0 and prints the `ldw: warning:` that the pair is not advised | end-to-end | fast | C13, C9 |
 | `test_cli_trace_identification` | a copy is "Identified by its structure", and with the stored fingerprints hidden "Identified by its values (its structure changed)"; by default a re-distilled copy exits 1 with "no stored document matches", "re-distilled" and "--identify layout"; with `--identify layout` it is "Identified by its layout … as <id> (doc.pdf)", score 1.00, "not implemented yet", no accusation and no "no stored document matches"; `--identify render` says "rendered pages"; `--doc-id` with the name or a prefix says "Named with --doc-id."; a re-distilled copy with `--doc-id` exits 1; a name stored twice exits 1 listing the ids; an unknown `--identify` is a usage error | end-to-end, error path | fast | D16, D17, D7 |
+| `test_cli_traces_a_partial_copy` | a copy without its last page: the report says "Identified by aligning its values (D18)" and "Traced on the values aligned with it … 306 of 408 values" and the leaker is the only ACCUSED line | end-to-end | fast | D18, D7 |
 
 ### `test_corpus.py` (8 functions, 38 collected; 4 slow)
 

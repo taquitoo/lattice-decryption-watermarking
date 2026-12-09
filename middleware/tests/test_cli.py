@@ -440,3 +440,34 @@ def test_cli_trace_identification(tmp_path, capsys, monkeypatch):
     with pytest.raises(SystemExit) as exit_:
         main(["trace", store, str(copy), "--identify", "text"])
     assert exit_.value.code == 2
+
+
+def test_cli_traces_a_partial_copy(tmp_path, capsys):
+    """A copy with its last page removed (D18): the report says it was
+    identified by alignment, how many values, and accuses the leaker
+    (an innocent is accused with probability at most epsilon = 1e-7, F9)."""
+    from conftest import drop_pages
+
+    store = str(tmp_path / "store")
+    assert main(["init", store, "--n", "2048"]) == 0
+    assert main(["add-user", store, "ann"]) == 0
+    key = str(tmp_path / "ben.key")
+    assert main(["add-user", store, "ben", "-o", key]) == 0
+    source = tmp_path / "doc.pdf"
+    source.write_bytes(text_document(pages=4))
+    payload, copy = str(tmp_path / "doc.ldw"), tmp_path / "ben.pdf"
+    assert main(["encrypt", store, str(source), "-o", payload]) == 0
+    assert main(["decrypt", payload, "--key", key, "-o", str(copy)]) == 0
+    cut = tmp_path / "cut.pdf"
+    cut.write_bytes(drop_pages(copy.read_bytes(), [3]))
+    capsys.readouterr()
+    assert main(["trace", store, str(cut), "--epsilon", "1e-7"]) == 0
+    report = capsys.readouterr().out
+    assert "Identified by aligning its values (D18)." in report
+    assert (
+        "Traced on the values aligned with it (part of the document is missing, "
+        "changed or inserted): 306 of 408 values" in report
+    )
+    assert [line.split()[0] for line in report.splitlines() if "ACCUSED" in line] == [
+        "ben"
+    ]

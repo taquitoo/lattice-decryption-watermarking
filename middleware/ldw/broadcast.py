@@ -187,5 +187,6 @@ def encrypt_document(
         dither,
         layout=found["layout"],
         render=found["render"],
+        shapes=signal.shapes(syntax_pdf),  # = the original's (D18)
     )
     return payload

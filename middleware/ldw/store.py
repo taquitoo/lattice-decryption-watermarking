@@ -12,6 +12,8 @@
                                            structural fingerprint (D5)
     STORE/documents/<doc_id>/layout.json   layout fingerprint (D16), if any
     STORE/documents/<doc_id>/render.json   rendered-page hashes (D17), if any
+    STORE/documents/<doc_id>/shape.json    slot shapes (D18), for partial leaks;
+                                           absent for documents encrypted before
 
 Every directory is 0700 and every file 0600, whatever the umask, and each file
 is created once, atomically, never through a symlink (_write_private). A store
@@ -263,10 +265,12 @@ class Store:
         dither: float = 0.0,
         layout: dict | None = None,
         render: dict | None = None,
+        shapes: dict | None = None,
     ) -> None:
         """Record a document for tracing; `fingerprint` is signal.fingerprint()
         of its Syntax PDF (D5), `layout` and `render` its identify.fingerprint()
-        of each method (D16, D17), None when it could not be computed."""
+        of each method (D16, D17), None when it could not be computed, `shapes`
+        its signal.shapes() (D18)."""
         d = self._doc_dir(doc_id)
         _mkdir_private(d)
         _write_private(d / "signal.rec", record.to_bytes())
@@ -283,6 +287,8 @@ class Store:
         for method, fp in (("layout", layout), ("render", render)):
             if fp is not None:
                 _write_private(d / f"{method}.json", json.dumps(fp).encode())
+        if shapes is not None:
+            _write_private(d / "shape.json", signal.dump_shapes(shapes))
 
     def documents(self) -> dict[str, dict]:
         """Metadata of every stored document by id."""
@@ -342,8 +348,9 @@ class Store:
 
     def original(self, doc_id: str) -> tuple[list[float], dict]:
         """(original Signal, manifest) of a stored document, without its
-        signal record: all that the key-free ranking of candidates reads
-        (D16)."""
+        signal record: all that the key-free ranking of candidates (D16) and
+        the alignment of a partial leak with every stored document (D18)
+        read."""
         d = self._doc_dir(doc_id)
         if not (d / "meta.json").is_file():
             raise ValueError(f"unknown document {doc_id}")
@@ -358,3 +365,15 @@ class Store:
         d = self._doc_dir(doc_id)
         record = self.engine.load_signal_record((d / "signal.rec").read_bytes())
         return record, original, manifest
+
+    def shapes(self, doc_id: str) -> dict | None:
+        """A stored document's slot shapes (D18), or None for a document
+        encrypted before them (or with another SHAPE_FORMAT): re-encrypt it to
+        trace its partial copies."""
+        path = self._doc_dir(doc_id) / "shape.json"
+        if not path.is_file():
+            return None
+        shapes = json.loads(path.read_text())
+        if shapes.get("format") != signal.SHAPE_FORMAT:
+            return None
+        return shapes

@@ -156,6 +156,7 @@ def test_modes_do_not_follow_the_umask(tmp_path, umask):
         "meta.json",
         "layout.json",
         "render.json",
+        "shape.json",
     }
     assert {str(d): mode(d) for d in dirs} == {str(d): 0o700 for d in dirs}
     assert {p.name: mode(p) for p in files} == {p.name: 0o600 for p in files}
@@ -353,3 +354,24 @@ def test_documents_without_the_newer_records_are_listed_without_them(tmp_path):
         assert list(s.identification(method)) == [new]
     assert list(s.fingerprints()) == [new]
     assert sorted(s.walk_counts()) == sorted([old, new])
+
+
+def test_old_documents_have_no_shapes(tmp_path):
+    """encrypt_document stores the slot shapes (D18) in shape.json, 0600;
+    a document added without them (encrypted before D18) has none."""
+    import uuid
+
+    from ldw import signal
+
+    s = Store.create(tmp_path / "s", SMALL_CONFIG)
+    s.add_user("ann")
+    pdf = text_document(pages=2, lines=3)
+    doc_id = encrypt_document(s, pdf, "doc.pdf").doc_id.hex
+    assert s.shapes(doc_id) == signal.shapes(pdf)
+    assert mode(s.path / "documents" / doc_id / "shape.json") == 0o600
+    record, original, manifest = s.document(doc_id)
+    assert s.original(doc_id) == (original, manifest)
+    old = uuid.uuid4().hex
+    s.add_document(old, record, original, manifest, "old.pdf", "fp")
+    assert s.shapes(old) is None
+    assert not (s.path / "documents" / old / "shape.json").exists()

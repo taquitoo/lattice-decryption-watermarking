@@ -132,6 +132,7 @@ _STAGE = {
     "structure": "Identified by its structure (the exact match of its content "
     "streams)",
     "values": "Identified by its values (its structure changed)",
+    "aligned": "Identified by aligning its values (D18)",
 }
 _METHOD = {
     "layout": "Identified by its layout (page sizes and text positions)",
@@ -198,11 +199,17 @@ def _trace(args) -> None:
             _identified(store, result.identification, None)
             print("No user accused.")
             return
-        print(
-            f"The file matches {len(result.candidates)} stored documents by "
-            f"its number of layout values ({', '.join(result.candidates)}); "
-            "traced against each."
-        )
+        if any(r.aligned is not None for r in result.results.values()):
+            print(
+                f"Part of the file aligns with {len(result.candidates)} stored "
+                f"documents ({', '.join(result.candidates)}); traced against each."
+            )
+        else:
+            print(
+                f"The file matches {len(result.candidates)} stored documents by "
+                f"its number of layout values ({', '.join(result.candidates)}); "
+                "traced against each."
+            )
         _identified(store, result.identification, None)
         print(bound)
         print("No user accused.")
@@ -213,9 +220,21 @@ def _trace(args) -> None:
         f"Document {_document(store, result.doc_id)}, {result.coordinates} layout values"
     )
     _identified(store, result.identification, result.doc_id)
+    if result.aligned is not None:
+        print(
+            "Traced on the values aligned with it (part of the document is "
+            f"missing, changed or inserted): {result.aligned} of "
+            f"{result.coordinates} values"
+        )
     if result.shaping is not None:
         print(f"(shaped with the {result.shaping} map; scores weighted by its scales)")
-    if len(result.candidates) > 1:
+    if len(result.candidates) > 1 and result.aligned is not None:
+        print(
+            f"(the file aligns with {len(result.candidates)} stored documents; "
+            "this is the first, by aligned values, whose records produce an "
+            "accusation)"
+        )
+    elif len(result.candidates) > 1:
         print(
             f"(the file matches {len(result.candidates)} stored documents by its "
             "number of layout values; each is traced at epsilon / "
@@ -312,7 +331,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-o", "--output", required=True)
     p.set_defaults(func=_decrypt)
 
-    p = sub.add_parser("trace", help="find the user(s) behind a leaked PDF")
+    p = sub.add_parser(
+        "trace",
+        help="find the user(s) behind a leaked PDF",
+        description="Find the user(s) behind a leaked PDF. The document is "
+        "recognized by its structure; a copy with part of it missing or changed "
+        "(pages cut off, deleted or inserted, lines removed) is aligned with the "
+        "stored documents and traced on the values it still shares with them "
+        "(DECISIONS.md D18).",
+    )
     p.add_argument("store")
     p.add_argument("pdf")
     p.add_argument(

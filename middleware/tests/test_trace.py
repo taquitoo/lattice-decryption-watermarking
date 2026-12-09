@@ -41,7 +41,8 @@ from ldw import (
     identify,
     trace_document,
 )
-from ldw.trace import min_structure_values, rank_candidates
+from ldw import align
+from ldw.trace import TraceResult, min_structure_values, rank_candidates
 
 
 # Every check that "only the leaker is accused" passes epsilon = CHECK_FAILURE:
@@ -680,12 +681,21 @@ def test_a_structure_match_below_the_tracing_floor_identifies_nothing(tmp_path):
     ],
     ids=["deleted", "added"],
 )
-def test_a_leak_with_a_page_deleted_or_added_is_identified(several, make):
+def test_a_leak_with_a_page_deleted_or_added_is_traced_by_alignment(several, make):
+    """D16 with D18: a copy with a page deleted or added matches no stored
+    walk count, so it is aligned with the stored documents by their slot
+    shapes and traced on the agreeing values: alice is accused against
+    a.pdf, labelled "aligned", before any opt-in method is computed (an
+    innocent user is accused with probability at most CHECK_FAILURE, F9)."""
     s, ids, copies = several
-    result = trace_document(s, make(copies["alice"]), method="layout")
-    assert isinstance(result, NoAccusation) and result.results == {}
-    assert result.identification.document == ids["a.pdf"]
-    assert result.identification.restructured[0] == ids["a.pdf"]
+    result = trace_document(
+        s, make(copies["alice"]), epsilon=CHECK_FAILURE, method="layout"
+    )
+    assert isinstance(result, TraceResult) and result.accused == ["alice"]
+    assert result.doc_id == ids["a.pdf"] and result.aligned is not None
+    ident = result.identification
+    assert ident.stage == "aligned" and ident.document == ids["a.pdf"]
+    assert ident.scores == {}
 
 
 def test_a_removed_structural_fingerprint_only_fails_to_help(tmp_path):
@@ -1006,3 +1016,250 @@ def test_an_unknown_method_is_rejected(several):
     s, _, copies = several
     with pytest.raises(ValueError, match="unknown identification method"):
         trace_document(s, copies["alice"], method="text")
+
+
+# Partial leaks traced by alignment (DECISIONS.md D18)
+
+
+def test_score_refactor_changes_nothing(store, payload, copies):
+    """_trace builds the residual and _score scores it: identical to the
+    engine's own scores and thresholds, and a full copy (two users') traced through the
+    aligned path with every slot aligned to itself gives the same result
+    (deterministic: the same keys, record and residual)."""
+    from ldw.trace import _operand_residual, _trace, _trace_aligned
+
+    doc_id = payload.doc_id.hex
+    record, original, manifest = store.document(doc_id)
+    for user in ("alice", "dave"):
+        layout = signal.read(copies[user])
+        result = _trace(store, layout, doc_id, len(USERS), 1e-6, 64)
+        residual = [a - b for a, b in zip(layout.signal(manifest), original)]
+        keys = [store.user_key(u) for u in sorted(USERS)]
+        raw = store.engine.trace_scores(residual, record, keys, store.master_key)
+        assert [result.scores[u] for u in sorted(USERS)] == raw
+        eps = 1e-6 / 2
+        assert result.threshold == store.engine.trace_threshold(
+            residual, record, len(USERS), eps
+        )
+        d, dtd = _operand_residual(residual, layout.chains)
+        scale = sum(x * x for x in dtd) / sum(x * x for x in d)
+        assert result.operand_threshold == pytest.approx(
+            store.engine.trace_threshold(dtd, record, len(USERS), eps) * scale,
+            rel=1e-15,
+        )
+        pairs = [(i, i) for i in range(len(original))]
+        candidate = align.Candidate(doc_id, pairs, len(pairs), 0.0)
+        aligned = _trace_aligned(store, layout, candidate, len(USERS), 1e-6, 64)
+        assert aligned.scores == result.scores
+        assert aligned.operand_scores == result.operand_scores
+        assert aligned.threshold == result.threshold
+        assert aligned.operand_threshold == result.operand_threshold
+        assert aligned.accused == result.accused == [user]
+        assert result.aligned is None and aligned.aligned == len(original)
+
+
+def test_an_aligned_trace_passes_its_chains_through_baseline_zeros(
+    store, glyph_payload
+):
+    """C14 and D18: a glyph-positioned copy (1,096 Signal values, 928
+    baseline zeros) traced through the aligned path, every walk slot aligned
+    to itself, scores exactly as the ordinary trace: the agreeing pairs are
+    the Signal values only, and the operand chains pass through the aligned
+    zeros to the same predecessors as Layout.signal_chains (deterministic:
+    the same keys, record and residual)."""
+    from ldw.trace import _trace, _trace_aligned
+
+    _, payload, copies = glyph_payload
+    s = store
+    doc_id = payload.doc_id.hex
+    _, original, manifest = s.document(doc_id)
+    shapes = s.shapes(doc_id)
+    for user in ("alice", "dave"):
+        layout = signal.read(copies[user])
+        walk = [(i, i) for i in range(len(layout.positions))]
+        found, _ = align.candidates(
+            s, shapes, layout.positions, len(USERS), CHECK_FAILURE
+        )
+        (candidate,) = [c for c in found if c.doc_id == doc_id]
+        assert candidate.pairs == align.agreeing(
+            walk, layout.positions, original, manifest
+        )
+        assert len(candidate.pairs) == len(original) == 1096
+        assert len(candidate.zeros) == 928
+        assert align.chains(
+            candidate, layout.chains, signal.signal_slots(manifest)
+        ) == layout.signal_chains(manifest)
+        result = _trace(s, layout, doc_id, len(USERS), 1e-6, 64)
+        aligned = _trace_aligned(s, layout, candidate, len(USERS), 1e-6, 64)
+        assert aligned.scores == result.scores
+        assert aligned.operand_scores == result.operand_scores
+        assert aligned.accused == result.accused == [user]
+
+
+def test_a_copy_with_its_last_page_removed_accuses_the_leaker(store, payload, copies):
+    from conftest import drop_pages
+
+    for user, pdf in copies.items():
+        leak = drop_pages(pdf, [11])
+        result = trace_document(store, leak, epsilon=CHECK_FAILURE)
+        assert result.doc_id == payload.doc_id.hex
+        assert result.candidates == [payload.doc_id.hex]
+        assert result.accused == [user]
+        assert result.aligned == 1224 - 102 and result.coordinates == 1224
+
+
+def test_a_copy_with_its_last_lines_removed_accuses_the_leaker(store, payload, copies):
+    from conftest import drop_last_lines
+
+    leak = drop_last_lines(copies["bob"], 4, 20)
+    assert signal.count(leak) == 1224 - 40
+    result = trace_document(store, leak, epsilon=CHECK_FAILURE)
+    assert result.accused == ["bob"] and result.aligned == 1224 - 40
+
+
+def test_a_copy_with_random_pages_inserted_accuses_the_leaker(store, payload, copies):
+    """Three times the document's values in random pages, between its pages
+    and at the end: every stored value still aligns."""
+    from conftest import insert_pages, random_pages
+
+    junk = random_pages(150, seed=3)
+    where = {p: list(range(12 * p, 12 * p + 12)) for p in range(13)}
+    where[12] = list(range(144, 150))
+    leak = insert_pages(copies["carol"], junk, where)
+    assert signal.count(leak) >= 4 * 1224
+    result = trace_document(store, leak, epsilon=CHECK_FAILURE)
+    assert result.accused == ["carol"] and result.aligned == 1224
+
+
+@pytest.fixture(scope="module")
+def aligned_store(tmp_path_factory):
+    """20 users and two documents of related structure: A (6 pages of 50
+    lines) and B (4 pages of 30 lines, the same positions as A's first 29
+    lines and its last), each with every user's copy."""
+    s = Store.create(tmp_path_factory.mktemp("aligned") / "s", SMALL_CONFIG)
+    users = [f"u{i:02d}" for i in range(20)]
+    for u in users:
+        s.add_user(u)
+    credentials = s.credentials()
+    docs = {}
+    for name, pdf in (
+        ("A", text_document(pages=6)),
+        ("B", text_document(pages=4, lines=30)),
+    ):
+        payload = encrypt_document(s, pdf, f"{name}.pdf")
+        blob = payload.to_bytes()
+        docs[name] = (
+            payload.doc_id.hex,
+            {
+                u: decrypt_document(Payload.from_bytes(blob), c)
+                for u, c in credentials.items()
+            },
+        )
+    return s, users, docs
+
+
+@pytest.mark.slow  # the 20-user store takes about 4 s
+def test_aligned_candidates_are_fixed_before_any_score(aligned_store, monkeypatch):
+    """The candidates (and so k) come from the leak and the store's tracing
+    data alone: every alignment read (Store.original outside the trace's own
+    Store.document) happens before the first engine score.
+    A leak of A with its last page removed also aligns with B; A, from which
+    it mostly comes, is traced first and accuses its leaker."""
+    from conftest import drop_pages
+
+    from ldw import align
+
+    s, users, docs = aligned_store
+    events = []
+    real_candidates = align.candidates
+
+    def candidates(*args, **kwargs):
+        out = real_candidates(*args, **kwargs)
+        events.append(("candidates", [c.doc_id for c in out[0]]))
+        return out
+
+    class Engine:
+        def __init__(self, engine):
+            self._engine = engine
+
+        def __getattr__(self, name):
+            return getattr(self._engine, name)
+
+        def trace_scores(self, *args):
+            events.append(("scores", None))
+            return self._engine.trace_scores(*args)
+
+    real_original, real_document = s.original, s.document
+    loading = []  # inside Store.document, which reads the original to trace
+
+    def original(doc_id):
+        if not loading:
+            events.append(("original", doc_id))
+        return real_original(doc_id)
+
+    def document(doc_id):
+        loading.append(doc_id)
+        try:
+            return real_document(doc_id)
+        finally:
+            loading.pop()
+
+    monkeypatch.setattr(align, "candidates", candidates)
+    monkeypatch.setattr(s, "_engine", Engine(s.engine))
+    monkeypatch.setattr(s, "original", original)
+    monkeypatch.setattr(s, "document", document)
+    a, b = docs["A"][0], docs["B"][0]
+    leak = drop_pages(docs["A"][1]["u03"], [5])
+    result = trace_document(s, leak, epsilon=CHECK_FAILURE)
+    first = next(i for i, e in enumerate(events) if e[0] == "scores")
+    assert events[first - 1] == ("candidates", [a, b])
+    assert all(e[0] != "original" for e in events[first:])
+    assert result.doc_id == a and result.candidates == [a, b]
+    assert result.accused == ["u03"]
+
+
+@pytest.mark.slow  # the 20-user store takes about 4 s
+def test_aligned_traces_accuse_no_innocent(aligned_store):
+    """20 users; partial leaks of A and B. An innocent's score over the
+    per-trace deviation D is sub-Gaussian with parameter 1 (A15), so the
+    largest |S / D| of 19 innocents in two domains exceeds
+    sqrt(2 ln(2 * 38 / 1e-7)) with probability at most 1e-7 (F9)."""
+    import math
+
+    from conftest import drop_last_lines, drop_pages
+
+    s, users, docs = aligned_store
+    bound = math.sqrt(2 * math.log(2 * 38 / CHECK_FAILURE))
+    leaks = [
+        ("A", "u07", drop_pages(docs["A"][1]["u07"], [5])),
+        ("B", "u11", drop_last_lines(docs["B"][1]["u11"], 2, 10)),
+    ]
+    for name, leaker, leak in leaks:
+        result = trace_document(s, leak, epsilon=CHECK_FAILURE)
+        assert result.doc_id == docs[name][0] and result.accused == [leaker]
+        # threshold = D sqrt(2 ln(n / eps')) with eps' = eps / k / 2
+        eps = CHECK_FAILURE / len(result.candidates) / 2
+        z = math.sqrt(2 * math.log(len(users) / eps))
+        for scores, threshold in (
+            (result.scores, result.threshold),
+            (result.operand_scores, result.operand_threshold),
+        ):
+            worst = max(abs(x) for u, x in scores.items() if u != leaker)
+            assert worst / threshold * z <= bound
+
+
+def test_old_document_without_shapes_is_named_in_the_error(tmp_path):
+    """A document stored before D18 (no shape.json) cannot be aligned with: a
+    partial copy of it is not traced, and the error names it."""
+    from conftest import drop_pages
+
+    s = Store.create(tmp_path / "s", SMALL_CONFIG)
+    credential = s.add_user("ann")
+    s.add_user("ben")
+    payload = encrypt_document(s, text_document(pages=3), "old.pdf")
+    doc_id = payload.doc_id.hex
+    (s.path / "documents" / doc_id / "shape.json").unlink()
+    leak = drop_pages(decrypt_document(payload, credential), [2])
+    with pytest.raises(ValueError, match="no stored document matches") as e:
+        trace_document(s, leak)
+    assert doc_id in str(e.value) and "re-encrypt" in str(e.value)

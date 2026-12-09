@@ -1357,3 +1357,51 @@ def test_malformed_baseline_zeros_raise_value_error(zeros):
     old = {**signal.split(pdf, baseline_zeros=False)[1], "baseline_zeros": []}
     with pytest.raises(ValueError, match="baseline_zeros in a format before 4"):
         signal.extract(pdf, old)
+
+
+# Slot shapes (DECISIONS.md D18): the per-stream tokens the tracer aligns a
+# partial leak with
+
+
+def _pic() -> bytes:
+    from pathlib import Path
+
+    return (Path(__file__).resolve().parents[2] / "docs" / "PIC.pdf").read_bytes()
+
+
+def test_shapes_equal_for_original_syntax_and_copy():
+    original = make_pdf(
+        [b"q 1 0 0 1 10 20 cm /X Do Q BT 72 700 Td (a) Tj 0 -12 Td (b) Tj ET"] * 2,
+        xobjects={"X": ([1, 0, 0, 1, 0, 0], b"BT 5 5 Td (x) Tj 0 -9 Td (y) Tj ET")},
+    )
+    syntax, _, _ = signal.split(original)
+    copy, _, _ = _noisy_copy(original)
+    shapes = signal.shapes(original)
+    assert shapes["format"] == signal.SHAPE_FORMAT
+    assert signal.shapes(syntax) == shapes
+    assert signal.shapes(copy) == shapes
+
+
+def test_shapes_join_to_the_fingerprint_order():
+    """Concatenated, the streams' tokens are the walk's slots in order: one
+    per value, with its operator, operand, unit and the distance back to its
+    chain predecessor ("-" for none); each hash covers its stream's tokens."""
+    import hashlib
+
+    for pdf in (text_document(pages=2, lines=4), _pic()):
+        shapes = signal.shapes(pdf)
+        tokens = [t for s in shapes["streams"] for t in s["tokens"]]
+        values = signal.signal_values(pdf)
+        assert len(tokens) == signal.count(pdf) == len(values)
+        for t, v in zip(tokens, values):
+            link = "-" if v.prev is None else str(v.index - v.prev)
+            assert t == f"{v.operator} {v.position} {v.k:.9g} {link}"
+        for s in shapes["streams"]:
+            assert s["tokens"]
+            expected = hashlib.sha256("\n".join(s["tokens"]).encode()).hexdigest()
+            assert s["hash"] == expected
+
+
+def test_shapes_size():
+    """PIC.pdf's shape.json stays small next to the 2.4 MB record."""
+    assert len(signal.dump_shapes(signal.shapes(_pic()))) < 100_000

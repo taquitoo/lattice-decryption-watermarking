@@ -15,6 +15,7 @@ became outlines can be large) and a timeout; results are appended to
 results.jsonl as they come, so the run resumes where it stopped. Run it
 under the machine's heavy-process lock, one process at a time:
 
+    uv run python evaluation/x17_pipeline.py shapes   # once: D18's shape.json
     flock build/.heavy.lock uv run python evaluation/x17_pipeline.py run
     uv run python evaluation/x17_pipeline.py summarize
 
@@ -101,6 +102,11 @@ def one(slug: str, tool: str, path: str) -> None:
             label=ident.stage if ident else None,
             candidates=len(result.candidates),
             traced=len(ident.traced) if ident else None,
+            aligned=(
+                max((r.aligned or 0) for r in result.results.values())
+                if isinstance(result, NoAccusation)
+                else result.aligned
+            ),
             untraceable=(
                 all(r.untraceable for r in result.results.values())
                 if isinstance(result, NoAccusation)
@@ -322,6 +328,30 @@ def summarize(args) -> None:
     print(text)
 
 
+def add_shapes(_args) -> None:
+    """Give X17's stored documents their slot shapes (shape.json, D18), from
+    each original, so that the merged pipeline can align leaks with them
+    (X17's store predates D18). Shapes cover every walk slot and hold no
+    value; an existing file is kept. The store's own file mode (0600)."""
+    from ldw import signal
+
+    manifest = json.loads((X17 / "manifest.json").read_text())
+    added = 0
+    for d in manifest["docs"].values():
+        if d.get("status") != "ok":
+            continue
+        target = X17 / "store" / "documents" / d["doc_id"] / "shape.json"
+        if target.exists():
+            continue
+        pdf = (X17 / d["dir"] / "original.pdf").read_bytes()
+        data = signal.dump_shapes(signal.shapes(pdf))
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        added += 1
+    print(f"shape.json added to {added} stored documents")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -332,6 +362,8 @@ def main() -> None:
     p.set_defaults(func=run)
     p = sub.add_parser("summarize")
     p.set_defaults(func=summarize)
+    p = sub.add_parser("shapes", help="add slot shapes (D18) to X17's store")
+    p.set_defaults(func=add_shapes)
     p = sub.add_parser("one")
     p.add_argument("slug")
     p.add_argument("tool")
