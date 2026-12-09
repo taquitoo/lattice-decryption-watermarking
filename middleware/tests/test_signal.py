@@ -772,6 +772,19 @@ def test_coarse_offsets_leave_at_most_half_a_step():
     assert all(abs(v) <= signal.OFFSET_STEP / 2 for v in values)
 
 
+def test_the_amplitude_cap_keeps_the_key_secrecy_floor():
+    """A shaped copy writes kappa times the decrypted value (C13), so the
+    decrypted value is known to WRITE_STEP / kappa. The largest kappa,
+    MAX_AMPLITUDE / SIGMA_W, must keep that step at least ten times above
+    MIN_SAFE_STEP, the floor below which published copies reveal the key
+    (C7, A22): raising the cap cannot cross it silently (Fable review 1,
+    finding 5)."""
+    from ldw import shaping
+
+    kappa_max = shaping.MAX_AMPLITUDE / shaping.SIGMA_W
+    assert signal.WRITE_STEP / kappa_max >= 10 * signal.MIN_SAFE_STEP
+
+
 def test_written_precision_constants_and_sweep():
     """WRITE_STEP = 1e-6 pt and MIN_SAFE_STEP = 1e-9 pt (C7); for any unit k
     the written step k 10^-d lies in [WRITE_STEP, 10 WRITE_STEP)."""

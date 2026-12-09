@@ -188,6 +188,12 @@ DCRTPoly CryptoEngine::Encode(const std::vector<double> &values) const {
   DCRTPoly pt(m_ringParams, Format::COEFFICIENT, true);
   NativePoly nativePoly = pt.GetElementAtIndex(0);
   int64_t q = static_cast<int64_t>(nativePoly.GetModulus().ConvertToInt());
+  // Precision ceiling: z * Delta is a double, exact only up to 2^53, so a
+  // coefficient above that (values beyond ~2^53/Delta, 79 pt at production)
+  // loses its low bits: at most q/2^54 ~ 8 units per coefficient, about
+  // 8 sqrt(N) / Delta ~ 1e-11 pt per value, far below the watermark. Tested
+  // near MaxAbsValue in test_scheme. A larger Delta would raise the loss in
+  // proportion.
   for (size_t i = 0; i < slots; ++i) {
     nativePoly[i] = ToModQ(std::llround(z[i].real() * m_config.scale), q);
     nativePoly[i + slots] =

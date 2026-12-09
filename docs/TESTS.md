@@ -2,7 +2,7 @@
 
 What each test of the project checks, suite by suite and file by file. It describes the tests as they are in the code; where this file and a test disagree, the test is right and this file is out of date (see "Keeping this file current").
 
-References in the tables are to `docs/DECISIONS.md` (A1, C7, …), `docs/THREAT_MODEL.md` (TM: guarantees 1–4 and the trust assumptions), `docs/PAPER_CORRECTIONS.md` (PC) and `docs/EVALUATION.md` (X1, …).
+References in the tables are to `docs/DECISIONS.md` (A1, C7, …), `docs/THREAT_MODEL.md` (TM: guarantees 1–5 and the trust assumptions), `docs/PAPER_CORRECTIONS.md` (PC) and `docs/EVALUATION.md` (X1, …).
 
 ## Overview
 
@@ -110,7 +110,7 @@ Configuration validation and `CalibrateScale`. Each rejection builds an engine f
 | the watermark scales exactly as 1/Delta | the same keys and record decoded by an engine with 2Δ give exactly half the expected watermark | exact | A10 |
 | CalibrateScale rejects a target sigma that is not positive | targets 0 and −0.05 are rejected | error path | |
 
-### `test_scheme` (fast, 29 checks)
+### `test_scheme` (fast, 30 checks)
 
 Encryption and decryption (§4, Eqs 1–5). One engine at `SmallConfig()`, two users, layout coordinates uniform in [0, 842] pt.
 
@@ -118,6 +118,8 @@ Encryption and decryption (§4, Eqs 1–5). One engine at `SmallConfig()`, two u
 |---|---|---|---|
 | **Key path (DecryptKey, Eq 4)** | | | |
 | user 1 / user 2 recovers K exactly (padding slots round to 0) | one check per user: all 1,024 slots of a 32-byte key ciphertext round to the key bytes and the padding to 0 (P(any misround) = 5·10⁻⁹) | statistical | A9, D3 |
+| **Key path near MaxAbsValue (Encode's 2^53 ceiling)** | | | |
+| integers up to ±floor(MaxAbsValue) round-trip exactly | ±79,401, ±79,400, half and a third of it, 1 and 0 come back exactly from `DecryptKey`, although `Encode`'s double loses the low bits of coefficients above 2^53 (Fable review 1, finding 4) | statistical | A12 |
 | **Signal path (DecryptSignal, Eq 5)** | | | |
 | master-key decryption matches the coordinates | decrypting with s alone leaves only e_sys/Δ (< 10⁻⁴ pt) | exact | A7, A8 |
 | watermark is non-zero | a user's decryption differs from the coordinates | exact | |
@@ -269,9 +271,9 @@ Production parameters (§7): one engine with the defaults (N = 2^15), one user, 
 | MaxAbsValue = q/2/Delta - 1 = ... pt | exactly, between 1266 and 1268 | exact | A12 |
 | OffsetSigma = SPECTRAL_BOUND(N, 6, 2^10) = ... | between 2.7e7 and 2.75e7 | exact | A15 |
 
-### `test_statistics` (slow, 9 checks)
+### `test_statistics` (slow, 11 checks)
 
-Statistics at production parameters (about 25 s): 24 users, 30 records of 16,384 random layout values, the leaker rotating through the users.
+Statistics at production parameters (about 25 s): 24 users, 30 records of 16,384 random layout values, the leaker rotating through the users. The per-slot offset check runs at N = 2,048 with 400 users (about 20 s more).
 
 | Check | What it checks | Kind | Protects |
 |---|---|---|---|
@@ -284,6 +286,8 @@ Statistics at production parameters (about 25 s): 24 users, 30 records of 16,384
 | the slot kurtosis is 3(1 + 1/l) | mean per-record kurtosis | statistical | PC 11 |
 | AccusationThreshold matches the per-trace threshold at production | mean ratio over 30 one-block records | statistical | A15 |
 | CalibrateScale at production reproduces the default Delta | within 1% plus one calibration's spread | statistical | A10 |
+| components 0 and 1 follow the trapdoor slot by slot with slope 1 | at N = 2,048 with 400 users, each slot's offset variance in components 0 and 1 regressed on the trapdoor's slot energy c²Σ\|σ_k(e_j)\|²/s² (and r): slope 1 within z·se (OpenFHE 1.5.1's known per-slot deviation; fails if an upgrade or the sampler patch changes it) | statistical | A15, TM trust |
+| components 2 and 3 do not follow the trapdoor (slope 0) | the same regression on components 2 and 3: slope 0 within z·se | statistical | A15 |
 
 ---
 
@@ -380,6 +384,7 @@ The Signal/Syntax split (`ldw.signal`, C1–C10, C14, D5): which values are Sign
 | `test_units_of_non_uniform_and_degenerate_spaces` | x and y units differ under a non-uniform scale (row norms); a degenerate space leaves its `Td` in the Syntax | exact | fast | C2 |
 | `test_every_chain_reset_operator` | `BT`, `Tm`, `cm`, `q` and `Q` each start a new chain; `chains`, `signal_values` and `read` agree | exact | fast | C8 |
 | `test_coarse_offsets_leave_at_most_half_a_step` | after the offset every value is within ±512 pt | exact | fast | C3 |
+| `test_the_amplitude_cap_keeps_the_key_secrecy_floor` | the finest step of a shaped value's decryption, WRITE_STEP·σ_w/MAX_AMPLITUDE (5·10⁻⁸ pt today), is at least 10·MIN_SAFE_STEP | exact | fast | C7, C13, TM 4 |
 | `test_written_precision_constants_and_sweep` | WRITE_STEP = 10⁻⁶, MIN_SAFE_STEP = 10⁻⁹; for k from 10⁻⁵ to 10⁴ the step is in range; fixed-point text, never an exponent | exact | fast | C7, TM 4 |
 | `test_inject_writes_the_matched_rounding_of_each_value` | each written operand is `format_operand` of the difference from the previous read-back position with `matched_decimals(k, D)` (3, 4 and 5 decimals at k = 1, 2, 24 for classes with 1, 0 and 2), never the raw double; each position within half a step | exact | fast | C7, C8 |
 | `test_signal_values_are_immutable` | `SignalValue` is frozen | exact | fast | C10 |

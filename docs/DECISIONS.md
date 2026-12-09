@@ -25,13 +25,13 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 
 ### A4. Single 58-bit RNS limb (q < 2^64)
 - **Decision:** `numTowers = 1`, `bitSize = 58`; the constructor rejects `numTowers ≠ 1`.
-- **Why:** The paper's core efficiency claim (§7.2): all arithmetic in native 64-bit words, no CRT. 58 bits = the ~50-bit no-wrap baseline + ~8 bits for the larger σ_g of base 2^10 (§7.3). Per-limb centering in `Decode` is only correct for a single limb.
-- **Alternatives:** 50-bit q (as §8.1 says): too small once σ_g grows with the gadget base. Multi-limb q: defeats the 64-bit design.
+- **Why:** The single limb is where the size optimum already lies, so it costs nothing (Fable review 2, §1.3; rewritten 2026-12-09). The offset spread σ_g grows in proportion to the gadget base b (MP12: c = (b + 1)·SIGMA), so Δ grows with b (A10) and so does q (Eq 14); the number of digits is ⌈log q / log b⌉. A larger base therefore needs a proportionally larger modulus, and the two effects cancel: a ciphertext measured in bits does not shrink. A two-limb modulus would allow b = 2^20, but each polynomial would be twice as wide and there would be about as many of them. What the single limb does buy is speed and simplicity: all arithmetic in native 64-bit words, no CRT (the paper's §7.2). 58 bits = the no-wrap budget at b = 2^10 (PAPER_CORRECTIONS item 20: ≈ 52 bits with a binary gadget, ≈ 5.7 more at b = 2^10). Per-limb centering in `Decode` is only correct for a single limb.
+- **Alternatives:** 50-bit q (as §8.1 says): too small once σ_g grows with the gadget base. Multi-limb q (b = 2^20 and up): no smaller ciphertexts (above), CRT arithmetic, and `Decode`'s centering would have to change.
 
 ### A5. Gadget base b = 2^10, width ℓ + 2 = 8
 - **Decision:** `base = 1024`: 6 gadget digits; OpenFHE's MP12 ring trapdoor adds 2 columns, so `a`, `s`, `s_i`, `c0`, `e1` have 8 polynomials. `Width()` computes it and `Setup` checks OpenFHE agrees.
-- **Why:** Shrinks the mask vector from ~50 (binary gadget) to 8 polynomials (§7.3) while q stays below 2^64.
-- **Alternatives:** b = 2 (ℓ ≈ 60, ~7× bigger ciphertexts). Larger b (2^15+): σ_g and so Δ and q grow past 64 bits.
+- **Why:** Shrinks a ciphertext block from 61 polynomials (binary gadget: one digit per bit of q, plus MP12's 2 columns and c₁) to 9 (§7.3) while q stays below OpenFHE's 60-bit native limit (`MAX_MODULUS_SIZE` for a native limb). It is the size optimum under that limit (Fable review 2, §1.3, computed from the same formulas): b = 2^8 costs two more polynomials (width 10, 22% larger blocks) for a 25% higher collusion ceiling, and b = 2^12 saves one polynomial in nine (11%) but needs q ≈ 2^59.8, with no room left below 60 bits.
+- **Alternatives:** b = 2 (ℓ ≈ 60, ~7× bigger ciphertexts). b = 2^8 and b = 2^12 (above). b ≥ 2^15: σ_g, Δ and q grow past the native limit (q ≈ 2^63).
 
 ### A6. `balanced = false`
 - **Decision:** Non-balanced gadget digits; the constructor rejects `balanced = true`.
@@ -45,8 +45,9 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 
 ### A8. Slot-domain (CKKS) encoding of plaintexts
 - **Decision:** Plaintexts are N/2 real values per ciphertext, encoded with the inverse canonical embedding (`DiscreteFourierTransform::FFTSpecialInv`); slot k is the polynomial at ζ^(5^k).
-- **Why:** §4.2 encrypts `m ∈ C^(N/2)` CKKS-style; the slot domain spreads the watermark evenly over coordinates and packs 16,384 coordinates per ciphertext.
-- **Alternatives:** Coefficient encoding (N values per ciphertext, but the noise per coordinate is the raw coefficient noise and not what the paper describes).
+- **Why:** §4.2 encrypts `m ∈ C^(N/2)` CKKS-style, and the implementation follows the paper. Slot packing exists so that a homomorphic product acts value by value; this scheme never multiplies ciphertexts (A2), so slots buy nothing functional here. Only the real part of a slot carries a value; the imaginary parts are unused (N/2 values per block).
+- **Corrected (2026-12-09; Fable review 2, §2.1):** the reason recorded until then, "the slot domain spreads the watermark evenly over coordinates", is wrong. Given a ciphertext's e1, a slot's watermark is Re(Σ_j σ_k(e1_j)·σ_k(g_ij))/Δ: evaluation turns the ring product into a product slot by slot, so slot k's variance over users is proportional to Σ_j |σ_k(e1_j)|², a sum of ℓ = 8 exponentials that varies from slot to slot (a χ²_{2ℓ}/2ℓ factor, std 0.35: the middle 98% of 16,384 slots lie between 0.37 and 2.0 times the mean, the extremes about 17× apart). That is the source of the heavy tails (kurtosis 3(1 + 1/ℓ)), of the (1 + 1/ℓ) factor in c\* and of the key slot's misrounding at 8·10⁻¹¹ per decryption instead of 10⁻²³. In the coefficient domain the same product is a negacyclic convolution, and every coefficient's variance over users is σ_g² Σ_j ‖e1_j‖², the same for every coefficient: the watermark there is evenly spread (Fable's simulation at N = 1,024: kurtosis 3.00 against 3.38 in slots). The variance factor does not depend on N, so a larger ring does not smooth it (PAPER_CORRECTIONS item 30).
+- **Alternatives:** Coefficient encoding (each value one polynomial coefficient): N values per block, an evenly spread Gaussian watermark (no heavy tails, no (1 + 1/ℓ)), Δ and q about 7 bits smaller (coefficient noise is √(N/2) times smaller), no floating-point transform; neighbouring values are slightly correlated, which the per-trace bound handles. Against it: a departure from the paper, and a key-recovery attacker sees N equations per block instead of N/2. Not built: it touches `Encode`/`Decode`, `ExpectedWatermark`, `TraceDeviation`'s closed form, the calibration, every statistical bound and every frozen result (about 2–3 weeks and a full rerun); kept for the end if there is time (the user, 2026-11-19; TODO.md "Findings of the Fable reviews"). The capacity alone is also available in slots, through the unused imaginary parts.
 
 ### A9. Separate key and signal decryption paths
 - **Decision:** `DecryptKey` rounds each slot (Eq 4) and returns integers; `DecryptSignal` returns full-precision doubles `m + w_i` (Eq 5).
@@ -55,8 +56,11 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 
 ### A10. Δ calibrated empirically in the slot domain
 - **Decision:** Default `scale` Δ = 1.136e14, measured to give σ_w = 0.05 pt per coordinate (slot σ at Δ = 1 is 5.67e12 ± 1%). `CalibrateScale(config)` recomputes it for other N / base / σ.
-- **Why:** Eq 13 sizes Δ from coefficient-domain noise; slots carry √(N/2) ≈ 128× more, so Eq 13's Δ would give σ_w ≈ 6.4 pt. Measuring avoids depending on σ_g approximations.
-- **Alternatives:** Eq 13 corrected by √(N/2) analytically: fine as a check, but σ_g from OpenFHE's sampler is only known approximately.
+- **Derivation (2026-12-09; Fable review 2 asked for it first, the measurement as its check):** the watermark of slot k is w_k = −Re σ_k(⟨e1, g_i⟩)/Δ (Eq 3 with item 17's sign). Evaluation at a root of unity is a ring homomorphism, so σ_k(⟨e1, g_i⟩) = Σ_{j<ℓ} σ_k(e1_j)·σ_k(g_ij). A polynomial with independent coefficients of variance v has E|σ_k|² = N v, so each product has E|·|² = N σ_err² · N σ_g², the ℓ = 8 terms are independent, and the real part keeps half: Var w_k = ℓ N² σ_err² σ_g² / (2Δ²). Setting its root to σ_w:
+  Δ = N √(ℓ/2) σ_err σ_g / σ_w,
+  the corrected Eq 13 (PAPER_CORRECTIONS item 19). σ_g is the configured spread of every offset coefficient, s = `OffsetSigma()` = OpenFHE's `SPECTRAL_BOUND` = 1.8 (b + 1) SIGMA² (√(N k) + √(2N) + 4.7), with SIGMA = √(ln(2·N_MAX/2⁻⁸⁰)/π) = 4.578 (N_MAX = 16,384) and k = 6 digits: s = 2.723·10⁷. With N = 2^15, ℓ = 8, σ_err = 3.19, σ_w = 0.05 pt this gives Δ = 1.1385·10¹⁴, i.e. a slot σ of 5.69·10¹² at Δ = 1, against the measured 5.67·10¹² ± 1% (+0.2%, inside the measurement's error). σ_err enters through e1 only (A29), σ_g through the offsets only.
+- **Why measured anyway:** the default is the calibration (1.136e14), and `CalibrateScale` measures it for other rings, so a change in OpenFHE's sampler (A29: its widths are its own, not the caller's) or in the key shape shows up as a different Δ rather than silently as a different σ_w. The derivation is the explanation; the calibration is the check, and they agree.
+- **Alternatives:** The paper's Eq 13 (coefficient-domain variance, digit count instead of width): its Δ would give σ_w ≈ 6.4 pt (the √(N/2) ≈ 128 slot factor). The derived value as the default: equal within the calibration's 1%; kept measured so the two stay a check on each other.
 
 ### A11. σ_w = 0.05 pt target
 - **Decision:** Watermark standard deviation 0.05 pt (Eq 12: 3σ ≤ 0.15 pt).
@@ -123,7 +127,7 @@ Each entry has: **Decision**, **Why**, **Alternatives** (and why they lost). Ent
 
 ### A16. The baseline error e_sys is not subtracted
 - **Decision:** Tracing correlates the raw residual; e_sys is ignored.
-- **Why:** It is independent of every g_j and only adds a centered background term (§6.1).
+- **Why:** It is independent of every g_j, so it only adds a centered background term (§6.1), and it is negligible: e_sys = u·e0 + e2 − ⟨e1, s⟩ has, by the same slot computation as A10's, a slot standard deviation of √((1 + ℓ) N² σ_err⁴/2 + N σ_err²/2) ≈ 7.1·10⁵ at production, against the watermark's 5.7·10¹² (a ratio of 1.2·10⁻⁷; 6·10⁻⁹ pt, below the finest written step of 10⁻⁶ pt). Subtracting it could not change any score in the sixth digit (Fable review 2, §2.1; computed 2026-12-09).
 - **Alternatives:** Estimating and subtracting e_sys (needs u, e0, e2, s; no measurable gain).
 
 ### A17. Tagged, versioned binary serialization with hardened loading *(revised 2026-10-12: parameters block, format version 2)*
