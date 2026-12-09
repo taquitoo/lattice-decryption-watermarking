@@ -11,11 +11,7 @@ from pathlib import Path
 
 from ldw_engine import Engine
 from . import shaping
-from .broadcast import (
-    ShapingWithDitherWarning,
-    UntraceableDocumentWarning,
-    encrypt_document,
-)
+from .broadcast import UntraceableDocumentWarning, encrypt_document
 from .client import decrypt_document
 from .payload import Payload
 from .store import Store, _write_private
@@ -69,7 +65,7 @@ def _add_user(args) -> None:
     )
 
 
-_OURS = (UntraceableDocumentWarning, ShapingWithDitherWarning)
+_OURS = (UntraceableDocumentWarning,)
 
 
 def _shape_option(args) -> str | dict | None:
@@ -95,7 +91,6 @@ def _encrypt(args) -> None:
             Store(args.store),
             source.read_bytes(),
             source.name,
-            dither=args.dither,
             shape=shape,
         )
     for w in caught:
@@ -296,15 +291,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("store")
     p.add_argument("pdf")
     p.add_argument("-o", "--output", required=True)
-    p.add_argument(
-        "--dither",
-        type=float,
-        default=0.0,
-        metavar="PT",
-        help="deprecated (DECISIONS.md C9): secret per-coordinate offset width "
-        "in points against rounding to the original grid; visible (default "
-        "0: off)",
-    )
     shape = p.add_mutually_exclusive_group()
     shape.add_argument(
         "--shape",

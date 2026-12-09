@@ -6,10 +6,12 @@
     STORE/users/<id>.key                   every user's credential (D9): the user
                                            secret key + the signature check key
     STORE/documents/<doc_id>/signal.rec    SignalRecord (e1 per block)
-    STORE/documents/<doc_id>/original.bin  original Signal (dithered, C9), f64 LE
+    STORE/documents/<doc_id>/original.bin  original Signal, f64 LE
     STORE/documents/<doc_id>/manifest.json Signal manifest (count, offsets, decimals)
-    STORE/documents/<doc_id>/meta.json     name, count, dither, creation time,
-                                           structural fingerprint (D5)
+    STORE/documents/<doc_id>/meta.json     name, count, creation time,
+                                           structural fingerprint (D5); older
+                                           stores also have "dither" (C9,
+                                           removed 2026-12-09), never read
     STORE/documents/<doc_id>/layout.json   layout fingerprint (D16), if any
     STORE/documents/<doc_id>/render.json   rendered-page hashes (D17), if any
     STORE/documents/<doc_id>/shape.json    slot shapes (D18), for partial leaks;
@@ -262,7 +264,6 @@ class Store:
         manifest: dict,
         name: str,
         fingerprint: str,
-        dither: float = 0.0,
         layout: dict | None = None,
         render: dict | None = None,
         shapes: dict | None = None,
@@ -279,7 +280,6 @@ class Store:
         meta = {
             "name": name,
             "count": len(original),
-            "dither": dither,
             "fingerprint": {"format": signal.FINGERPRINT_FORMAT, "shape": fingerprint},
             "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }

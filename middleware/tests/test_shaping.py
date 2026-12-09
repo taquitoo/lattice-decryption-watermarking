@@ -14,7 +14,6 @@ import pytest
 from conftest import make_pdf, text_document
 from stat_bounds import DECODING_ERROR, leaker_score_band
 from ldw import (
-    ShapingWithDitherWarning,
     UntraceableDocumentWarning,
     decrypt_document,
     encrypt_document,
@@ -230,19 +229,6 @@ def test_unshaped_documents_are_unchanged(store, payload, copies):
     assert manifest["format"] == signal.MANIFEST_FORMAT and "shaping" not in manifest
     assert shaping.kappa_of(manifest) is None
     assert trace_document(store, copies["carol"]).shaping is None
-
-
-def test_shaping_with_the_dither_warns_and_encrypts(store):
-    with pytest.warns(ShapingWithDitherWarning, match="not advised"):
-        payload = encrypt_document(
-            store, text_document(pages=2), "both.pdf", dither=1.0, shape="map9"
-        )
-    _, _, manifest = store.document(payload.doc_id.hex)
-    assert manifest["format"] == signal.MANIFEST_FORMAT and "shaping" in manifest
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", ShapingWithDitherWarning)
-        encrypt_document(store, text_document(pages=2), "dither.pdf", dither=1.0)
-        encrypt_document(store, text_document(pages=2), "shape.pdf", shape="map9")
 
 
 def test_the_untraceable_warning_counts_what_a_shaped_document_is_worth(store):

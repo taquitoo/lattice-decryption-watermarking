@@ -2,17 +2,9 @@
 
 The payload is signed with the store's Ed25519 key (DECISIONS.md D8).
 
-Optional grid dither (DECISIONS.md C9): many generators write round
-coordinates (`72 740 Td`), and rounding a copy back to that grid restores the
-clean originals and erases the watermark. With `dither=A` the broadcaster adds
-a secret offset d ~ U(-A/2, A/2) pt to every Signal value before encryption,
-so every user receives m + d + w_i and the published layout no longer lies on
-any grid the attacker knows. The store keeps m + d as the original, so
-tracing is unchanged. The cost is a shift of up to A/2 pt on every coordinate,
-the same for all users. The watermark then survives the rounding, and the
-per-trace threshold (A15) narrows with the rounding noise, so the leaker is
-accused (EVALUATION.md X5). The shift is visible, so the dither is off by
-default.
+The grid dither of DECISIONS.md C9 (a secret offset per Signal value against
+rounding to round originals) was removed on 2026-12-09; perceptual shaping
+below resists rounding instead (EVALUATION.md X15).
 
 Optional perceptual shaping (shaping.py, DECISIONS.md C13): with `shape` (a named
 map, "map9" by default in the CLI, or a custom one) each value gets a public scale
@@ -25,7 +17,6 @@ from __future__ import annotations
 import io
 import math
 import os
-import random
 import uuid
 import warnings
 
@@ -36,9 +27,6 @@ from .payload import KEY_BYTES, NONCE_BYTES, Payload, seal_syntax
 from .store import Store
 
 
-# Largest accepted dither amplitude (pt): far beyond any sensible setting,
-# and well inside the no-wrap margin above the coarse offsets (C3)
-MAX_DITHER = 10.0
 # The false-accusation bound the encrypt-time warning assumes (trace's default)
 DEFAULT_EPSILON = 1e-6
 
@@ -48,16 +36,10 @@ class UntraceableDocumentWarning(UserWarning):
     accuse anyone (DECISIONS.md D14)."""
 
 
-class ShapingWithDitherWarning(UserWarning):
-    """Shaping and the dither together: not advised, and never measured
-    (DECISIONS.md C13)."""
-
-
 def encrypt_document(
     store: Store,
     pdf_bytes: bytes,
     name: str = "",
-    dither: float = 0.0,
     shape: str | dict | None = None,
 ) -> Payload:
     """Split the PDF, encrypt Syntax, K and Signal, and record the document.
@@ -66,20 +48,15 @@ def encrypt_document(
     layout values for a leak ever to accuse anyone; it is encrypted all the
     same.
 
-    The SignalRecord, the original Signal (dithered, if `dither` > 0), the
-    manifest and the fingerprints that identify a leak (D5, D16, D17) are
-    kept in the store for tracing. `dither` is the width A in
-    points of the secret uniform offset added to every Signal value (C9);
-    0 disables it.
+    The SignalRecord, the original Signal, the manifest and the
+    fingerprints that identify a leak (D5, D16, D17) are kept in the store
+    for tracing.
 
     `shape` turns on perceptual shaping (C13): a named map (shaping.MAPS,
     e.g. "map9") or a custom mapping class -> amplitude in pt RMS (the
     other classes keep the plain 0.05). None (the default) leaves the
-    document unshaped. With both `shape` and `dither` it warns
-    (ShapingWithDitherWarning) and encrypts.
+    document unshaped.
     """
-    if not 0.0 <= dither <= MAX_DITHER:
-        raise ValueError(f"dither must be between 0 and {MAX_DITHER} pt")
     shaped = shaping.amplitudes(shape) if shape is not None else None
     engine = store.engine
     pk = store.public_key
@@ -128,21 +105,6 @@ def encrypt_document(
             ),
             stacklevel=2,
         )
-    if dither > 0 and shaped is not None:
-        warnings.warn(
-            ShapingWithDitherWarning(
-                "shaping and the dither together are not advised: their combined "
-                "visibility and tracing have never been measured (the dither is "
-                "deprecated; shaping alone resists rounding, EVALUATION.md X15)"
-            ),
-            stacklevel=2,
-        )
-    if dither > 0:
-        # Secret: from the system CSPRNG, never stored apart from m + d (which
-        # original.bin keeps, so the dither is only as secret as the store)
-        rng = random.SystemRandom()
-        values = [v + rng.uniform(-dither / 2, dither / 2) for v in values]
-
     key = os.urandom(KEY_BYTES)
     c_key = engine.encrypt(pk, [float(b) for b in key])
     # shaped: the client writes kappa * (value / kappa + w), so its watermark is kappa w
@@ -184,7 +146,6 @@ def encrypt_document(
         manifest,
         name,
         fingerprint,
-        dither,
         layout=found["layout"],
         render=found["render"],
         shapes=signal.shapes(syntax_pdf),  # = the original's (D18)

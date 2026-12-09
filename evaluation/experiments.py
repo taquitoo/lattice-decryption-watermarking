@@ -553,13 +553,37 @@ def _round_positions(pdf_bytes: bytes, manifest: dict, step: float) -> bytes:
     return signal.inject(pdf_bytes, manifest, [_quantize(v, step, 0.0) for v in values])
 
 
+def _dithered(document: bytes, amplitude: float, rng: random.Random) -> bytes:
+    """The document with a uniform offset d ~ U(-A/2, A/2) pt added to every
+    Signal value (DECISIONS.md C9's grid dither, applied here since the
+    library option was removed on 2026-12-09). The written operands carry
+    m + d at the matched precision (C7: 0.001 pt for whole-unit originals),
+    and the broadcaster then stores m + d as the original, as the option
+    did. A = 0 returns the document itself."""
+    from ldw import signal
+
+    if amplitude == 0:
+        return document
+    _, manifest, values = signal.split(document)
+    offsets = [rng.uniform(-amplitude / 2, amplitude / 2) for _ in values]
+    dithered = signal.inject(
+        document, manifest, [v + d for v, d in zip(values, offsets)]
+    )
+    if signal.split(dithered)[1]["baseline_zeros"] != manifest["baseline_zeros"]:
+        raise AssertionError("the dither changed the document's baseline zeros")
+    return dithered
+
+
 def dither(store_path, users: int, amplitudes: list[float], records: int) -> dict:
     """X5: the grid dither (DECISIONS.md C9) against rounding to the grid of
     an integer-coordinate document, through the whole pipeline.
 
-    Attacks on the leaker's decrypted PDF: its operands rounded to whole
-    units, and its absolute positions rounded to whole points. The visible
-    cost is the displacement of a user's copy from the clean original.
+    The offsets are added to the document before encryption (_dithered,
+    seeded: the run is deterministic up to OpenFHE's randomness), and the
+    dithered PDF is encrypted normally. Attacks on the leaker's decrypted
+    PDF: its operands rounded to whole units, and its absolute positions
+    rounded to whole points. The visible cost is the displacement of a
+    user's copy from the clean original.
     """
     from ldw import Payload, Store, decrypt_document, encrypt_document, signal
     from ldw import trace_document
@@ -572,10 +596,11 @@ def dither(store_path, users: int, amplitudes: list[float], records: int) -> dic
     credentials = store.credentials()
     document = integer_document()
     clean = signal.split(document)[2]
+    rng = random.Random(5)
     rows = []
     for amplitude in amplitudes:
         for r in range(records):
-            payload = encrypt_document(store, document, dither=amplitude)
+            payload = encrypt_document(store, _dithered(document, amplitude, rng))
             payload = Payload.from_bytes(payload.to_bytes())
             copy = decrypt_document(payload, credentials[ids[0]])
             _, original, manifest = store.document(payload.doc_id.hex)
