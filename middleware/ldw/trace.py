@@ -21,11 +21,26 @@ engine computes (trace_deviation), so the bound holds whatever the leakers did
 (any coalition, noise, rounding) and for any number of values, provided
 OpenFHE's key sampler meets its specification.
 
-The tracer recognizes the leaked document by its structural fingerprint
-(DECISIONS.md D5): no marker is written into protected PDFs. Several stored
-documents can share a fingerprint (the same PDF broadcast twice, or documents
-built from one template); the leak is then traced against each of them, and
-only the one whose records produce an accusation is reported.
+Which stored document leaked (DECISIONS.md D5, D16): no marker is written
+into protected PDFs. Unless the caller names the document (doc_id: its id, a
+unique id prefix or its stored name), the candidates are every stored
+document with the leak's walk count (a leak can be traced only against a
+document whose slot k is its slot k), whatever its structural fingerprint:
+nothing is excluded. They are traced in one pass, in order of how many of
+their original values the leak's agree with (|leak - original| <= AGREE_PT,
+no key; ties: the structural fingerprint first, then the median |leak -
+original|, then the id), and the first
+trace that accuses is returned, labelled "structure" (the leak has the
+document's structural fingerprint, D5, and at least M_min values) or
+"values". The candidates, their order and their number are fixed from the
+leak and the stored originals before any score is computed, and each trace
+runs at epsilon / (their number), so the probability of accusing any
+innocent user stays at most epsilon over every trace (union bound);
+stopping early only lowers the sum. A re-distilled leak (content streams
+rewritten) keeps its pages and positions but not its operators: it has no
+candidate; with --identify layout (or render) the method names its
+document and the result says it could not be traced; by default it is "no
+stored document matches".
 
 A shaped document (DECISIONS.md C13) carries a public scale kappa per value:
 user j's watermark there is kappa W_j, so a score is <r, kappa W_j>/<r, r>
@@ -36,10 +51,59 @@ for any v, A15); likewise in the operand domain with v = kappa D^T D r.
 
 from __future__ import annotations
 
+import io
+import math
+import statistics
 from dataclasses import dataclass, field
 
-from . import shaping, signal
+import pikepdf
+
+from . import identify, shaping, signal
 from .store import Store
+
+# The labels of an accusing trace (Identification.stage)
+STAGES = ("doc-id", "structure", "values")
+
+
+@dataclass
+class Identification:
+    """How the tracer chose the stored documents it traced (D16)."""
+
+    # The label of the accusing trace: "doc-id" (named by the caller),
+    # "structure" (the leak has the document's structural fingerprint, D5,
+    # and at least min_values values) or "values" (its structure changed,
+    # its values still line up); None: no trace accused
+    stage: str | None
+    # The accusing trace's document; without an accusation, the document
+    # the opt-in method names (plausible[0]), else None
+    document: str | None
+    # The opt-in method that names the probable document when nothing
+    # accuses ("layout" or "render"); None (the default): none
+    method: str | None
+    # The method's score (0 to 1) of every stored document that has its
+    # fingerprint; empty when no method was requested, a trace accused, or
+    # the ranking was not possible
+    scores: dict[str, float] = field(default_factory=dict)
+    plausible: list[str] = field(default_factory=list)  # score >= PLAUSIBLE, best first
+    # Plausible documents the leak cannot be traced against (its Signal
+    # count differs: a re-distilled copy, content streams rewritten, or one
+    # with pages deleted or added), which is not implemented yet (slot
+    # alignment: TODO.md, "Re-distilled leaks are not traced")
+    restructured: list[str] = field(default_factory=list)
+    traced: list[str] = field(default_factory=list)  # in the order traced
+    # Documents whose structural fingerprint the leak has although it has
+    # fewer Signal values than min_values (D5): such a match is no
+    # identification claim (it only breaks ties in the order)
+    small_match: list[str] = field(default_factory=list)
+    # M_min, the a-priori tracing floor for this store and epsilon (D5):
+    # below it a structure match is not trusted; None when doc_id named the
+    # document
+    min_values: float | None = None
+    # Each candidate's ranking keys (rank_candidates): the number of values
+    # that agree with its original (-1: its files could not be read) and the
+    # median |leak - original| in points (inf: unreadable)
+    agreements: dict[str, int] = field(default_factory=dict)
+    differences: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -57,35 +121,29 @@ class TraceResult:
     # text-line chains, and then `scores` uses all of epsilon)
     operand_scores: dict[str, float] | None = None
     operand_threshold: float | None = None
-    # Stored documents whose structure matches the leak (just doc_id when the
-    # caller named the document)
+    # The stored documents the leak could be traced against (those with its
+    # walk count, in id order; Identification.traced gives the order
+    # traced), which share epsilon (D16); just doc_id when the caller named
+    # the document
     candidates: list[str] = field(default_factory=list)
     # The document's shaping map (DECISIONS.md C13), None when it is not shaped
     shaping: str | None = None
+    identification: Identification | None = None
 
 
 @dataclass
 class NoAccusation:
-    """Several stored documents match the leak's structure and none of them
-    produces an accusation. `results` holds the trace against each (each at
-    epsilon / len(candidates))."""
+    """No traced document produces an accusation. `results` holds the trace
+    against each document traced (each at epsilon / len(candidates)); it is
+    empty when the leak could not be traced against any stored document but
+    the requested method names one (identification.restructured: a
+    re-distilled copy, or one with pages deleted or added)."""
 
     candidates: list[str]
     results: dict[str, TraceResult]
     accused: list[str] = field(default_factory=list)  # always empty
     doc_id: None = None
-
-
-def find_document(store: Store, leaked_pdf: bytes | signal.Layout) -> list[str]:
-    """The stored documents whose structural fingerprint matches the leaked
-    PDF's (D5), in id order; at least one, or ValueError."""
-    layout = (
-        leaked_pdf if isinstance(leaked_pdf, signal.Layout) else signal.read(leaked_pdf)
-    )
-    matches = [d for d, fp in store.fingerprints().items() if fp == layout.fingerprint]
-    if not matches:
-        raise ValueError("no stored document matches this file's structure")
-    return matches
+    identification: Identification | None = None
 
 
 def _operand_residual(residual: list[float], prev: list[int | None]):
@@ -110,12 +168,129 @@ def _weighted(
     return v, sum(a * a for a in v) / norm
 
 
+def _read(pdf_bytes: bytes) -> signal.Layout | None:
+    """The leak's Signal layout, or None if the traversal fails on it (a
+    foreign file: identification still runs). A file that is not a PDF at
+    all is a ValueError."""
+    try:
+        pikepdf.open(io.BytesIO(pdf_bytes)).close()
+    except pikepdf.PdfError as e:
+        raise ValueError(f"cannot read the leaked file as a PDF ({e})") from e
+    try:
+        return signal.read(pdf_bytes)
+    except (pikepdf.PdfError, ValueError, TypeError, RecursionError):
+        return None
+
+
+def _rank(store: Store, pdf_bytes: bytes, method: str) -> dict[str, float]:
+    """Every stored document's score under `method` against the leak;
+    empty when no document has that fingerprint or the leak's cannot be
+    computed (then the method names nothing)."""
+    stored = store.identification(method)
+    if not stored:
+        return {}
+    try:
+        leak = identify.fingerprint(method, pdf_bytes, leak=True)
+    except ValueError:
+        return {}
+    return identify.scores(method, stored, leak)
+
+
+# A leak value agrees with an original value within 1 pt: the watermark is
+# under about 0.3 pt (5 sigma_w; C7's rounding adds under 0.001 pt), and an
+# attacker's rounding to whole points stays within 0.5 pt (D16)
+AGREE_PT = 1.0
+
+
+def difference(layout: signal.Layout, original: list[float], manifest: dict) -> float:
+    """The median |leak - original| over the values, the leak decoded with
+    the document's own manifest (its coarse offsets, C3): about 0.67 sigma_w
+    (0.034 pt) for the leak's own document, the typical layout difference
+    for another one. Unweighted, so a shaped document (C13) needs no kappa.
+    Key-free: it reads only the leak and the stored original (D16)."""
+    return statistics.median(
+        abs(a - b) for a, b in zip(layout.signal(manifest), original)
+    )
+
+
+def agreement(layout: signal.Layout, original: list[float], manifest: dict) -> int:
+    """How many leak values agree with the original's (|leak - original| <=
+    AGREE_PT), the leak decoded with the document's own manifest. Unlike
+    the median it separates near-identical documents (the same report with
+    a few paragraphs changed): the leak's own document agrees on every
+    value, its near-sibling only where the two are equal. Key-free (D16)."""
+    return sum(
+        1 for a, b in zip(layout.signal(manifest), original) if abs(a - b) <= AGREE_PT
+    )
+
+
+def rank_candidates(
+    store: Store, layout: signal.Layout, docs: list[str]
+) -> list[tuple[str, int, float]]:
+    """(doc, agreement, difference) for each of `docs`, most agreeing values
+    first, then smallest difference, then id. A document whose original or
+    manifest cannot be read (or does not fit the leak) gets (-1, inf):
+    ranked last, never dropped. It uses no user key and no trace, so the
+    order cannot depend on a score (D16's epsilon argument)."""
+    keyed = []
+    for d in docs:
+        try:
+            original, manifest = store.original(d)
+            key = (
+                agreement(layout, original, manifest),
+                difference(layout, original, manifest),
+            )
+        except (OSError, ValueError, KeyError, TypeError):
+            key = (-1, math.inf)
+        keyed.append((d, *key))
+    return sorted(keyed, key=lambda x: (-x[1], x[2], x[0]))
+
+
+def _signal_count(store: Store, doc_id: str) -> int:
+    """A stored document's number of Signal values M (its manifest's count;
+    the baseline zeros, C14, are not among them); 0 when unreadable."""
+    try:
+        return int(store.original(doc_id)[1]["count"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
+def min_structure_values(store: Store, n: int, epsilon: float) -> float:
+    """M_min = (1 + 1/l) 2 ln(n / epsilon), the a-priori tracing floor (X1:
+    the a-priori threshold reaches 1 there), for l the key width: a leak
+    with fewer Signal values cannot be traced, so its structure match is not
+    trusted (D5; the user's choice, 2026-12-07). The a-priori estimate is
+    sqrt((1 + 1/l) f 2 ln(n / epsilon) / M) with f(1) = 1 (A15), so its
+    square at M = 1 is the floor."""
+    return store.engine.accusation_threshold(1, n, epsilon, 1) ** 2
+
+
+def _candidates(
+    store: Store, layout: signal.Layout | None, structural: dict[str, str]
+) -> list[tuple[str, int, float]]:
+    """The candidates (D16) in the order they are traced, each with its
+    agreement and difference (rank_candidates): every stored document with
+    the leak's walk count (M plus its baseline zeros, C14), whatever its structural fingerprint (nothing
+    excluded), most agreeing values first; ties: the leak's structural
+    fingerprint first, then the smaller difference, then the id. Fixed from
+    the leak and the stored originals alone, before any score."""
+    if layout is None:
+        return []
+    m = len(layout.positions)
+    same_count = [d for d, c in store.walk_counts().items() if c == m]
+    return sorted(
+        rank_candidates(store, layout, same_count),
+        key=lambda x: (-x[1], structural.get(x[0]) != layout.fingerprint, x[2], x[0]),
+    )
+
+
 def trace_document(
     store: Store,
     leaked_pdf: bytes,
     doc_id: str | None = None,
     epsilon: float = 1e-6,
     batch_size: int = 64,
+    method: str | None = None,
 ) -> TraceResult | NoAccusation:
     """Score every user against a leaked copy.
 
@@ -127,12 +302,22 @@ def trace_document(
     peak memory is about 100 MB + 6 MB x batch_size: EVALUATION.md, "Scale");
     the scores do not depend on the batching.
 
-    Without doc_id, the document is found by its structural fingerprint
-    (D5). If several stored documents match, the leak is traced against each:
-    the one that produces an accusation is returned, NoAccusation if none
-    does, and ValueError (pass doc_id) if more than one does. Each of k
-    candidate traces uses epsilon / k, so the bound still holds over all of
-    them (union bound).
+    doc_id names the document (its id, a unique id prefix or its stored
+    name; ambiguous: ValueError listing the matches) and skips
+    identification. Without it, the candidates are every stored document
+    with the leak's walk count, each traced at epsilon / k for k
+    candidates (D16), most agreeing values first (|leak - original| <=
+    AGREE_PT, key-free; ties: structural fingerprint match first, then the
+    median |leak - original|, then id); the first trace that accuses is returned, labelled "structure"
+    (the leak has the document's structural fingerprint and at least M_min
+    values, min_structure_values) or "values". Without an accusation: the
+    single trace's TraceResult if there was one candidate, else
+    NoAccusation. `method` ("layout", D16, or "render", D17; None, the
+    default, computes no leak fingerprint) only names the probable document
+    when nothing accuses, above all when no candidate exists (a re-distilled
+    copy, not traceable yet: NoAccusation with empty results); it never
+    changes which documents are traced or in what order. ValueError if
+    nothing matches.
     """
     if not 0 < epsilon < 1:
         # Each domain and candidate gets a share of epsilon, so a value >= 1
@@ -143,43 +328,133 @@ def trace_document(
             "probability of accusing any innocent user, so 0 would accuse "
             "nobody ever and 1 or more would bound nothing"
         )
-    layout = signal.read(leaked_pdf)
+    if method is not None and method not in identify.METHODS:
+        raise ValueError(
+            f"unknown identification method {method!r} (use one of "
+            f"{', '.join(identify.METHODS)})"
+        )
     n = store.user_count()
     if not n:
         raise ValueError("the store has no users")
     if doc_id is not None:
-        result = _trace(store, layout, doc_id, n, epsilon, batch_size)
-        result.candidates = [doc_id]
-        return result
+        return _trace_named(store, leaked_pdf, doc_id, n, epsilon, batch_size, method)
 
-    candidates = find_document(store, layout)
-    if len(candidates) == 1:
-        result = _trace(store, layout, candidates[0], n, epsilon, batch_size)
-        result.candidates = candidates
-        return result
-    results, errors = {}, []
-    for d in candidates:
+    layout = _read(leaked_pdf)
+    structural = store.fingerprints()
+    # The candidates, their order and their number are fixed here, before
+    # any score: from the leak (its walk count, values and fingerprint)
+    # and the stored originals and shapes, never from a user key or a
+    # trace, so each candidate's trace is an ordinary per-trace test at
+    # epsilon / k and the union bound keeps P[any innocent accused] <=
+    # epsilon over all of them; stopping at the first accusation only
+    # lowers the sum (D16). Every stored document with the leak's walk
+    # count is a candidate, whatever its structural fingerprint: a leak
+    # whose structure changed while its values still line up with its
+    # document (X17 has four: clean -s, pdftocairo, Ghostscript) would
+    # otherwise lose its document to a same-count one whose structure
+    # matches by chance or by the leaker's design. Nothing is excluded.
+    order = _candidates(store, layout, structural)
+    candidates = sorted(d for d, _, _ in order)
+    share = epsilon / len(candidates) if candidates else epsilon
+    # A structure match labels an accusing trace "structure" only when the
+    # leak has at least M_min values (D5: X17 matched unrelated 4- and
+    # 8-value documents 16 times on collapsed leaks; below the floor a
+    # match is no evidence and no trace can accuse anyway). M_min is fixed
+    # by n and epsilon, before any score
+    floor = min_structure_values(store, n, epsilon)
+    matching = [d for d in candidates if structural.get(d) == layout.fingerprint]
+    small_match: list[str] = []
+    # The floor is on the Signal values M (the matched document's manifest
+    # count), not the walk count m, which also holds baseline zeros (C14)
+    if matching and min(_signal_count(store, d) for d in matching) < floor:
+        small_match, matching = matching, []
+    ident = Identification(
+        None,
+        None,
+        method,
+        small_match=small_match,
+        min_values=floor,
+        agreements={d: a for d, a, _ in order},
+        differences={d: x for d, _, x in order},
+    )
+    results: dict[str, TraceResult] = {}
+    errors: list[Exception] = []
+    for d, _, _ in order:
         try:
-            results[d] = _trace(
-                store, layout, d, n, epsilon / len(candidates), batch_size
-            )
-        except ValueError as e:  # the leak equals this candidate's original
+            result = _trace(store, layout, d, n, share, batch_size)
+        except (OSError, ValueError) as e:  # e.g. the leak equals its original
             errors.append(e)
-    if not results:
-        raise errors[0]
-    for result in results.values():
+            continue
         result.candidates = candidates
         result.epsilon = epsilon  # the bound over all candidate traces
-    accusing = [d for d, r in results.items() if r.accused]
-    if len(accusing) == 1:
-        return results[accusing[0]]
-    if not accusing:
-        return NoAccusation(candidates, results)
-    raise ValueError(
-        f"the leak produces accusations against {len(accusing)} stored "
-        f"documents with the same structure; pass the document id "
-        f"({', '.join(accusing)})"
+        result.identification = ident
+        results[d] = result
+        ident.traced.append(d)
+        if result.accused:
+            ident.stage = "structure" if d in matching else "values"
+            ident.document = d
+            return result
+
+    # No accusation. The opt-in method (computed only now, and only here)
+    # names the probable document; it never chose what was traced
+    ident.scores = _rank(store, leaked_pdf, method) if method is not None else {}
+    ident.plausible = sorted(
+        (d for d, s in ident.scores.items() if s >= identify.PLAUSIBLE),
+        key=lambda d: (-ident.scores[d], d),
     )
+    if ident.plausible:
+        ident.document = ident.plausible[0]
+    # Plausible, but the leak cannot be traced against it: not a candidate
+    ident.restructured = [d for d in ident.plausible if d not in candidates]
+    if not results:
+        if ident.restructured:
+            return NoAccusation(candidates, {}, identification=ident)
+        if errors:
+            raise errors[0]
+        if method is None:
+            raise ValueError(
+                "no stored document matches this file's structure or number of "
+                "layout values: the copy may have been re-distilled (its content "
+                "streams rewritten, e.g. by printing to PDF) or had pages deleted "
+                "or added; pass --identify layout to name the probable document"
+            )
+        raise ValueError("no stored document matches this file's structure or layout")
+    if len(results) == 1 and len(candidates) == 1:
+        (result,) = results.values()
+        return result
+    return NoAccusation(candidates, results, identification=ident)
+
+
+def _trace_named(
+    store: Store,
+    leaked_pdf: bytes,
+    ref: str,
+    n: int,
+    epsilon: float,
+    batch_size: int,
+    method: str | None,
+) -> TraceResult:
+    """Trace against the document the caller named, at all of epsilon."""
+    doc_id = identify.resolve_document(store.documents(), ref)
+    layout = _read(leaked_pdf)
+    expected = store.walk_counts().get(doc_id)
+    found = len(layout.positions) if layout is not None else None
+    if found != expected:
+        seen = (
+            f"{found} layout values found, {expected} expected"
+            if found is not None
+            else "its content streams cannot be walked"
+        )
+        raise ValueError(
+            f"the copy's structure does not match document {doc_id} ({seen}): "
+            "it was probably re-distilled (its content streams rewritten, e.g. "
+            "by printing to PDF) or had pages deleted or added, and tracing such "
+            "copies is not implemented yet"
+        )
+    result = _trace(store, layout, doc_id, n, epsilon, batch_size)
+    result.candidates = [doc_id]
+    result.identification = Identification("doc-id", doc_id, method, traced=[doc_id])
+    return result
 
 
 def _trace(

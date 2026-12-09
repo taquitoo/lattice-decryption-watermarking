@@ -31,7 +31,7 @@ import warnings
 
 import pikepdf
 
-from . import shaping, signal
+from . import identify, shaping, signal
 from .payload import KEY_BYTES, NONCE_BYTES, Payload, seal_syntax
 from .store import Store
 
@@ -66,8 +66,9 @@ def encrypt_document(
     layout values for a leak ever to accuse anyone; it is encrypted all the
     same.
 
-    The SignalRecord, the original Signal (dithered, if `dither` > 0) and the
-    manifest are kept in the store for tracing. `dither` is the width A in
+    The SignalRecord, the original Signal (dithered, if `dither` > 0), the
+    manifest and the fingerprints that identify a leak (D5, D16, D17) are
+    kept in the store for tracing. `dither` is the width A in
     points of the secret uniform offset added to every Signal value (C9);
     0 disables it.
 
@@ -167,5 +168,24 @@ def encrypt_document(
     )
     payload.sign(store.signing_key)
     fingerprint = signal.fingerprint(syntax_pdf)  # = the original's (D5)
-    store.add_document(doc_id.hex, record, values, manifest, name, fingerprint, dither)
+    # The fingerprints that recognize a re-distilled leak (D16, D17), from
+    # the original's positions and pages; one that cannot be computed is
+    # left out (the tracer then reaches the document as a candidate only)
+    found = {}
+    for method in identify.METHODS:
+        try:
+            found[method] = identify.fingerprint(method, pdf_bytes)
+        except ValueError:
+            found[method] = None
+    store.add_document(
+        doc_id.hex,
+        record,
+        values,
+        manifest,
+        name,
+        fingerprint,
+        dither,
+        layout=found["layout"],
+        render=found["render"],
+    )
     return payload

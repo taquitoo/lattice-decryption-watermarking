@@ -9,13 +9,15 @@ from .broadcast import (
     encrypt_document,
 )
 from .client import decrypt_document
+from . import identify
 from .credential import Credential
 from .payload import Payload
 from .store import Store
-from .trace import NoAccusation, TraceResult, trace_document
+from .trace import Identification, NoAccusation, TraceResult, trace_document
 
 __all__ = [
     "Credential",
+    "Identification",
     "NoAccusation",
     "Payload",
     "ShapingWithDitherWarning",
@@ -23,6 +25,7 @@ __all__ = [
     "TraceResult",
     "UntraceableDocumentWarning",
     "decrypt_document",
+    "identify",
     "encrypt_document",
     "trace_document",
 ]

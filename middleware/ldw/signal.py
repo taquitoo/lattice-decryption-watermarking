@@ -144,7 +144,9 @@ class _Stream:
 
     owner: pikepdf.Object  # page dictionary or Form XObject stream
     is_page: bool
-    instructions: list  # [operands (list), operator] or inline image objects
+    # [operands (list), operator] or inline image objects; None in a
+    # read-only walk, which keeps only its slots (_walk, keep=False)
+    instructions: list | None
     page: int  # the page (0-based) whose walk reaches it (a Form at its first Do)
 
 
@@ -155,6 +157,8 @@ class _Slot:
     operand: int
     k: float  # operand unit -> page points
     prev: int | None  # previous slot of the same text-line chain (C8)
+    operator: str  # the instruction's operator (for the fingerprint, D5)
+    value: float  # the operand as read by the walk, in its own units
 
 
 def _inherited(page: pikepdf.Object, key: str):
@@ -166,37 +170,56 @@ def _inherited(page: pikepdf.Object, key: str):
     return None
 
 
-def _walk(pdf: pikepdf.Pdf) -> tuple[list[_Stream], list[_Slot]]:
-    """Parse every page and Form XObject stream and locate the Signal."""
+def _walk(pdf: pikepdf.Pdf, keep: bool = True) -> tuple[list[_Stream], list[_Slot]]:
+    """Parse every page and Form XObject stream and locate the Signal.
+
+    keep=False is a read-only walk: each stream's parsed instructions are
+    walked in place and released once the stream is done, and only the
+    slots (with their operator and value) are kept, so memory is bounded by
+    the largest single content stream instead of the whole document (a
+    re-distilled leak with text turned into outlines can hold millions of
+    path operators). Its streams carry instructions = None; the slots,
+    their order and values are the same as with keep=True."""
     streams: list[_Stream] = []
     slots: list[_Slot] = []
     visited: set = set()
 
-    def add(stream, instruction, operand, k, prev=None):
+    def add(stream, instruction, operands, operand, op, k, prev=None):
         # k = 0 (a degenerate matrix), or a space so small that no decimal
         # step would reach WRITE_STEP (C7), leaves the value in the Syntax
         if k < WRITE_STEP:
             return None
-        slots.append(_Slot(stream, instruction, operand, k, prev))
+        value = float(operands[operand])
+        slots.append(_Slot(stream, instruction, operand, k, prev, op, value))
         return len(slots) - 1
 
     def visit(owner, is_page, parsed, ctm, resources, page):
         index = len(streams)
-        instructions = []
-        for item in parsed:
-            if isinstance(item, pikepdf.ContentStreamInlineImage):
-                instructions.append(item)
-            else:
-                instructions.append([list(item.operands), item.operator])
-        streams.append(_Stream(owner, is_page, instructions, page))
+        if keep:
+            instructions = []
+            for item in parsed:
+                if isinstance(item, pikepdf.ContentStreamInlineImage):
+                    instructions.append(item)
+                else:
+                    instructions.append([list(item.operands), item.operator])
+            streams.append(_Stream(owner, is_page, instructions, page))
+            items = instructions
+        else:
+            streams.append(_Stream(owner, is_page, None, page))
+            items = parsed
 
         stack = []
         tlm = _IDENTITY  # linear part of the text line matrix
         chain = [None, None]  # last slot of the current x / y line chain
-        for i, item in enumerate(instructions):
-            if not isinstance(item, list):
-                continue
-            operands, operator = item
+        for i, item in enumerate(items):
+            if keep:
+                if not isinstance(item, list):
+                    continue
+                operands, operator = item
+            else:
+                if isinstance(item, pikepdf.ContentStreamInlineImage):
+                    continue
+                operands, operator = item.operands, item.operator
             op = str(operator)
             if op in ("q", "Q", "BT", "ET", "cm", "Tm"):
                 chain = [None, None]
@@ -210,8 +233,8 @@ def _walk(pdf: pikepdf.Pdf) -> tuple[list[_Stream], list[_Slot]]:
                 if lin is None:
                     continue
                 kx, ky = _row_norms(ctm)
-                add(index, i, 4, kx)
-                add(index, i, 5, ky)
+                add(index, i, operands, 4, op, kx)
+                add(index, i, operands, 5, op, ky)
                 if op == "cm":
                     ctm = _mul(lin, ctm)
                 else:
@@ -222,12 +245,12 @@ def _walk(pdf: pikepdf.Pdf) -> tuple[list[_Stream], list[_Slot]]:
                 if len(operands) != 2 or not all(_is_number(x) for x in operands):
                     continue
                 kx, ky = _row_norms(_mul(tlm, ctm))
-                last = add(index, i, 0, kx, chain[0])
+                last = add(index, i, operands, 0, op, kx, chain[0])
                 chain[0] = last if last is not None else chain[0]
                 # TD's ty also sets the leading TL reused by every later T*,
                 # so it stays in the Syntax (noise there would repeat)
                 if op == "Td":
-                    last = add(index, i, 1, ky, chain[1])
+                    last = add(index, i, operands, 1, op, ky, chain[1])
                     chain[1] = last if last is not None else chain[1]
             elif op == "Do" and operands and resources is not None:
                 xobjects = resources.get("/XObject")
@@ -628,6 +651,17 @@ def signal_slots(manifest: dict) -> list[int]:
     return _signal_map(manifest, count + len(_baseline_zeros(manifest)))[0]
 
 
+def walk_count(manifest: dict) -> int:
+    """The number of walk values of a document: its M Signal values plus its
+    baseline zeros (C14). A leak read with `read` has this many positions when
+    its content streams keep the original's structure, so identification
+    (D16) compares a leak with each stored document on this count, not on M."""
+    count = manifest.get("count")
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        raise ValueError("malformed Signal manifest: count must be an integer")
+    return count + len(_baseline_zeros(manifest))
+
+
 def _offsets(manifest: dict, count: int) -> list[float]:
     """The coarse offset (C3) of each of the manifest's `count` Signal values."""
     entries = manifest.get("offsets", {})
@@ -665,18 +699,27 @@ def _fingerprint(streams: list[_Stream], slots: list[_Slot]) -> str:
     instruction positions (an inserted no-op must not change it)."""
     h = hashlib.sha256()
     for slot in slots:
-        operator = streams[slot.stream].instructions[slot.instruction][1]
         prev = "-" if slot.prev is None else slot.prev
         h.update(
-            f"{slot.stream} {operator} {slot.operand} {slot.k:.9g} {prev}\n".encode()
+            f"{slot.stream} {slot.operator} {slot.operand} {slot.k:.9g} {prev}\n".encode()
         )
     return h.hexdigest()
+
+
+def _read_positions(slots: list[_Slot]) -> list[float]:
+    """_positions from the slots alone (a read-only walk): the values the
+    walk read, so equal to _positions on the unmodified streams."""
+    out: list[float] = []
+    for slot in slots:
+        p = slot.value * slot.k
+        out.append(p + (out[slot.prev] if slot.prev is not None else 0.0))
+    return out
 
 
 def fingerprint(pdf_bytes: bytes) -> str:
     """The structural fingerprint of a PDF (format FINGERPRINT_FORMAT)."""
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
-        return _fingerprint(*_walk(pdf))
+        return _fingerprint(*_walk(pdf, keep=False))
 
 
 @dataclass(frozen=True)
@@ -703,10 +746,10 @@ class Layout:
 def read(pdf_bytes: bytes) -> Layout:
     """Fingerprint, positions and chains of a PDF, parsing it once."""
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
-        streams, slots = _walk(pdf)
+        streams, slots = _walk(pdf, keep=False)
         return Layout(
             _fingerprint(streams, slots),
-            _positions(streams, slots),
+            _read_positions(slots),
             [slot.prev for slot in slots],
         )
 
@@ -844,14 +887,14 @@ def chains(pdf_bytes: bytes) -> list[int | None]:
     The Signal's own chains skip a format-4 manifest's baseline zeros (C14):
     Layout.signal_chains."""
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
-        return [slot.prev for slot in _walk(pdf)[1]]
+        return [slot.prev for slot in _walk(pdf, keep=False)[1]]
 
 
 def count(pdf_bytes: bytes) -> int:
     """Number of values the traversal finds in a PDF: the Signal's M, plus
     the baseline zeros of a format-4 manifest (C14)."""
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
-        return len(_walk(pdf)[1])
+        return len(_walk(pdf, keep=False)[1])
 
 
 @dataclass(frozen=True)

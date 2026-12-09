@@ -10,6 +10,8 @@
     STORE/documents/<doc_id>/manifest.json Signal manifest (count, offsets, decimals)
     STORE/documents/<doc_id>/meta.json     name, count, dither, creation time,
                                            structural fingerprint (D5)
+    STORE/documents/<doc_id>/layout.json   layout fingerprint (D16), if any
+    STORE/documents/<doc_id>/render.json   rendered-page hashes (D17), if any
 
 Every directory is 0700 and every file 0600, whatever the umask, and each file
 is created once, atomically, never through a symlink (_write_private). A store
@@ -36,7 +38,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from ldw_engine import Engine, MasterKey, PublicKey, SignalRecord, UserKey
 
-from . import signal
+from . import identify, signal
 from .credential import Credential
 
 # Used with fullmatch: "$" would also accept a trailing newline. The leading
@@ -259,9 +261,12 @@ class Store:
         name: str,
         fingerprint: str,
         dither: float = 0.0,
+        layout: dict | None = None,
+        render: dict | None = None,
     ) -> None:
         """Record a document for tracing; `fingerprint` is signal.fingerprint()
-        of its Syntax PDF (D5)."""
+        of its Syntax PDF (D5), `layout` and `render` its identify.fingerprint()
+        of each method (D16, D17), None when it could not be computed."""
         d = self._doc_dir(doc_id)
         _mkdir_private(d)
         _write_private(d / "signal.rec", record.to_bytes())
@@ -275,6 +280,9 @@ class Store:
             "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
         _write_private(d / "meta.json", (json.dumps(meta, indent=2) + "\n").encode())
+        for method, fp in (("layout", layout), ("render", render)):
+            if fp is not None:
+                _write_private(d / f"{method}.json", json.dumps(fp).encode())
 
     def documents(self) -> dict[str, dict]:
         """Metadata of every stored document by id."""
@@ -285,30 +293,68 @@ class Store:
         }
 
     def fingerprints(self) -> dict[str, str]:
-        """Every stored document's structural fingerprint by id (D5). A
-        document stored without one, or with another FINGERPRINT_FORMAT,
-        is an error: re-encrypt it."""
+        """The structural fingerprint (D5) of every stored document that has
+        one of the current FINGERPRINT_FORMAT, by id. A document without one
+        is left out: the tracer still reaches it as a candidate (D16)."""
         out = {}
         for doc_id, meta in self.documents().items():
             fp = meta.get("fingerprint")
             if (
-                not isinstance(fp, dict)
-                or fp.get("format") != signal.FINGERPRINT_FORMAT
+                isinstance(fp, dict)
+                and fp.get("format") == signal.FINGERPRINT_FORMAT
+                and isinstance(fp.get("shape"), str)
             ):
-                raise ValueError(
-                    f"stored document {doc_id} has no structural fingerprint of "
-                    f"format {signal.FINGERPRINT_FORMAT}; re-encrypt it"
-                )
-            out[doc_id] = fp["shape"]
+                out[doc_id] = fp["shape"]
         return out
 
-    def document(self, doc_id: str) -> tuple[SignalRecord, list[float], dict]:
-        """(signal record, original Signal, manifest) of a stored document."""
+    def identification(self, method: str) -> dict[str, dict]:
+        """Every stored document's fingerprint of an identification method
+        ("layout" D16, "render" D17) by id. Documents without one (stored
+        before it existed, or where it could not be computed), or with an
+        unreadable one, are left out, never an error."""
+        out = {}
+        for d in sorted((self.path / "documents").iterdir()):
+            path = d / f"{method}.json"
+            if not (d / "meta.json").is_file() or not path.is_file():
+                continue
+            try:
+                fp = json.loads(path.read_text())
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if identify.valid(method, fp):
+                out[d.name] = fp
+        return out
+
+    def walk_counts(self) -> dict[str, int]:
+        """Every stored document's number of walk values (`signal.walk_count`:
+        its M Signal values plus its baseline zeros, C14) by id: a leak can be
+        traced only against the documents with its own count."""
+        out = {}
+        for d in sorted((self.path / "documents").iterdir()):
+            if not (d / "meta.json").is_file():
+                continue
+            try:
+                manifest = json.loads((d / "manifest.json").read_text())
+                out[d.name] = signal.walk_count(manifest)
+            except (OSError, ValueError, AttributeError):
+                continue
+        return out
+
+    def original(self, doc_id: str) -> tuple[list[float], dict]:
+        """(original Signal, manifest) of a stored document, without its
+        signal record: all that the key-free ranking of candidates reads
+        (D16)."""
         d = self._doc_dir(doc_id)
         if not (d / "meta.json").is_file():
             raise ValueError(f"unknown document {doc_id}")
         raw = (d / "original.bin").read_bytes()
         original = list(struct.unpack(f"<{len(raw) // 8}d", raw))
         manifest = json.loads((d / "manifest.json").read_text())
+        return original, manifest
+
+    def document(self, doc_id: str) -> tuple[SignalRecord, list[float], dict]:
+        """(signal record, original Signal, manifest) of a stored document."""
+        original, manifest = self.original(doc_id)
+        d = self._doc_dir(doc_id)
         record = self.engine.load_signal_record((d / "signal.rec").read_bytes())
         return record, original, manifest

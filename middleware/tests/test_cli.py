@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from conftest import make_pdf, text_document
+from conftest import make_pdf, redistill, text_document
 from ldw import Store, signal
 from ldw.cli import main
 
@@ -341,3 +341,102 @@ def test_cli_warns_on_shaping_with_the_dither(tmp_path, capsys):
     assert "ldw: warning: shaping and the dither together are not advised" in (
         capsys.readouterr().err
     )
+
+
+def test_cli_trace_identification(tmp_path, capsys, monkeypatch):
+    """trace says how the accusing trace's document was identified (by its
+    structure, or by its values when its structure changed); by default a
+    re-distilled copy is an error suggesting --identify layout, with which
+    (or with --identify render, its rendered pages) it is identified and
+    reported as not traceable yet; --doc-id takes a prefix or
+    the stored name, and an ambiguous one is an error listing the matches."""
+    store = str(tmp_path / "store")
+    assert main(["init", store, "--n", "2048"]) == 0
+    key = str(tmp_path / "ben.key")
+    assert main(["add-user", store, "ann"]) == 0
+    assert main(["add-user", store, "ben", "-o", key]) == 0
+    for name, pdf in (
+        ("doc", text_document(pages=2)),
+        ("other", text_document(pages=2, lines=30)),
+    ):
+        (tmp_path / f"{name}.pdf").write_bytes(pdf)
+        payload = str(tmp_path / f"{name}.ldw")
+        assert (
+            main(["encrypt", store, str(tmp_path / f"{name}.pdf"), "-o", payload]) == 0
+        )
+    copy = tmp_path / "copy.pdf"
+    assert (
+        main(["decrypt", str(tmp_path / "doc.ldw"), "--key", key, "-o", str(copy)]) == 0
+    )
+    leak = tmp_path / "leak.pdf"
+    leak.write_bytes(redistill(copy.read_bytes()))
+    doc_id = next(
+        d for d, m in Store(store).documents().items() if m["name"] == "doc.pdf"
+    )
+    capsys.readouterr()
+
+    # Each trace below fails only if an innocent user is accused:
+    # probability at most epsilon = 1e-7 (A15, F9)
+    assert main(["trace", store, str(copy), "--epsilon", "1e-7"]) == 0
+    report = capsys.readouterr().out
+    assert f"Document {doc_id} (doc.pdf)" in report
+    assert "Identified by its structure" in report and "ACCUSED" in report
+    # A copy whose structural fingerprint no longer matches (here: the
+    # stored fingerprints hidden) but whose values still line up
+    with monkeypatch.context() as m:
+        m.setattr(Store, "fingerprints", lambda self: {})
+        assert main(["trace", store, str(copy), "--epsilon", "1e-7"]) == 0
+    report = capsys.readouterr().out
+    assert "Identified by its values (its structure changed)" in report
+    assert "ACCUSED" in report
+
+    # By default no layout fingerprint is computed: the re-distilled copy matches
+    # nothing, and the error suggests --identify layout
+    assert main(["trace", store, str(leak)]) == 1
+    err = capsys.readouterr().err
+    assert "no stored document matches" in err and "re-distilled" in err
+    assert "--identify layout" in err
+
+    assert main(["trace", store, str(leak), "--identify", "layout"]) == 0
+    report = capsys.readouterr().out
+    assert (
+        f"Identified by its layout (page sizes and text positions) as {doc_id} (doc.pdf)"
+        in report
+    )
+    assert "score 1.00" in report and "re-distilled" in report
+    assert "not implemented yet" in report and "No user accused." in report
+    assert "no stored document matches" not in report and "ACCUSED" not in report
+
+    assert main(["trace", store, str(leak), "--identify", "render"]) == 0
+    report = capsys.readouterr().out
+    assert f"Identified by its rendered pages as {doc_id} (doc.pdf)" in report
+
+    for ref in ("doc.pdf", doc_id[:6]):
+        assert (
+            main(["trace", store, str(copy), "--doc-id", ref, "--epsilon", "1e-7"]) == 0
+        )
+        report = capsys.readouterr().out
+        assert f"Document {doc_id}" in report and "Named with --doc-id." in report
+        assert "ACCUSED" in report
+    assert main(["trace", store, str(leak), "--doc-id", "doc.pdf"]) == 1
+    assert "not implemented yet" in capsys.readouterr().err
+
+    assert (
+        main(
+            [
+                "encrypt",
+                store,
+                str(tmp_path / "doc.pdf"),
+                "-o",
+                str(tmp_path / "again.ldw"),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert main(["trace", store, str(copy), "--doc-id", "doc.pdf"]) == 1
+    err = capsys.readouterr().err
+    assert "names 2 stored documents" in err and doc_id in err
+    with pytest.raises(SystemExit) as exit_:
+        main(["trace", store, str(copy), "--identify", "text"])
+    assert exit_.value.code == 2
