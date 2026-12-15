@@ -86,6 +86,10 @@ function buildSteps() {
 }
 
 // ---------- persistence ----------
+function sessionId() {  // tells a session apart when it arrives both copied and downloaded
+  const a = crypto.getRandomValues(new Uint32Array(2));
+  return Date.now().toString(36) + "-" + a[0].toString(36) + a[1].toString(36);
+}
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* private mode */ } }
 function loadState() { try { return JSON.parse(localStorage.getItem(KEY)); } catch (e) { return null; } }
 
@@ -133,12 +137,12 @@ function showIntro() {
       <li>There are no right or wrong people here; if you are unsure, give your best guess.</li>
     </ul>
     <div id="dprbox"></div>
-    <p>Optional: a name or nickname for the results file (so you can tell your file apart):<br>
-    <input type="text" id="alias" maxlength="40" placeholder="alias (optional)"></p>
+    <p>A name for this session (your name or a nickname, so your answers can be told apart):<br>
+    <input type="text" id="alias" maxlength="40" placeholder="name" required></p>
     <p><button class="primary" id="start">Start</button></p>
-    <p style="font-size:13px;color:#666">Nothing leaves your computer. At the end you download one small file
-    and send it back to the person who sent you this study. Your device's screen size and browser
-    name are included in it.</p>
+    <p style="font-size:13px;color:#666">Nothing leaves your computer. At the end you copy (or download) a small
+    block of results and send it to the person who sent you this study. The results hold the name above, your answers and comments, and your screen size
+    and browser name; nothing else.</p>
   </div>`;
   const upd = () => {
     const d = window.devicePixelRatio;
@@ -151,8 +155,10 @@ function showIntro() {
   upd();
   window.addEventListener("resize", upd);
   $("#start").onclick = () => {
+    const name = $("#alias").value.trim();
+    if (!name) { $("#alias").focus(); $("#alias").placeholder = "please enter a name first"; return; }
     window.removeEventListener("resize", upd);
-    S = { schedule: pickSchedule(), alias: $("#alias").value.trim(), device: deviceInfo(),
+    S = { sid: sessionId(), schedule: pickSchedule(), alias: name, device: deviceInfo(),
       step: 0, answers: [], endComment: "", started: new Date().toISOString() };
     buildSteps(); save(); go();
   };
@@ -161,10 +167,10 @@ function showIntro() {
     const b = document.createElement("div");
     b.className = "warn";
     b.innerHTML = `A previous session was found (${part.answers.length} answers). <button id="res">Resume it</button>
-      <button id="dl0">Download what it has</button> <button id="fresh">Discard it and start again</button>`;
+      <button id="dl0">Copy what it has</button> <button id="fresh">Discard it and start again</button>`;
     $(".text").insertBefore(b, $("#dprbox"));
     $("#res").onclick = () => { S = part; buildSteps(); go(); };
-    $("#dl0").onclick = () => download(part);
+    $("#dl0").onclick = () => copyResults(part, $("#dl0"));
     $("#fresh").onclick = () => { localStorage.removeItem(KEY); b.remove(); };
   }
 }
@@ -219,18 +225,48 @@ function showEnd() {
     <p>Any final comment (optional)? For example: what made you answer Yes or pick one side, anything odd about
     your screen or the study.</p>
     <p><textarea id="endc" rows="5" style="width:100%;font:inherit"></textarea></p>
-    <p><button class="primary" id="dl">Download my results</button></p>
-    <p>Please send the downloaded file back to whoever sent you the study.</p></div>`;
+    <p><button class="primary" id="fin">Finish</button></p>
+    <div id="after" hidden>
+      <p><button class="primary" id="cp">Copy my results</button> <button id="dl">Download my results</button></p>
+      <p>Paste the copied results into a message (or send the downloaded file) to whoever sent you the study.</p>
+      <p style="margin-top:2em"><button id="newp">Start a new session (next person)</button></p>
+    </div></div>`;
   $("#endc").value = S.endComment || "";
   $("#endc").oninput = () => { S.endComment = $("#endc").value; save(); };
-  $("#dl").onclick = () => { S.endComment = $("#endc").value; S.finished = new Date().toISOString(); save(); download(S); };
+  const finish = () => {
+    S.endComment = $("#endc").value; S.finished = S.finished || new Date().toISOString(); save();
+    $("#after").hidden = false;
+  };
+  $("#fin").onclick = finish;
+  if (S.finished) finish();
+  $("#cp").onclick = () => copyResults(S, $("#cp"));
+  $("#dl").onclick = () => download(S);
+  $("#newp").onclick = () => {
+    try { localStorage.removeItem(KEY); } catch (e) { /* private mode */ }
+    S = null; stepList = []; $("#progress div").style.width = "0%"; showIntro();
+  };
+}
+
+function result(state, final) {
+  return { study: "X20", version: 3, session: state.sid || null, schedule: state.schedule, alias: state.alias,
+    device: state.device, started: state.started, finished: final ? (state.finished || null) : null,
+    end_comment: state.endComment,
+    complete: state.answers.length === stepList.filter((s) => s.type === "trial").length,
+    trials: state.answers };
+}
+function copyResults(state, btn) {
+  const text = JSON.stringify(result(state, !!state.finished));
+  const done = (ok) => { btn.textContent = ok ? "Copied" : "Copy failed: select the text below"; if (!ok) showText(text, btn); };
+  try { navigator.clipboard.writeText(text).then(() => done(true), () => done(false)); } catch (e) { done(false); }
+}
+function showText(text, btn) {
+  const t = document.createElement("textarea");
+  t.rows = 6; t.style.width = "100%"; t.readOnly = true; t.value = text;
+  btn.parentNode.after(t); t.select();
 }
 
 function download(state) {
-  const out = { study: "X20", version: 2, schedule: state.schedule, alias: state.alias, device: state.device,
-    started: state.started, finished: state.finished || null, end_comment: state.endComment,
-    complete: state.answers.length === stepList.filter((s) => s.type === "trial").length,
-    trials: state.answers };
+  const out = result(state, !!state.finished);
   const blob = new Blob([JSON.stringify(out, null, 1)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);

@@ -27,7 +27,7 @@ spacing change, and the pixel difference of the two renders actually shown (dpr 
 
     uv run python evaluation/visibility.py plan [--only NAME ...]
     uv run python evaluation/visibility.py render [--only NAME ...]   # resumable
-    uv run python evaluation/visibility.py package                    # build/visibility/*.zip
+    uv run python evaluation/visibility.py package                    # build/visibility/package/
     uv run python evaluation/visibility.py check                      # pixel/size checks
     uv run python evaluation/visibility.py load <results dir>         # merge judges' JSON
 
@@ -44,7 +44,6 @@ import json
 import random
 import shutil
 import sys
-import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -493,7 +492,7 @@ def render_all(args) -> None:
 # --- Package ---------------------------------------------------------------------------
 
 
-PACKAGES = {"": (1, 2), "-dpr1": (1,), "-dpr2": (2,)}  # zip suffix -> scales shipped
+SCALES = (1, 2)  # both renders, so any screen sees its own pixel ratio
 N_SCHEDULES = 40
 
 
@@ -560,9 +559,9 @@ def make_schedule(index: int, pools: dict) -> tuple[dict, dict]:
 
 
 def package(args) -> None:
-    """The judging folder and zips: both scales (any screen), or one scale only (smaller
-    files for judges whose devicePixelRatio is known: 1 = most laptops, 2 = hi-dpi).
-    The package holds only blinded schedules (opaque trial ids and file names); what each
+    """The judging folder, build/visibility/package (index.html, manifest.js, i/): both
+    scales, so any screen gets the render at its own pixel ratio (1 = most laptops, 2 =
+    hi-dpi). Opened locally in a browser; no zip (the user, 2026-12-15). The package holds only blinded schedules (opaque trial ids and file names); what each
     trial is lives in plan.json ("schedules"), outside the package."""
     import base64
 
@@ -602,8 +601,8 @@ def package(args) -> None:
                         out += [t[k][str(s)] for s in scales]
         return out
 
-    for suffix, scales in PACKAGES.items():
-        pkg = PKG.with_name("package" + suffix)
+    for scales in (SCALES,):
+        pkg = PKG
         if pkg.exists():
             shutil.rmtree(pkg)
         (pkg / "i").mkdir(parents=True)
@@ -628,12 +627,7 @@ def package(args) -> None:
         enc = base64.b64encode(blob.encode()).decode()
         (pkg / "manifest.js").write_text(f'window.PACKED = "{enc}";\n')
         shutil.copy(HERE / "visibility_study.html", pkg / "index.html")
-        zp = OUT / f"ldw-visibility-study{suffix}.zip"
-        with zipfile.ZipFile(zp, "w", zipfile.ZIP_STORED) as z:  # PNGs are compressed
-            for f in sorted(pkg.rglob("*"), key=lambda f: _key(f.name)):
-                if f.is_file():
-                    z.write(f, "ldw-visibility-study/" + f.relative_to(pkg).as_posix())
-        log(f"{zp.name}: {zp.stat().st_size / 1e6:.1f} MB, {len(names)} images")
+        log(f"{pkg}: {len(names)} images")
 
 
 # --- Checks ----------------------------------------------------------------------------
@@ -704,17 +698,26 @@ def load(args) -> None:
     d = Path(args.dir)
     plan_ = json.loads((OUT / "plan.json").read_text())["schedules"]
     rows, judges = [], []
+    # One result per session (version 3: a session may arrive both downloaded
+    # and pasted from Copy): the one with the most trials is kept
+    results: dict[str, tuple[str, dict]] = {}
     for f in sorted(d.glob("*.json")):
         if f.name.startswith("merged"):
             continue
         r = json.loads(f.read_text())
         if "trials" not in r:
             continue
+        sid = r.get("session") or f.name
+        if sid not in results or len(r["trials"]) > len(results[sid][1]["trials"]):
+            results[sid] = (f.name, r)
+    for name, r in sorted(results.values(), key=lambda x: x[0]):
+        f = Path(name)
         dev = r.get("device", {})
         key = plan_[str(r["schedule"])]["trials"]
         judges.append(
             {
                 "file": f.name,
+                "session": r.get("session"),
                 "schedule": r["schedule"],
                 "alias": r.get("alias"),
                 "device": dev,
