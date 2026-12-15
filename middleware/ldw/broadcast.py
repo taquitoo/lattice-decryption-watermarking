@@ -23,7 +23,14 @@ import warnings
 import pikepdf
 
 from . import identify, shaping, signal
-from .payload import KEY_BYTES, NONCE_BYTES, Payload, seal_syntax
+from .payload import (
+    KEY_BYTES,
+    NONCE_BYTES,
+    Payload,
+    encode_key,
+    key_spacing,
+    seal_syntax,
+)
 from .store import Store
 
 
@@ -106,7 +113,8 @@ def encrypt_document(
             stacklevel=2,
         )
     key = os.urandom(KEY_BYTES)
-    c_key = engine.encrypt(pk, [float(b) for b in key])
+    # spaced so that no user's watermark noise can misround a byte (D3)
+    c_key = engine.encrypt(pk, encode_key(key, key_spacing(engine.max_abs_value)))
     # shaped: the client writes kappa * (value / kappa + w), so its watermark is kappa w
     encrypted = values if kappas is None else [v / k for v, k in zip(values, kappas)]
     c_sig, record = engine.encrypt_signal(pk, encrypted)

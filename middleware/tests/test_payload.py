@@ -13,7 +13,14 @@ from ldw import (
     decrypt_document,
     encrypt_document,
 )
-from ldw.payload import KEY_BYTES, open_syntax, seal_syntax
+from ldw.payload import (
+    KEY_BYTES,
+    decode_key,
+    encode_key,
+    key_spacing,
+    open_syntax,
+    seal_syntax,
+)
 
 
 def test_payload_round_trip(payload):
@@ -54,7 +61,7 @@ def test_recipient_cannot_forge_a_payload(store, payload):
     engine = store.engine
     alice = store.user_key("alice")
     c_key = engine.load_ciphertext(payload.c_key)
-    key = bytes(engine.decrypt_key(alice, c_key)[:KEY_BYTES])
+    key = decode_key(engine.decrypt_key(alice, c_key), 3, engine.max_abs_value)
     crafted, _ = engine.encrypt_signal(store.public_key, [1.0] * 10)
     forged = Payload(
         payload.config,
@@ -142,11 +149,11 @@ def _key(store, payload) -> bytes:
     slots = engine.decrypt_key(
         store.user_key("alice"), engine.load_ciphertext(payload.c_key)
     )
-    return bytes(slots[:KEY_BYTES])
+    return decode_key(slots, payload.version, engine.max_abs_value)
 
 
 def test_payload_layout(store, payload):
-    """D1, D8: magic, u16 version 2, the engine config, the 16-byte doc id,
+    """D1, D3, D8: magic, u16 version 3, the engine config, the 16-byte doc id,
     then five length-prefixed sections, little-endian; the GCM associated
     data is everything before C_syn and the signature covers everything
     before itself."""
@@ -154,7 +161,7 @@ def test_payload_layout(store, payload):
     magic, version, n, bit_size, base, sigma, scale, doc_id = struct.unpack_from(
         "<4sHIIqdd16s", blob
     )
-    assert (magic, version) == (b"LDWP", 2)
+    assert (magic, version) == (b"LDWP", 3)
     assert (
         {"N": n, "bit_size": bit_size, "base": base, "sigma": sigma, "scale": scale}
         == (store.engine.config)
@@ -178,8 +185,8 @@ def test_other_magics_and_versions_are_rejected(payload):
     with pytest.raises(ValueError, match="not an LDW payload"):
         Payload.from_bytes(b"XXXX" + blob[4:])
     newer = bytearray(blob)
-    newer[4:6] = (3).to_bytes(2, "little")
-    with pytest.raises(ValueError, match="unsupported payload version 3"):
+    newer[4:6] = (4).to_bytes(2, "little")
+    with pytest.raises(ValueError, match="unsupported payload version 4"):
         Payload.from_bytes(bytes(newer))
 
 
@@ -249,3 +256,76 @@ def test_the_payload_carries_nothing_in_clear(store, payload, document):
     assert syntax[1000:1064] not in blob and manifest not in blob
     for text in (b"Page 0 line", b"Helvetica", b"/BaseFont"):
         assert text not in blob
+
+
+# Production's no-wrap bound q/2/Delta - 1 at sigma_w = 0.05 (CLAUDE.md, Eq 14)
+PRODUCTION_MAX_ABS = 1267.6
+
+
+@pytest.mark.parametrize("sigma_w", [0.02, 0.03, 0.04, 0.05, 0.1, 0.2])
+def test_key_spacing_fits_and_keeps_its_margin(sigma_w):
+    """D3: the no-wrap bound scales with sigma_w (Delta goes as 1/sigma_w),
+    and the spacing follows it: every stored key value fits the bound, and a
+    byte misrounds only beyond s/2, at least about 50 sigma_w (production: s = 8,
+    80 sigma_w). A fixed spacing of 8 would wrap below sigma_w = 0.04."""
+    bound = PRODUCTION_MAX_ABS * sigma_w / 0.05
+    s = key_spacing(bound)
+    assert s & (s - 1) == 0  # a power of two: exact in a double
+    values = encode_key(bytes(range(256)), s)
+    assert max(abs(v) for v in values) <= bound
+    assert s / 2 / sigma_w >= 49
+    if sigma_w == 0.05:
+        assert s == 8
+
+
+def test_key_spacing_of_the_engines(store):
+    """The engines in use get the spacing the format promises: 8 at
+    production, and the test ring's (whose bound is larger) fits too."""
+    from ldw_engine import Engine
+
+    assert key_spacing(Engine().max_abs_value) == 8
+    bound = store.engine.max_abs_value
+    s = key_spacing(bound)
+    assert 128 * s <= bound < 256 * s
+
+
+def test_decode_key_rounds_to_the_nearest_spaced_value():
+    """Noise below s/2 is rounded away; a slot outside the byte range, or a
+    short key, is refused (wrong user key or corrupted payload)."""
+    key = os.urandom(KEY_BYTES)
+    s = key_spacing(PRODUCTION_MAX_ABS)
+    stored = [int(v) for v in encode_key(key, s)]
+    for noise in (-3, -1, 0, 1, 3):  # rounded slots: |noise| < s/2 = 4
+        assert decode_key([v + noise for v in stored], 3, PRODUCTION_MAX_ABS) == key
+    with pytest.raises(ValueError, match="key decryption failed"):
+        decode_key([2000] + stored[1:], 3, PRODUCTION_MAX_ABS)
+    with pytest.raises(ValueError, match="key decryption failed"):
+        decode_key(stored[:-1], 3, PRODUCTION_MAX_ABS)
+    # version 2 stored the bytes themselves
+    assert decode_key(list(key), 2, PRODUCTION_MAX_ABS) == key
+    with pytest.raises(ValueError, match="key decryption failed"):
+        decode_key([256] + list(key[1:]), 2, PRODUCTION_MAX_ABS)
+
+
+def test_version_2_payloads_still_open(store, payload):
+    """D3: a version-2 payload (K stored unspaced) decrypts to the same copy
+    as the version-3 payload with the same Signal ciphertext."""
+    engine = store.engine
+    key = _key(store, payload)
+    c_key = engine.encrypt(store.public_key, [float(b) for b in key])
+    old = Payload(
+        payload.config,
+        payload.doc_id,
+        c_key.to_bytes(),
+        payload.c_sig,
+        payload.nonce,
+        b"",
+        version=2,
+    )
+    manifest, syntax = open_syntax(key, payload)
+    old.c_syn = seal_syntax(key, old.nonce, manifest, syntax, old.associated_data())
+    old.sign(store.signing_key)
+    again = Payload.from_bytes(old.to_bytes())
+    assert again.version == 2
+    alice = store.credentials()["alice"]
+    assert decrypt_document(again, alice) == decrypt_document(payload, alice)

@@ -5,7 +5,7 @@ Layout (all integers little-endian):
     magic "LDWP" | u16 version
     engine config: u32 N | u32 bit_size | i64 base | f64 sigma | f64 scale
     16-byte document id
-    u64 len | c_key      (ldw::Ciphertext blob: K as 32 byte-valued slots)
+    u64 len | c_key      (ldw::Ciphertext blob: K as 32 slots, encode_key)
     u64 len | c_sig      (ldw::SignalCiphertext blob: the layout Signal)
     u64 len | nonce      (12-byte AES-GCM nonce)
     u64 len | C_syn      (AES-256-GCM(K, syntax container), AAD = all bytes above)
@@ -17,6 +17,10 @@ The signature, not the GCM tag, is what authenticates the payload: every
 recipient knows K, so any of them could re-tag a payload around a crafted
 c_sig, and decrypting a crafted c_sig and leaking the result reveals the user
 key (DECISIONS.md D8). Clients must call `verify` before any decryption.
+
+Version 3 (2026-12-15, D3) stores each key byte b as (b - 128) * s, s the
+key spacing of the payload's engine (key_spacing), so that the watermark
+noise can never misround it; version 2 stored b itself and is still read.
 """
 
 from __future__ import annotations
@@ -33,7 +37,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 MAGIC = b"LDWP"
-VERSION = 2
+VERSION = 3
+# Version 2: K stored as the bytes themselves (spacing 1, not centered)
+SUPPORTED_VERSIONS = (2, 3)
 KEY_BYTES = 32
 NONCE_BYTES = 12
 SIGNATURE_BYTES = 64
@@ -52,6 +58,7 @@ class Payload:
     nonce: bytes
     c_syn: bytes
     signature: bytes = b""
+    version: int = VERSION  # 2 or 3: how K is encoded (decode_key)
 
     def associated_data(self) -> bytes:
         """Everything before C_syn, bound into the AES-GCM tag."""
@@ -59,7 +66,7 @@ class Payload:
         out = [
             _HEADER.pack(
                 MAGIC,
-                VERSION,
+                self.version,
                 c["N"],
                 c["bit_size"],
                 c["base"],
@@ -104,7 +111,7 @@ class Payload:
         magic, version, n, bit_size, base, sigma, scale, doc_id = _HEADER.unpack_from(
             data
         )
-        if version != VERSION:
+        if version not in SUPPORTED_VERSIONS:
             raise ValueError(f"unsupported payload version {version}")
         pos = _HEADER.size
         sections = []
@@ -138,7 +145,7 @@ class Payload:
             "sigma": sigma,
             "scale": scale,
         }
-        return cls(config, uuid.UUID(bytes=doc_id), *sections)
+        return cls(config, uuid.UUID(bytes=doc_id), *sections, version=version)
 
 
 def seal_syntax(
@@ -161,3 +168,40 @@ def open_syntax(key: bytes, payload: Payload) -> tuple[bytes, bytes]:
     (length,) = _CONTAINER_LENGTH.unpack_from(container)
     start = _CONTAINER_LENGTH.size
     return container[start : start + length], container[start + length :]
+
+
+def key_spacing(max_abs_value: float) -> int:
+    """The spacing s of K's stored values (D3): the largest power of two
+    with 128 s <= the engine's no-wrap bound, so the centered values
+    (b - 128) s, in [-128 s, 127 s], always fit. A slot then misrounds only if
+    its noise exceeds s / 2. The bound is proportional to sigma_w (Delta goes
+    as 1 / sigma_w), so the margin stays between 50 and 100 sigma_w whatever
+    watermark size the engine is calibrated to (s = 8 at production: 80 sigma_w)."""
+    if not max_abs_value >= 128:
+        raise ValueError(
+            f"the engine's no-wrap bound {max_abs_value} cannot hold a key byte"
+        )
+    s = 1
+    while 128 * s * 2 <= max_abs_value:
+        s *= 2
+    return s
+
+
+def encode_key(key: bytes, spacing: int) -> list[float]:
+    """K's slot values for a version-3 payload: (b - 128) * spacing."""
+    return [float((b - 128) * spacing) for b in key]
+
+
+def decode_key(slots, version: int, max_abs_value: float) -> bytes:
+    """K from the rounded slots of its ciphertext (decrypt_key), for a payload
+    of the given version; raises ValueError when a slot is no key byte (a
+    wrong user key or a corrupted payload)."""
+    slots = list(slots[:KEY_BYTES])
+    if version == 2:
+        values = slots
+    else:
+        s = key_spacing(max_abs_value)
+        values = [round(x / s) + 128 for x in slots]
+    if len(values) != KEY_BYTES or any(not 0 <= b <= 255 for b in values):
+        raise ValueError("key decryption failed: wrong user key or corrupted payload")
+    return bytes(values)

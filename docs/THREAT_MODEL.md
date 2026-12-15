@@ -19,6 +19,8 @@ Who the system protects against, what it trusts, and what it does not try to do.
 
 5. **Authenticity of documents.** A client decrypts only payloads signed with the broadcaster's Ed25519 key (D8), and the signature covers the header, `c_key`, `c_sig` and the encrypted Syntax, so every document a recipient opens comes from the broadcaster, unaltered. The signature was introduced against key extraction (guarantee 4); authenticity is its second effect.
 
+6. **Every recipient can open every document.** K is recovered by rounding slots that carry the user's watermark noise; its bytes are stored 8 units apart at production (D3), so a misread needs noise of 80σ_w: about 3·10⁻¹²⁶ per key and user, and a margin between 50σ_w and 100σ_w at any other calibration of the watermark size. Before payload version 3 (bytes one unit apart) a given user could be unable to open a given document with probability 8·10⁻¹¹ (deterministically, until re-encrypted).
+
 ## What a leaker can do (in scope)
 
 - Perturb their copy: round coordinates (to any number of decimals or a grid), add noise, strip its metadata, re-save the PDF (a plain re-save keeps the content streams and is traced; re-distilling through another PDF tool is not traced today, guarantee 2).

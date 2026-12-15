@@ -12,11 +12,11 @@ References in the tables are to `docs/DECISIONS.md` (A1, C7, …), `docs/THREAT_
 |---|---|---|---|---|
 | C++ engine tests | `engine/tests/test_*.cpp` | CTest | the scheme, tracing, serialization and configuration, white-box where useful | 6 executables, 146 checks |
 | Python engine tests | `engine/python/tests/` | pytest | the `ldw_engine` bindings: objects, bytes, parameter checks, errors; a large threshold calibration | 2 files, 24 functions, 55 collected tests |
-| Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, the statistics helpers, and the maintenance scripts | 14 files, 273 functions, 398 collected tests |
+| Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, the statistics helpers, and the maintenance scripts | 14 files, 277 functions, 407 collected tests |
 | Corpus checks | `middleware/tests/test_corpus.py` with `corpus/` | pytest | nine real PDFs pinned by `corpus/manifest.json` and run through the whole pipeline | part of the middleware tests (47 collected tests) |
 | Wild corpus | `corpus/wild/run.py` with a fetched sample | `standard` by hand; `small` weekly in CI (`wild.yml`) | the Signal traversal on a producer-stratified sample of web PDFs (SafeDocs), and a survey of what they contain | 200 (`small`) or 2,000 (`standard`) files |
 
-In total: 146 C++ checks and 297 Python test functions (453 collected tests once parametrized: 438 in the fast tier, 15 in the slow one).
+In total: 146 C++ checks and 301 Python test functions (462 collected tests once parametrized: 447 in the fast tier, 15 in the slow one).
 
 The rules behind the layout are DECISIONS.md F6 (module tests: one executable or file per module, shared helpers in one place, no monolith), F7 (the corpus), F8 (tiers), F9 (statistical bounds), F10 (coverage), F11 (CI) and F12 (development logs: the reasoning behind many of the bounds below is in `docs/dev-logs/`).
 
@@ -415,9 +415,9 @@ The Signal/Syntax split (`ldw.signal`, C1–C10, C14, D5): which values are Sign
 | `test_shapes_size` | `PIC.pdf`'s `shape.json` is under 100 KB | exact | fast | D18 |
 | `test_shapes_use_the_read_only_walk` | on 12 pages of 1,500 path operators each, `signal.shapes`' Python memory peak (tracemalloc) stays below a quarter of the full walk's (`signal_values`): the read-only walk releases each stream | exact | fast | D18 |
 
-### `test_payload.py` (fast, 14 functions, 30 collected)
+### `test_payload.py` (fast, 18 functions, 39 collected)
 
-The payload file and its authentication (D1, D2, D8): conftest's store and the standard document's payload.
+The payload file, its authentication and K's encoding (D1, D2, D3, D8): conftest's store and the standard document's payload.
 
 | Test | What it checks | Kind | Tier | Protects |
 |---|---|---|---|---|
@@ -429,11 +429,15 @@ The payload file and its authentication (D1, D2, D8): conftest's store and the s
 | `test_a_nonce_of_the_wrong_size_is_named` (0, 11, 13 bytes) | the parser names the nonce length | error path | fast | D1 (fix in c031353) |
 | `test_a_signature_of_the_wrong_size_is_named` (0, 63, 65 bytes) | the parser names the signature length | error path | fast | D8 (fix in c031353) |
 | `test_a_wrong_syntax_key_fails_authentication` | a random K fails AES-GCM | error path | fast | D2 |
-| `test_payload_layout` | magic, version 2, engine config, doc id, five length-prefixed sections (nonce 12, signature 64 bytes), the associated-data and signed-bytes boundaries, and the blob types of c_key and c_sig | exact | fast | D1, D4, D8 |
-| `test_other_magics_and_versions_are_rejected` | another magic and version 3 | error path | fast | D1 |
+| `test_payload_layout` | magic, version 3, engine config, doc id, five length-prefixed sections (nonce 12, signature 64 bytes), the associated-data and signed-bytes boundaries, and the blob types of c_key and c_sig | exact | fast | D1, D4, D8 |
+| `test_other_magics_and_versions_are_rejected` | another magic and version 4 | error path | fast | D1 |
 | `test_the_signature_covers_every_byte` (header, c_key, c_sig, nonce, c_syn, signature) | `verify` passes, and fails after one flipped bit in that section | error path | fast | D8 |
 | `test_gcm_binds_the_header_and_ciphertexts` (config, doc_id, c_key, c_sig, nonce) | tampering with any field before C_syn fails AES-GCM on its own | error path | fast | D1 |
 | `test_syntax_container_and_fresh_keys` | C_syn is u32 length, manifest, Syntax PDF; a new encryption draws a new K, nonce and doc id; the doc id appears once in clear | exact | fast | D2, D5 |
+| `test_key_spacing_fits_and_keeps_its_margin` (σ_w = 0.02, 0.03, 0.04, 0.05, 0.1, 0.2) | with production's no-wrap bound scaled to σ_w, the spacing is a power of two, every stored byte value fits the bound, and s/2 is at least 49σ_w (s = 8 at 0.05) | exact | fast | D3 |
+| `test_key_spacing_of_the_engines` | production's engine gets s = 8; the test ring's spacing satisfies 128·s ≤ bound < 256·s | exact | fast | D3 |
+| `test_decode_key_rounds_to_the_nearest_spaced_value` | rounded slots off by up to ±3 (< s/2) decode to K; a slot outside the byte range or a short key is refused; version 2 decodes the bytes themselves | exact, error path | fast | D3 |
+| `test_version_2_payloads_still_open` | a version-2 payload (K unspaced, re-sealed and re-signed) parses as version 2 and decrypts to the same copy as the version-3 payload with the same c_sig | exact, end-to-end | fast | D3 |
 | `test_the_payload_carries_nothing_in_clear` | neither the Syntax, the manifest nor any document text appears in the payload's bytes (patterns of 8+ bytes: chance hit ~2·10⁻¹⁴) | exact | fast | TM 1 |
 
 ### `test_credential.py` (fast, 3 functions)

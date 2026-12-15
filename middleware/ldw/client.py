@@ -6,7 +6,7 @@ from ldw_engine import Engine
 
 from . import shaping, signal
 from .credential import Credential
-from .payload import KEY_BYTES, Payload, open_syntax
+from .payload import Payload, decode_key, open_syntax
 
 
 def decrypt_document(payload: Payload, credential: bytes) -> bytes:
@@ -30,10 +30,10 @@ def decrypt_document(payload: Payload, credential: bytes) -> bytes:
         ) from e
 
     c_key = engine.load_ciphertext(payload.c_key)
-    slots = engine.decrypt_key(user_key, c_key)[:KEY_BYTES]
-    if any(not 0 <= b <= 255 for b in slots):
-        raise ValueError("key decryption failed: wrong user key or corrupted payload")
-    key = bytes(slots)
+    # K's slots are spaced so that no user's noise misrounds them (D3)
+    key = decode_key(
+        engine.decrypt_key(user_key, c_key), payload.version, engine.max_abs_value
+    )
 
     manifest_json, syntax_pdf = open_syntax(key, payload)
     manifest = signal.load_manifest(manifest_json)
