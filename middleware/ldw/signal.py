@@ -170,6 +170,11 @@ def _inherited(page: pikepdf.Object, key: str):
     return None
 
 
+# The operators the walk reads (q Q BT ET cm Tm Td TD Do); a read-only walk
+# keeps only these
+_WALK_OPERATORS = frozenset(("q", "Q", "BT", "ET", "cm", "Tm", "Td", "TD", "Do"))
+
+
 def _walk(pdf: pikepdf.Pdf, keep: bool = True) -> tuple[list[_Stream], list[_Slot]]:
     """Parse every page and Form XObject stream and locate the Signal.
 
@@ -178,8 +183,12 @@ def _walk(pdf: pikepdf.Pdf, keep: bool = True) -> tuple[list[_Stream], list[_Slo
     slots (with their operator and value) are kept, so memory is bounded by
     the largest single content stream instead of the whole document (a
     re-distilled leak with text turned into outlines can hold millions of
-    path operators). Its streams carry instructions = None; the slots,
-    their order and values are the same as with keep=True."""
+    path operators). Each stream is reduced to the walk's own operators
+    before any nested Form is visited, so nesting does not keep every
+    ancestor's parsed stream alive (traversal audit, 2026-12-15: 40 nested
+    Forms of 40,000 path operators took 771 MB). Its streams carry
+    instructions = None; the slots, their order and values are the same as
+    with keep=True."""
     streams: list[_Stream] = []
     slots: list[_Slot] = []
     visited: set = set()
@@ -193,8 +202,11 @@ def _walk(pdf: pikepdf.Pdf, keep: bool = True) -> tuple[list[_Stream], list[_Slo
         slots.append(_Slot(stream, instruction, operand, k, prev, op, value))
         return len(slots) - 1
 
-    def visit(owner, is_page, parsed, ctm, resources, page):
+    def visit(owner, is_page, source, ctm, resources, page):
+        # source (a page or a Form XObject) is parsed here, not by the caller,
+        # so that no caller frame holds the parsed stream during the recursion
         index = len(streams)
+        parsed = pikepdf.parse_content_stream(source)
         if keep:
             instructions = []
             for item in parsed:
@@ -203,24 +215,26 @@ def _walk(pdf: pikepdf.Pdf, keep: bool = True) -> tuple[list[_Stream], list[_Slo
                 else:
                     instructions.append([list(item.operands), item.operator])
             streams.append(_Stream(owner, is_page, instructions, page))
-            items = instructions
+            items = [
+                (i, item[0], str(item[1]))
+                for i, item in enumerate(instructions)
+                if isinstance(item, list)
+            ]
         else:
             streams.append(_Stream(owner, is_page, None, page))
-            items = parsed
+            # only the walk's operators, with their instruction index
+            items = [
+                (i, item.operands, str(item.operator))
+                for i, item in enumerate(parsed)
+                if not isinstance(item, pikepdf.ContentStreamInlineImage)
+                and str(item.operator) in _WALK_OPERATORS
+            ]
+        del parsed  # released before any nested Form is visited
 
         stack = []
         tlm = _IDENTITY  # linear part of the text line matrix
         chain = [None, None]  # last slot of the current x / y line chain
-        for i, item in enumerate(items):
-            if keep:
-                if not isinstance(item, list):
-                    continue
-                operands, operator = item
-            else:
-                if isinstance(item, pikepdf.ContentStreamInlineImage):
-                    continue
-                operands, operator = item.operands, item.operator
-            op = str(operator)
+        for i, operands, op in items:
             if op in ("q", "Q", "BT", "ET", "cm", "Tm"):
                 chain = [None, None]
             if op == "q":
@@ -270,7 +284,7 @@ def _walk(pdf: pikepdf.Pdf, keep: bool = True) -> tuple[list[_Stream], list[_Slo
                 visit(
                     xobj,
                     False,
-                    pikepdf.parse_content_stream(xobj),
+                    xobj,
                     inner,
                     xobj.get("/Resources", resources),
                     page,
@@ -281,7 +295,7 @@ def _walk(pdf: pikepdf.Pdf, keep: bool = True) -> tuple[list[_Stream], list[_Slo
         visit(
             page.obj,
             True,
-            pikepdf.parse_content_stream(page),
+            page,
             (unit, 0.0, 0.0, unit),
             _inherited(page.obj, "/Resources"),
             number,
