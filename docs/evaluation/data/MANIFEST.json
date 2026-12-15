@@ -153,6 +153,13 @@
    "result_written": "2026-11-20",
    "frozen_at_commit": "ca7f53b",
    "note": "A22 rerun of 2026-11-20: the two leak instances of 2026-10-07 again (identical) plus m = 2n..8n and the shaped floor 5e-8 pt; image pinned by digest; script edit uncommitted at freezing"
+  },
+  "x17-pipeline-2026-12-15": {
+   "bytes": 692142,
+   "sha256": "912c2dbae080e7e35fd6866b7a9084b3b889408237e08c00d9a673148ab53d04",
+   "result_written": "2026-12-15",
+   "frozen_at_commit": "6237e11",
+   "note": "X17 through the merged pipeline (D16 + D18 with the second round, beta = 0.1), run finished 2026-12-15, before E4; bundle of build/evaluation/x17-pipeline/results.jsonl and summary.md; frozen the same day (the commit is the one checked out then, not necessarily the run's)"
   }
  }
 }
