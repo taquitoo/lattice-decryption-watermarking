@@ -47,6 +47,7 @@ Notation used below: k = ⌈log_b q⌉ is the number of gadget digits (the paper
 | 30 | §7.1, the three reasons for N = 2^15 | Error | security needs only N ≥ 4,096; a larger N does not smooth the slot watermark; N buys packing and the collusion ceiling |
 | 31 | §6.3 (new) | Gap | a coalition of ℓ + 1 recipients recovers e₁ from their keys and the ciphertext, hence the clean plaintext: averaging is not the strongest coalition |
 | 32 | §6.3, Eq 10 | Gap | the collusion bound holds for plain averaging only; averaging plus noise no larger than the watermark caps coalitions at about √M/(zρ) |
+| 33 | §7.2, Eq 12 | Clarify | σ_w is the noise of each written coordinate; a reader sees neighbouring lines move ≈ √2 σ_w relative to each other, with extremes near 6σ_w, and absolute shifts that stack nested translations |
 
 ---
 
@@ -676,3 +677,28 @@ against any of them.
 **Measured (EVALUATION.md X3b):** half the members caught at c ≈ 19 (ρ = 0.5) and ≈ 10 (ρ = 1) for M = 4,096, ≈ 40 and ≈ 20 for M = 16,384, as predicted, against ≈ 96 and ≈ 366 for plain averaging.
 
 **Evidence:** EVALUATION.md X3b (`docs/evaluation/data/X3b.json.gz`); Ergün, Kilian, Kumar, "A note on the limits of collusion-resistant watermarks", Eurocrypt 1999.
+
+## 33. §7.2, Eq 12: what a reader sees of σ_w [Clarify]
+
+**Paper:** "we bound the physical watermark noise such that 99.7% of the spatial shifts do not exceed a maximum tolerance of 0.15 points" (σ_w = 0.05, Eq 12).
+
+σ_w is the noise added to each *written coordinate* (each `cm`, `Tm` and `Td` translation; text lines as absolute positions, C8). What lands on the page is different in two ways:
+
+- **Absolute positions stack:** a word's position is the sum of its block's `cm`, its `Tm`, its line's position and the placement of any Form it is drawn in, each with its own noise. Measured on the corpus (2026-12-15, word origins of copies with N(0, 0.05²) on every value): 0.045–0.115 pt RMS, up to 0.31 pt.
+- **What a reader compares is relative:** a shared outer offset moves a whole block together and leaves its margins straight. The step between consecutive line starts that share a left edge, and the change of a line gap, measure 0.063–0.083 pt RMS: the difference of two independent noises, √2 σ_w ≈ 0.071 (C8 predicted it for gaps). On a re-distilled file whose lines all hang from one offset, the absolute shift is 0.10 pt RMS and the margin step 0.004.
+- **Extremes:** a slot's watermark is Gaussian given e₁ with a χ²-mixture variance (item 11), so "99.7% within 3σ" does not hold: 99.5% of single values lie within 0.15 pt, and the largest margin step on a page reaches about 6σ_w (0.29 pt).
+
+**Add after Eq 12:**
+
+```latex
+Here $\sigma_w$ is the noise of each written coordinate. A reader does not
+see absolute positions but neighbouring elements against each other: two
+consecutive line starts, or two line gaps, differ by noise of standard
+deviation $\sqrt{2}\,\sigma_w$, and the largest such step on a page is
+several times larger because the slot variance is itself random.
+Translations shared by a whole block move it as a unit and leave its
+alignment intact. Whether these displacements are visible is an empirical
+question, measured on rendered pages in Section~8.
+```
+
+**Evidence:** `build/audits/signal-traversal/REPORT.md` finding 2 (absolute shifts), the relative measures of 2026-12-15 (corpus, five seeds each), and the visibility study X20 (in progress).
