@@ -183,9 +183,9 @@ def test_cli_init_at_production(tmp_path):
 
 
 def test_cli_encrypt_decrypt_and_trace_options(tmp_path, capsys):
-    """encrypt prints the document id and takes --dither; decrypt refuses a
-    tampered payload with `ldw: error:`; trace takes --doc-id and fails
-    cleanly when nothing matches; there is no --c-max (A15)."""
+    """encrypt prints the document id; decrypt refuses a tampered payload
+    with `ldw: error:`; trace takes --doc-id and fails cleanly when nothing
+    matches; there is no --c-max (A15)."""
     source = tmp_path / "doc.pdf"
     source.write_bytes(text_document(pages=2))
     store = str(tmp_path / "store")
@@ -195,12 +195,9 @@ def test_cli_encrypt_decrypt_and_trace_options(tmp_path, capsys):
     assert main(["add-user", store, "ben"]) == 0
     payload = tmp_path / "doc.ldw"
     capsys.readouterr()
-    assert (
-        main(["encrypt", store, str(source), "-o", str(payload), "--dither", "1"]) == 0
-    )
+    assert main(["encrypt", store, str(source), "-o", str(payload)]) == 0
     (doc_id,) = Store(store).documents()
     assert f"Document {doc_id}" in capsys.readouterr().out
-    assert Store(store).documents()[doc_id]["dither"] == 1.0
 
     tampered = tmp_path / "tampered.ldw"
     blob = bytearray(payload.read_bytes())
@@ -327,20 +324,6 @@ def test_cli_shaping(tmp_path, capsys):
             ]
         )
     assert "not allowed with" in capsys.readouterr().err
-
-
-def test_cli_warns_on_shaping_with_the_dither(tmp_path, capsys):
-    source = tmp_path / "doc.pdf"
-    source.write_bytes(text_document(pages=2))
-    store = str(tmp_path / "store")
-    assert main(["init", store, "--n", "2048"]) == 0
-    assert main(["add-user", store, "ann"]) == 0
-    out = str(tmp_path / "doc.ldw")
-    args = ["encrypt", store, str(source), "-o", out, "--shape", "--dither", "1"]
-    assert main(args) == 0
-    assert "ldw: warning: shaping and the dither together are not advised" in (
-        capsys.readouterr().err
-    )
 
 
 def test_cli_trace_identification(tmp_path, capsys, monkeypatch):

@@ -272,13 +272,13 @@ def test_documents_are_stored_as_specified(tmp_path):
     d = s.path / "documents" / doc_id
     _, manifest, values = signal.split(pdf)
     record, original, stored_manifest = s.document(doc_id)
-    assert original == values and stored_manifest == manifest  # dither 0: exact
+    assert original == values and stored_manifest == manifest
     assert record.length == len(values)
     raw = (d / "original.bin").read_bytes()
     assert raw == struct.pack(f"<{len(values)}d", *values)
     meta = json.loads((d / "meta.json").read_text())
     assert meta["name"] == "doc.pdf" and meta["count"] == len(values)
-    assert meta["dither"] == 0
+    assert "dither" not in meta  # removed with C9's grid dither
     assert meta["fingerprint"] == {
         "format": signal.FINGERPRINT_FORMAT,
         "shape": signal.fingerprint(pdf),

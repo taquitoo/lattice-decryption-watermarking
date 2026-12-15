@@ -9,7 +9,7 @@ quantify. This script renders copies with a seeded Gaussian displacement of
 growing RMS (no keys: split, add noise, inject, exactly as the client writes)
 next to the original, for the user to judge, in two forms:
 
-- "independent": every value moves on its own (shaping, the dither);
+- "independent": every value moves on its own (shaping);
 - "aligned": values the original aligns exactly (same axis and position)
   move together, one offset per group (the structure-preserving variant).
 

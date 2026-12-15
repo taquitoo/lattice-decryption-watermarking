@@ -2,7 +2,7 @@
 
 What each test of the project checks, suite by suite and file by file. It describes the tests as they are in the code; where this file and a test disagree, the test is right and this file is out of date (see "Keeping this file current").
 
-References in the tables are to `docs/DECISIONS.md` (A1, C7, …), `docs/THREAT_MODEL.md` (TM: guarantees 1–4 and the trust assumptions), `docs/PAPER_CORRECTIONS.md` (PC) and `docs/EVALUATION.md` (X1, …).
+References in the tables are to `docs/DECISIONS.md` (A1, C7, …), `docs/THREAT_MODEL.md` (TM: guarantees 1–5 and the trust assumptions), `docs/PAPER_CORRECTIONS.md` (PC) and `docs/EVALUATION.md` (X1, …).
 
 ## Overview
 
@@ -10,13 +10,13 @@ References in the tables are to `docs/DECISIONS.md` (A1, C7, …), `docs/THREAT_
 
 | Suite | Where | Runner | What it covers | Size |
 |---|---|---|---|---|
-| C++ engine tests | `engine/tests/test_*.cpp` | CTest | the scheme, tracing, serialization and configuration, white-box where useful | 6 executables, 141 checks |
+| C++ engine tests | `engine/tests/test_*.cpp` | CTest | the scheme, tracing, serialization and configuration, white-box where useful | 6 executables, 146 checks |
 | Python engine tests | `engine/python/tests/` | pytest | the `ldw_engine` bindings: objects, bytes, parameter checks, errors; a large threshold calibration | 2 files, 24 functions, 55 collected tests |
-| Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, the statistics helpers, and the maintenance scripts | 14 files, 279 functions, 404 collected tests |
-| Corpus checks | `middleware/tests/test_corpus.py` with `corpus/` | pytest | nine real PDFs pinned by `corpus/manifest.json` and run through the whole pipeline | part of the middleware tests (38 collected tests) |
+| Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, the statistics helpers, and the maintenance scripts | 14 files, 273 functions, 398 collected tests |
+| Corpus checks | `middleware/tests/test_corpus.py` with `corpus/` | pytest | nine real PDFs pinned by `corpus/manifest.json` and run through the whole pipeline | part of the middleware tests (47 collected tests) |
 | Wild corpus | `corpus/wild/run.py` with a fetched sample | `standard` by hand; `small` weekly in CI (`wild.yml`) | the Signal traversal on a producer-stratified sample of web PDFs (SafeDocs), and a survey of what they contain | 200 (`small`) or 2,000 (`standard`) files |
 
-In total: 141 C++ checks and 303 Python test functions (459 collected tests once parametrized: 444 in the fast tier, 15 in the slow one).
+In total: 146 C++ checks and 297 Python test functions (453 collected tests once parametrized: 438 in the fast tier, 15 in the slow one).
 
 The rules behind the layout are DECISIONS.md F6 (module tests: one executable or file per module, shared helpers in one place, no monolith), F7 (the corpus), F8 (tiers), F9 (statistical bounds), F10 (coverage), F11 (CI) and F12 (development logs: the reasoning behind many of the bounds below is in `docs/dev-logs/`).
 
@@ -110,7 +110,7 @@ Configuration validation and `CalibrateScale`. Each rejection builds an engine f
 | the watermark scales exactly as 1/Delta | the same keys and record decoded by an engine with 2Δ give exactly half the expected watermark | exact | A10 |
 | CalibrateScale rejects a target sigma that is not positive | targets 0 and −0.05 are rejected | error path | |
 
-### `test_scheme` (fast, 29 checks)
+### `test_scheme` (fast, 30 checks)
 
 Encryption and decryption (§4, Eqs 1–5). One engine at `SmallConfig()`, two users, layout coordinates uniform in [0, 842] pt.
 
@@ -118,6 +118,8 @@ Encryption and decryption (§4, Eqs 1–5). One engine at `SmallConfig()`, two u
 |---|---|---|---|
 | **Key path (DecryptKey, Eq 4)** | | | |
 | user 1 / user 2 recovers K exactly (padding slots round to 0) | one check per user: all 1,024 slots of a 32-byte key ciphertext round to the key bytes and the padding to 0 (P(any misround) = 5·10⁻⁹) | statistical | A9, D3 |
+| **Key path near MaxAbsValue (Encode's 2^53 ceiling)** | | | |
+| integers up to ±floor(MaxAbsValue) round-trip exactly | ±79,401, ±79,400, half and a third of it, 1 and 0 come back exactly from `DecryptKey`, although `Encode`'s double loses the low bits of coefficients above 2^53 (Fable review 1, finding 4) | statistical | A12 |
 | **Signal path (DecryptSignal, Eq 5)** | | | |
 | master-key decryption matches the coordinates | decrypting with s alone leaves only e_sys/Δ (< 10⁻⁴ pt) | exact | A7, A8 |
 | watermark is non-zero | a user's decryption differs from the coordinates | exact | |
@@ -153,7 +155,7 @@ Encryption and decryption (§4, Eqs 1–5). One engine at `SmallConfig()`, two u
 | DecryptSignal and ExpectedWatermark return exactly length values | for each of those lengths | exact | |
 | a whole signal's results are the blocks' results concatenated and truncated | the whole-signal overloads equal the per-block calls | exact | |
 
-### `test_tracing` (fast, 30 checks)
+### `test_tracing` (fast, 32 checks)
 
 Tracing (§6, A14, A15). Six users, user 2 the leaker; a one-block signal and a 2,348-value (three-block) signal. The brute-force section builds its own N = 256 engine.
 
@@ -269,9 +271,9 @@ Production parameters (§7): one engine with the defaults (N = 2^15), one user, 
 | MaxAbsValue = q/2/Delta - 1 = ... pt | exactly, between 1266 and 1268 | exact | A12 |
 | OffsetSigma = SPECTRAL_BOUND(N, 6, 2^10) = ... | between 2.7e7 and 2.75e7 | exact | A15 |
 
-### `test_statistics` (slow, 9 checks)
+### `test_statistics` (slow, 11 checks)
 
-Statistics at production parameters (about 25 s): 24 users, 30 records of 16,384 random layout values, the leaker rotating through the users.
+Statistics at production parameters (about 25 s): 24 users, 30 records of 16,384 random layout values, the leaker rotating through the users. The per-slot offset check runs at N = 2,048 with 400 users (about 20 s more).
 
 | Check | What it checks | Kind | Protects |
 |---|---|---|---|
@@ -284,6 +286,8 @@ Statistics at production parameters (about 25 s): 24 users, 30 records of 16,384
 | the slot kurtosis is 3(1 + 1/l) | mean per-record kurtosis | statistical | PC 11 |
 | AccusationThreshold matches the per-trace threshold at production | mean ratio over 30 one-block records | statistical | A15 |
 | CalibrateScale at production reproduces the default Delta | within 1% plus one calibration's spread | statistical | A10 |
+| components 0 and 1 follow the trapdoor slot by slot with slope 1 | at N = 2,048 with 400 users, each slot's offset variance in components 0 and 1 regressed on the trapdoor's slot energy c²Σ\|σ_k(e_j)\|²/s² (and r): slope 1 within z·se (OpenFHE 1.5.1's known per-slot deviation; fails if an upgrade or the sampler patch changes it) | statistical | A15, TM trust |
+| components 2 and 3 do not follow the trapdoor (slope 0) | the same regression on components 2 and 3: slope 0 within z·se | statistical | A15 |
 
 ---
 
@@ -331,7 +335,7 @@ Calibration of the accusation threshold over about 10⁴ innocent scores (G3, A1
 
 ## Middleware tests (`middleware/tests/`)
 
-### `test_signal.py` (fast, 72 functions, 109 collected)
+### `test_signal.py` (fast, 73 functions, 110 collected)
 
 The Signal/Syntax split (`ldw.signal`, C1–C10, C14, D5): which values are Signal, their units, chains, offsets, written precision, the baseline zeros, the fingerprint, the public read/rewrite API and the file-level properties a copy keeps (C11). Synthetic PDFs from `make_pdf`/`text_document`/`glyph_document`, and from `raw_pdf` for the file-level tests; no store. `assert_round_trip` checks that the Syntax has zeros, and that injecting the original Signal restores every word position (10⁻⁴ pt) and the extracted values.
 
@@ -380,6 +384,7 @@ The Signal/Syntax split (`ldw.signal`, C1–C10, C14, D5): which values are Sign
 | `test_units_of_non_uniform_and_degenerate_spaces` | x and y units differ under a non-uniform scale (row norms); a degenerate space leaves its `Td` in the Syntax | exact | fast | C2 |
 | `test_every_chain_reset_operator` | `BT`, `Tm`, `cm`, `q` and `Q` each start a new chain; `chains`, `signal_values` and `read` agree | exact | fast | C8 |
 | `test_coarse_offsets_leave_at_most_half_a_step` | after the offset every value is within ±512 pt | exact | fast | C3 |
+| `test_the_amplitude_cap_keeps_the_key_secrecy_floor` | the finest step of a shaped value's decryption, WRITE_STEP·σ_w/MAX_AMPLITUDE (5·10⁻⁸ pt today), is at least 10·MIN_SAFE_STEP | exact | fast | C7, C13, TM 4 |
 | `test_written_precision_constants_and_sweep` | WRITE_STEP = 10⁻⁶, MIN_SAFE_STEP = 10⁻⁹; for k from 10⁻⁵ to 10⁴ the step is in range; fixed-point text, never an exponent | exact | fast | C7, TM 4 |
 | `test_inject_writes_the_matched_rounding_of_each_value` | each written operand is `format_operand` of the difference from the previous read-back position with `matched_decimals(k, D)` (3, 4 and 5 decimals at k = 1, 2, 24 for classes with 1, 0 and 2), never the raw double; each position within half a step | exact | fast | C7, C8 |
 | `test_signal_values_are_immutable` | `SignalValue` is frozen | exact | fast | C10 |
@@ -464,7 +469,7 @@ The broadcaster's store (D6, D8, D9, D16): conftest's store, or a fresh store pe
 | `test_reopening_keeps_the_master_key_and_caches_loaded_keys` | same master key; the loaded public and master keys are cached objects | exact | fast | D6 |
 | `test_users_are_listed_without_reading_any_key` | listing works with a corrupt and an unreadable (0000) key file | exact | fast | D6 |
 | `test_a_failed_link_leaves_no_file` | a write failing before its hard link leaves neither the file nor a temporary file | error path | fast | D6 |
-| `test_documents_are_stored_as_specified` | `document()` returns record, original (f64 LE in `original.bin`) and manifest; `meta.json` has name, count, dither, fingerprint and creation time; `layout.json` and `render.json` hold the original's fingerprints, returned by `identification()`; `walk_counts()` gives the walk count (M plus the baseline zeros, C14); an existing document id is never overwritten | exact | fast | D5, D6, D16, D17 |
+| `test_documents_are_stored_as_specified` | `document()` returns record, original (f64 LE in `original.bin`) and manifest; `meta.json` has name, count, fingerprint and creation time (no `dither` since C9's code was removed); `layout.json` and `render.json` hold the original's fingerprints, returned by `identification()`; `walk_counts()` gives the walk count (M plus the baseline zeros, C14); an existing document id is never overwritten | exact | fast | D5, D6, D16, D17 |
 | `test_documents_without_the_newer_records_are_listed_without_them` | a document without `layout.json`, with an unreadable `render.json` and without a structural fingerprint is left out of `identification()` and `fingerprints()` without an error, and keeps its count | exact | fast | D16 |
 | `test_store_original_matches_document` | `original()` returns `document()`'s original and manifest without the record; an unknown id raises | exact, error path | fast | D16 |
 | `test_concurrent_add_user_processes` | two processes adding the same id: exactly one succeeds and its credential is the stored one | end-to-end | slow | D6 |
@@ -490,24 +495,19 @@ Client decryption (§5.2): conftest's store, payload and the four users' copies,
 | `test_a_copy_keeps_the_originals_baseline_zeros` | on the glyph document (M = 1,096, 928 zeros) every user's copy writes each baseline zero as 0 at its predecessor's position, every Signal value is the original plus the user's expected watermark within half a 0.001 pt step plus `DECODING_ERROR` (1e-6 pt, 40 std of e_sys/Δ), and PyMuPDF finds 21 baselines of 12 glyphs on a page | exact | fast | C14, C7 |
 | `test_payloads_split_before_baseline_zeros_still_decrypt_and_trace` (unshaped, `map9`) | a glyph document encrypted by the pre-C14 split has a format-2 (shaped: 3) manifest of all 2,024 walk values; bob's copy writes the zeros with the watermark (at most a binomial bound of them 0, per alternate half, at `CHECK_FAILURE`/2 each) and accuses only bob on 2,024 coordinates (ε = 10⁻⁷) | statistical, end-to-end | fast | C14, C13, D4 |
 
-### `test_broadcast.py` (fast, 10 functions)
+### `test_broadcast.py` (fast, 5 functions)
 
-The broadcaster (`encrypt_document`): the grid dither (C9), input checks and the untraceable-document warning (D14).
+The broadcaster (`encrypt_document`): input checks, the untraceable-document warning (D14) and the Signal it encrypts (C14).
 
 | Test | What it checks | Kind | Tier | Protects |
 |---|---|---|---|---|
-| `test_dither_survives_rounding_to_the_original_grid` | on a 3,672-value document with dither 1: offsets within ±0.5 pt with std 1/√12; after rounding bob's copy to whole units only bob is accused at ε = 10⁻⁷ (measured margin over 6 std) | statistical, end-to-end | fast | C9, A15, X5 |
-| `test_dither_is_validated` | −0.1 and 11 are rejected | error path | fast | C9 |
 | `test_a_document_without_coordinates_is_rejected` | a PDF with nothing to watermark is refused with its message | error path | fast | A25 |
-| `test_dither_is_off_by_default` | without a dither the stored original is the Signal itself | exact | fast | C9 |
-| `test_dither_offsets_are_fresh_and_not_stored` | two encryptions draw different offsets, and no stored file contains them (binary or text) | exact | fast | C9 |
-| `test_dither_limits` | NaN and infinity are rejected, 10 pt is accepted | error path | fast | C9 |
 | `test_tiny_document_warns_and_still_round_trips` | a two-value document raises `UntraceableDocumentWarning` (estimate 4.1 ≥ 1 at n = 4), and is still encrypted and decrypted with both values | exact | fast | D14, A15 |
 | `test_ordinary_document_does_not_warn` | the standard document (M = 1,224) raises no such warning | exact | fast | D14 |
 | `test_warning_counts_at_least_one_user` | in a store without users the estimate uses n = 1 and says so | exact | fast | D14 |
 | `test_baseline_zeros_are_not_encrypted` | a small glyph document (9 Signal values, 5 zeros, 14 walk values) warns with M = 9; the stored manifest is `split`'s (format 4), the stored original its Signal and the record's length 9 | exact | fast | C14, D14 |
 
-### `test_shaping.py` (fast, 14 functions, 22 collected)
+### `test_shaping.py` (fast, 13 functions, 21 collected)
 
 Perceptual shaping (`shaping.py`, C13): the classifier, the maps, a shaped copy and its trace. Conftest's store (a shaped copy of the standard-sized document for bob is a module fixture).
 
@@ -523,7 +523,6 @@ Perceptual shaping (`shaping.py`, C13): the classifier, the maps, a shaped copy 
 | `test_the_leaker_of_a_shaped_copy_is_accused` | the trace of bob's shaped copy names the shaped map, accuses only bob, whose scores in both domains are 1 within `leaker_score_band`, and keeps every innocent under both thresholds | statistical, end-to-end | fast | C13, A15, E3 |
 | `test_the_leaker_of_an_aligned_shaped_copy_scores_one` | a map9-shaped copy without its last page is aligned; bob is accused with score 1 up to the rounding in both domains, so the aligned trace uses each stored value's κ | statistical, end-to-end | fast | D18, C13 |
 | `test_unshaped_documents_are_unchanged` | without a map the stored manifest is format 4 without shaping and the trace reports none | exact | fast | C13 |
-| `test_shaping_with_the_dither_warns_and_encrypts` | `ShapingWithDitherWarning` with both (the document is still shaped), none with either alone | exact | fast | C13, C9 |
 | `test_the_untraceable_warning_counts_what_a_shaped_document_is_worth` | a 44-value document shaped unevenly is worth 4 values and warns (D14 with M_eff), the same document unshaped does not | exact | fast | C13, D14 |
 | `test_a_bad_map_is_refused_before_anything_is_stored` | an unknown class is refused and no document is added | error path | fast | C13 |
 | `test_a_shaped_document_with_baseline_zeros` | the glyph document with `map9`: format 4 with `shaping`, κ the walk's classes' at `signal_slots` (1,096), carol's copy writes the zeros as 0 and the original plus κ times her watermark within half a step plus κ `DECODING_ERROR`, and only carol is accused (ε = 10⁻⁷, score 1 within `leaker_score_band`) | statistical, end-to-end | fast | C13, C14 |
@@ -644,7 +643,7 @@ Identifying the stored document a leak was made from without its structure (`ldw
 | `test_resolve_document` | the id, the dashed upper-case id, a unique prefix and the stored name resolve; a string that is a prefix of two ids and the name of a third, and a name stored twice, are ambiguous (listed); unknown references fail | exact, error path | fast | D16 |
 | `test_real_redistillers` (pdftocairo, mutool convert) | where the tool is installed (skipped otherwise): the copy loses its structure and both methods rank its document first at ≥ 0.9 | end-to-end | fast | D16, D17 |
 
-### `test_cli.py` (13 functions, 14 collected; 1 slow)
+### `test_cli.py` (12 functions, 13 collected; 1 slow)
 
 The `ldw` command line, end to end (D7), each test with its own store at N = 2048.
 
@@ -656,15 +655,14 @@ The `ldw` command line, end to end (D7), each test with its own store at N = 204
 | `test_python_m_ldw` | `python -m ldw --help` works | exact | fast | D7 |
 | `test_cli_init_recalibrates_a_non_default_ring` | `init --n 2048` calibrates its own scale, within the spread of a second calibration | statistical | fast | A10 |
 | `test_cli_init_at_production` | `init` keeps the production scale; `--calibrate` recalibrates within 1% plus one calibration's spread | statistical | slow | A10 |
-| `test_cli_encrypt_decrypt_and_trace_options` | `encrypt` prints the doc id and stores `--dither`; a tampered payload gives `ldw: error:` without a traceback or output; `trace --doc-id --epsilon` reports the bound; no-match, missing-file, ε outside (0, 1), `--c-max` (usage error) and an invalid user id fail cleanly | end-to-end, error path | fast | D7, D8, A15 |
+| `test_cli_encrypt_decrypt_and_trace_options` | `encrypt` prints the doc id; a tampered payload gives `ldw: error:` without a traceback or output; `trace --doc-id --epsilon` reports the bound; no-match, missing-file, ε outside (0, 1), `--c-max` (usage error) and an invalid user id fail cleanly | end-to-end, error path | fast | D7, D8, A15 |
 | `test_init_warns_about_a_small_ring` | `init --n 2048` exits 0 and warns on stderr, not stdout, that N is below 4096 and for tests only | end-to-end | fast | D15, A22 |
 | `test_encrypt_warns_about_an_untraceable_document` | `encrypt` of a two-value PDF exits 0, writes the payload and prints `ldw: warning:` with the reason on stderr | end-to-end | fast | D14 |
 | `test_cli_shaping` | `encrypt --shape` says the document is shaped with map9, the trace report says so and its first ACCUSED line is the leaker; `--shape-map FILE` stores a custom map; a map file that is not JSON, not an object or out of range exits 1 with its reason; `--shape` with `--shape-map` is a usage error | end-to-end, error path | fast | C13, D7 |
-| `test_cli_warns_on_shaping_with_the_dither` | `encrypt --shape --dither 1` exits 0 and prints the `ldw: warning:` that the pair is not advised | end-to-end | fast | C13, C9 |
 | `test_cli_trace_identification` | a copy is "Identified by its structure", and with the stored fingerprints hidden "Identified by its values (its structure changed)"; by default a re-distilled copy exits 1 with "no stored document matches", "re-distilled" and "--identify layout"; with `--identify layout` it is "Identified by its layout … as <id> (doc.pdf)", score 1.00, "traced on the" few values that line up, "re-distilled", "not implemented yet", no accusation and no "no stored document matches"; `--identify render` says "rendered pages"; `--doc-id` with the name or a prefix says "Named with --doc-id."; a re-distilled copy with `--doc-id` exits 1; a name stored twice exits 1 listing the ids; an unknown `--identify` is a usage error | end-to-end, error path | fast | D16, D17, D7 |
 | `test_cli_traces_a_partial_copy` | a copy without its last page: the report says "Identified by aligning its values (D18)" and "Traced on the values aligned with it … 306 of 408 values" and the leaker is the only ACCUSED line | end-to-end | fast | D18, D7 |
 
-### `test_corpus.py` (8 functions, 38 collected; 4 slow)
+### `test_corpus.py` (9 functions, 47 collected; 5 slow)
 
 The corpus (F7): nine real PDFs in `corpus/`, pinned by `corpus/manifest.json`. Multi-block documents (only `reportlab-integer`) are in the slow tier; `scan` (2 values) is excluded from the round-trip and tracing tests.
 

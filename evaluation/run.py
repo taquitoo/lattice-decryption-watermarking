@@ -60,6 +60,15 @@ FULL = {
         "innocents": 50,
         "records": 2,
     },
+    # Not in the default run (about 10 minutes): run with --only X3b. Noise
+    # RMS in units of sigma_w (0: plain averaging, the control)
+    "X3b": {
+        "Ms": [1024, 4096, 16384],
+        "cs": [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64],
+        "noises": [0, 0.5, 1, 2],
+        "innocents": 50,
+        "records": 3,
+    },
     "X4": {"users": 20},
     "X5": {"users": 20, "amplitudes": [0, 0.25, 0.5, 0.75, 1, 1.5, 2], "records": 3},
     "X6": {"blocks": 80, "per_block": 50, "users": 20},
@@ -98,6 +107,7 @@ QUICK = {
     "X1": {"Ms": [64, 1024], "innocents": 5, "records": 1},
     "X2": {"deltas": [0.1, 2], "innocents": 5, "records": 1},
     "X3": {"Ms": [1024], "cs": [1, 2, 4], "innocents": 5, "records": 1},
+    "X3b": {"Ms": [1024], "cs": [1, 4], "noises": [1], "innocents": 5, "records": 1},
     "X4": {"users": 4},
     "X5": {"users": 4, "amplitudes": [0, 1], "records": 1},
     "X6": {"blocks": 8, "per_block": 50, "users": 4},
@@ -136,7 +146,9 @@ QUICK = {
         "threads": [None],
     },
 }
-DEFAULT = [x for x in FULL if x not in ("X7", "X8", "X10", "X11", "X12", "X13", "X16")]
+DEFAULT = [
+    x for x in FULL if x not in ("X3b", "X7", "X8", "X10", "X11", "X12", "X13", "X16")
+]
 QUICK_DEFAULT = [x for x in FULL if x not in ("X7", "X12")]
 
 
@@ -160,6 +172,8 @@ def main() -> None:
         save("X2" + suffix, experiments.quantization(pop, data, **sizes["X2"]))
     if "X3" in args.only:
         save("X3" + suffix, experiments.collusion(pop, **sizes["X3"]))
+    if "X3b" in args.only:
+        save("X3b" + suffix, experiments.collusion_noise(pop, **sizes["X3b"]))
     if "X4" in args.only:
         store = RESULTS / ("X4-store" + suffix)
         shutil.rmtree(store, ignore_errors=True)

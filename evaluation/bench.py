@@ -3,7 +3,7 @@
 One yardstick for every defence against an informed leaker: the same
 documents, the same attacks (rounding back to a grid, as X5, and X11's blind
 regularity snapping) and the same metrics, for copies produced by any
-`snapping.Encoding` (the current pipeline, a dither mode, perceptual shaping,
+`snapping.Encoding` (the current pipeline, perceptual shaping,
 a structure-preserving variant, ...). Displacements are reported in units of
 the visibility budget B0 = Eq 12 (99.7% of the shifts within 0.15 pt, so an
 RMS of 0.05 pt): `rms_b0` = RMS / 0.05 and `q997_b0` = 99.7% quantile / 0.15.

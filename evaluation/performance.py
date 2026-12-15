@@ -19,6 +19,13 @@ under WSL2 are noisy: the result records the machine, and each figure is a
 median with its 10% and 90% quantiles.
 
     uv run python evaluation/run.py --only X16     # about 10 minutes
+
+Another ring, for the size-against-collusion trade-off (Fable review 2,
+§1.3): `--ring N` runs the same measurements at ring dimension N with the
+Delta `calibrate_scale` gives it (sigma_w = 0.05 pt), and saves
+`build/evaluation/X16-N<N>.json`. Production parameters are unchanged.
+
+    uv run python evaluation/performance.py --ring 8192   # about 5 minutes
 """
 
 from __future__ import annotations
@@ -64,11 +71,21 @@ def _time(fn, repeats: int) -> dict:
     return _summary(samples)
 
 
-def engine_operations(repeats: int) -> dict:
+def ring_config(N: int | None) -> dict:
+    """Engine parameters for ring dimension N (None: the defaults), with the
+    calibrated Delta (A10)."""
+    if N is None:
+        return {}
+    from ldw_engine import Engine
+
+    return {"N": N, "scale": Engine.calibrate_scale(N=N)}
+
+
+def engine_operations(repeats: int, config: dict | None = None) -> dict:
     """Every engine operation on one full block, in this process."""
     from ldw_engine import Engine
 
-    engine = Engine()
+    engine = Engine(**(config or {}))
     slots = engine.slot_count
     values = [((i * 7919) % 1200) - 600.0 for i in range(slots)]
     key_bytes = [float(i % 256) for i in range(32)]
@@ -111,13 +128,13 @@ def engine_operations(repeats: int) -> dict:
     return {"times": times, "sizes": sizes}
 
 
-def _engine_child(repeats: int, threads: int | None) -> dict:
+def _engine_child(repeats: int, threads: int | None, config: dict) -> dict:
     env = dict(os.environ)
     env.pop("OMP_NUM_THREADS", None)
     if threads is not None:
         env["OMP_NUM_THREADS"] = str(threads)
     out = subprocess.run(
-        [sys.executable, __file__, "--engine-child", str(repeats)],
+        [sys.executable, __file__, "--engine-child", str(repeats), json.dumps(config)],
         env=env,
         capture_output=True,
         text=True,
@@ -132,13 +149,15 @@ def _document_pdf(name: str) -> bytes:
     return corpus_pdf(name)
 
 
-def document_pipeline(store_path, names: list[str], users: int, repeats: int) -> dict:
+def document_pipeline(
+    store_path, names: list[str], users: int, repeats: int, config: dict | None = None
+) -> dict:
     """The `ldw` pipeline on each document, with the no-lattice baselines."""
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     from ldw import Store, decrypt_document, encrypt_document, signal, trace_document
 
     shutil.rmtree(store_path, ignore_errors=True)
-    store = Store.create(store_path, {})
+    store = Store.create(store_path, config or {})
     for i in range(users):
         store.add_user(f"user{i:03d}")
     credential = store.credential("user000")
@@ -184,13 +203,15 @@ def performance(
     users: int,
     documents: list[str],
     threads: list[int | None],
+    ring: int | None = None,
 ) -> dict:
     start = time.time()
+    config = ring_config(ring)
     engine = {}
     sizes = None
     for t in threads:
         label = "default" if t is None else str(t)
-        child = _engine_child(repeats, t)
+        child = _engine_child(repeats, t, config)
         engine[label] = child["times"]
         sizes = child["sizes"]
         log(f"X16 engine operations, OMP threads = {label}")
@@ -201,7 +222,8 @@ def performance(
     return {
         "engine": engine,
         "sizes": sizes,
-        "documents": document_pipeline(store_path, documents, users, repeats),
+        "config": config,
+        "documents": document_pipeline(store_path, documents, users, repeats, config),
         "users": users,
         "machine": {
             "cpus": os.cpu_count(),
@@ -213,7 +235,14 @@ def performance(
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--engine-child":
-        print(json.dumps(engine_operations(int(sys.argv[2]))))
+    if len(sys.argv) == 4 and sys.argv[1] == "--engine-child":
+        print(json.dumps(engine_operations(int(sys.argv[2]), json.loads(sys.argv[3]))))
+    elif len(sys.argv) == 3 and sys.argv[1] == "--ring":
+        from common import RESULTS, save
+        from run import FULL
+
+        ring = int(sys.argv[2])
+        store = RESULTS / f"X16-N{ring}-store"
+        save(f"X16-N{ring}", performance(store, **FULL["X16"], ring=ring))
     else:
         sys.exit("run it through evaluation/run.py --only X16")

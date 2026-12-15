@@ -46,6 +46,37 @@ int main() {
                      " recovers K exactly (padding slots round to 0)");
   }
 
+  // Encode's precision ceiling (Fable review 1, finding 4): Encode rounds
+  // z * Delta with llround of a double, which keeps 53 bits, so above
+  // 2^53 / Delta (about 5,000 pt here, 79 pt at production) a coefficient
+  // loses its low bits: at most q/2^54 ~ 8 units per coefficient, under
+  // 1e-9 pt per value (8 sqrt(N) / Delta). Integers
+  // at the edge of the no-wrap range must still round-trip exactly through
+  // DecryptKey. Misrounding: SlotTail(0.5, 0.05) = 2.5e-12 per slot, as in
+  // the key path above, over 1,024 slots (F9).
+  std::cout << "[+] Key path near MaxAbsValue (Encode's 2^53 ceiling)"
+            << std::endl;
+  {
+    int64_t edge = static_cast<int64_t>(std::floor(engine.MaxAbsValue()));
+    std::vector<double> large = {double(edge),
+                                 double(-edge),
+                                 double(edge - 1),
+                                 double(-(edge - 1)),
+                                 double(edge / 2),
+                                 double(-(edge / 3)),
+                                 1.0,
+                                 0.0};
+    ldw::Ciphertext largeCt = engine.Encrypt(pk, large).first;
+    std::vector<int64_t> back = engine.DecryptKey(user, largeCt);
+    bool exact = back.size() == slots;
+    for (size_t j = 0; j < back.size(); ++j) {
+      int64_t expected = j < large.size() ? int64_t(large[j]) : 0;
+      exact = exact && back[j] == expected;
+    }
+    Check(exact, "integers up to +-floor(MaxAbsValue) = " +
+                     std::to_string(edge) + " round-trip exactly");
+  }
+
   // Signal path: A4-page layout coordinates in [0, 842] pt
   std::cout << "[+] Signal path (DecryptSignal, Eq 5)" << std::endl;
   std::vector<double> coords(slots);
