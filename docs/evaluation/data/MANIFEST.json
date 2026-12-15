@@ -105,6 +105,34 @@
    "frozen_at_commit": "4c2be4f",
    "note": "the run of 2026-10-22 reported in EVALUATION.md (per-trace threshold); frozen later from build/evaluation, not at the run's commit"
   },
+  "archive-shaping-A1-2026-11-09": {
+   "bytes": 13194932,
+   "sha256": "45f66404146ae950514837cbf4c0e496e37ab11b39c83c93b0ec120d376f9e32",
+   "result_written": "2026-11-09",
+   "frozen_at_commit": "6237e11",
+   "note": "build/archive/perceptual-shaping (2026-11-09) bundled: shaping study A1/A1b results and tables (docs/dev-logs/shaping-a1-2026-11-09.md) and the X11 rerun under shaping; key stores left out; archived 2026-12-15, then the folder was deleted"
+  },
+  "archive-truncation-pre-c14": {
+   "bytes": 1063050,
+   "sha256": "6808bdaffeafcf70bb1c5819329fc310247dd6dc6a6b1df759a1516dc0e33c08",
+   "result_written": "2026-12-07",
+   "frozen_at_commit": "6237e11",
+   "note": "build/evaluation/archive/truncation-pre-c14 bundled: the partial-leak (truncation) run before C14 behind EVALUATION.md's numbers still marked measured before C14; copies, payloads and the key store left out; archived 2026-12-15, then the folder was deleted"
+  },
+  "archive-x11-step-snap-2026-11-09": {
+   "bytes": 1155365,
+   "sha256": "33247fdb4b85e8de122027b3b74799300820462d923462fb2a54f67c0115b388",
+   "result_written": "2026-11-09",
+   "frozen_at_commit": "6237e11",
+   "note": "build/archive/x11-step-snap (2026-11-09) bundled: the X11 quick run, run logs, the drift-counter results (experiment/drift-counter, unmerged) and the wild standard subset; X11 and X11-wild were already frozen; key stores left out; archived 2026-12-15, then the folder was deleted"
+  },
+  "archive-x17-pipeline-pre-c14": {
+   "bytes": 736511,
+   "sha256": "11bdcb7555fade75c9b309cbed6f32333d60e844576a34647742edc47a8e64fb",
+   "result_written": "2026-12-07",
+   "frozen_at_commit": "6237e11",
+   "note": "build/evaluation/archive/x17-pipeline-pre-c14 bundled: X17 through the D16 pipeline before C14 (results.jsonl, summary, log); archived 2026-12-15, then the folder was deleted"
+  },
   "exposure": {
    "bytes": 2681,
    "sha256": "46392bc3aaad57025e03fe7dcc2b8d6cb29a510ea3a6ddbf243b9d859f4d55ac",
