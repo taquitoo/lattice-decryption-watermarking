@@ -101,7 +101,7 @@ def test_each_pdf_matches_the_manifest(name):
 
 @pytest.mark.parametrize("name", _tiered(list(DOCUMENTS)))
 def test_the_read_only_walk_reads_what_the_full_walk_does(name):
-    """signal.read walks each content stream in place and keeps only the
+    """signal.read and signal.shapes walk each content stream in place and keeps only the
     slots (memory bounded by the largest stream, not the document): its
     fingerprint, positions and chains equal those of the full walk that
     split and signal_values use, value for value."""
@@ -113,6 +113,14 @@ def test_the_read_only_walk_reads_what_the_full_walk_does(name):
     assert (
         layout.fingerprint == signal.fingerprint(data) == DOCUMENTS[name]["fingerprint"]
     )
+    # The slot shapes (D18), from the read-only walk, are the full walk's
+    # slots: operator, operand, k and the chain link as a distance back
+    tokens = [t for s in signal.shapes(data)["streams"] for t in s["tokens"]]
+    assert tokens == [
+        f"{v.operator} {v.position} {v.k:.9g} "
+        + ("-" if v.prev is None else str(v.index - v.prev))
+        for v in values
+    ]
 
 
 @pytest.mark.parametrize("name", _tiered(WATERMARKED))

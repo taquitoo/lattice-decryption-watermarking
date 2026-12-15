@@ -17,8 +17,13 @@ document's by their slot shapes (signal.shapes, stored at encryption):
 3. An aligned slot counts when the leak's value, decoded with the stored
    slot's own coarse offset (C3), is within AGREE_PT of the original: the
    watermark is under 0.3 pt, C7's rounding under 0.001 pt. The number of such
-   slots is the document's alignment score; it is a candidate when the score
-   reaches floor(), and candidates are traced best first.
+   slots is the document's agreement (as D16's, on aligned pairs); it is a
+   candidate when its agreement reaches M_min, the tracing floor (D5), and
+   candidates are traced best first.
+
+Before step 2's token matching, an exact upper bound on the agreement skips
+the documents that cannot reach the floor (_bound): aligned pairs only join
+identical tokens, so the candidates are the same as with full alignment.
 
 Everything here depends only on the leak and the store's public tracing data
 (shapes, originals, manifests), never on a user key, so the candidates and
@@ -28,8 +33,8 @@ epsilon / k each holds (A15).
 
 from __future__ import annotations
 
-import math
 import statistics
+from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
@@ -100,21 +105,45 @@ def _stream_pairs(a: list[str], b: list[str]) -> list[tuple[int, int, bool]]:
     return out
 
 
-def align(stored: dict, leak: dict) -> list[tuple[int, int]]:
-    """Pairs (stored slot, leak slot) of a stored document's shapes and a
-    leak's, increasing in both."""
+def _shared(a: list[str], b: list[str]) -> int:
+    """How many pairs of identical tokens two token lists can form at most."""
+    ca, cb = Counter(a), Counter(b)
+    return sum(min(k, cb[t]) for t, k in ca.items())
+
+
+def _plan(
+    stored: dict, leak: dict
+) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """(the slot pairs of the identical streams; the changed stream pairs
+    (stored stream, leak stream), still to be matched token by token)."""
     a, b = stored["streams"], leak["streams"]
     sa, sb = _starts(stored), _starts(leak)
     pairs: list[tuple[int, int]] = []
+    changed = []
     for i, j, same in _stream_pairs([s["hash"] for s in a], [s["hash"] for s in b]):
         if same:
             pairs.extend((sa[i] + t, sb[j] + t) for t in range(len(a[i]["tokens"])))
         else:
-            pairs.extend(
-                (sa[i] + x, sb[j] + y)
-                for x, y in _token_pairs(a[i]["tokens"], b[j]["tokens"])
-            )
-    return pairs
+            changed.append((i, j))
+    return pairs, changed
+
+
+def _matched(stored: dict, leak: dict, changed) -> list[tuple[int, int]]:
+    """The token pairs of the changed streams."""
+    a, b = stored["streams"], leak["streams"]
+    sa, sb = _starts(stored), _starts(leak)
+    return [
+        (sa[i] + x, sb[j] + y)
+        for i, j in changed
+        for x, y in _token_pairs(a[i]["tokens"], b[j]["tokens"])
+    ]
+
+
+def align(stored: dict, leak: dict) -> list[tuple[int, int]]:
+    """Pairs (stored slot, leak slot) of a stored document's shapes and a
+    leak's, increasing in both."""
+    pairs, changed = _plan(stored, leak)
+    return sorted(pairs + _matched(stored, leak, changed))
 
 
 def _token_pairs(a: list[str], b: list[str]) -> list[tuple[int, int]]:
@@ -162,22 +191,15 @@ def agreeing(
     return out
 
 
-def score(
+def agreement(
     pairs: list[tuple[int, int]],
     leak_values: list[float],
     original: list[float],
     manifest: dict,
 ) -> int:
-    """The alignment score: aligned slots whose values agree."""
+    """The agreement (D16) on aligned pairs: how many aligned Signal values
+    agree with the original within AGREE_PT."""
     return len(agreeing(pairs, leak_values, original, manifest))
-
-
-def floor(n: int, epsilon: float, width: int) -> float:
-    """M_min, the tracing floor: the number of values below which A15's
-    a-priori estimate for a single leaker among n users, at epsilon / 2 per
-    domain (E3), is at least 1, i.e. 2 (1 + 1/l) ln(n / (epsilon / 2)) (D14's
-    rule with one block)."""
-    return 2 * (1 + 1 / width) * math.log(n / (epsilon / 2))
 
 
 def chains(
@@ -210,36 +232,89 @@ class Candidate:
     doc_id: str
     # The agreeing pairs (stored Signal index, leak walk index)
     pairs: list[tuple[int, int]]
-    score: int  # len(pairs)
+    agreement: int  # len(pairs)
     gap: float  # median |leak - original| over them, pt
     # Leak walk index -> stored walk index of the pairs on a stored baseline
     # zero (C14): no Signal value, but chains pass through them
     zeros: dict[int, int] = field(default_factory=dict)
 
 
+def _candidate(
+    doc_id: str,
+    stored: dict,
+    original: list[float],
+    manifest: dict,
+    pairs: list[tuple[int, int]],
+    leak_values: list[float],
+) -> Candidate:
+    """The Candidate of fully aligned `pairs`: its agreeing values, median
+    gap and the pairs on baseline zeros."""
+    offsets = signal.manifest_offsets(manifest)
+    kept = set(signal.signal_slots(manifest))  # the rest: baseline zeros
+    good = agreeing(pairs, leak_values, original, manifest)
+    gap = (
+        statistics.median(
+            abs(leak_values[j] - offsets[k] - original[k]) for k, j in good
+        )
+        if good
+        else float("inf")
+    )
+    zeros = {j: i for i, j in pairs if i not in kept}
+    return Candidate(doc_id, good, len(good), gap, zeros)
+
+
+def candidate_for(
+    store, doc_id: str, leak_shapes: dict, leak_values: list[float]
+) -> Candidate | None:
+    """One stored document fully aligned with the leak, whatever its
+    agreement (--doc-id; a plausible document, D16): None when it has no
+    shapes or cannot be read. Key-free."""
+    stored = store.shapes(doc_id)
+    if stored is None:
+        return None
+    try:
+        original, manifest = store.original(doc_id)
+        pairs = align(stored, leak_shapes)
+        return _candidate(doc_id, stored, original, manifest, pairs, leak_values)
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return None
+
+
 def candidates(
-    store, leak_shapes: dict, leak_values: list[float], n: int, epsilon: float
-) -> tuple[list[Candidate], list[str]]:
-    """(the stored documents whose alignment score reaches floor(), best
-    first: score descending, then median gap, then id; the ids of stored
-    documents without shapes, which cannot be aligned). Key-free."""
-    m_min = floor(n, epsilon, store.engine.width)
-    found, without = [], []
+    store, leak_shapes: dict, leak_values: list[float], floor: float
+) -> tuple[list[Candidate], dict[str, str]]:
+    """(the stored documents whose agreement reaches `floor` (M_min, D5),
+    best first: agreement descending, then median gap, then id; the stored
+    documents that could not be aligned, each with why: "no shapes"
+    (encrypted before D18) or "unreadable" (their original or manifest)).
+    A document is never an error: the others are still aligned. Key-free."""
+    leak_tokens = [t for s in leak_shapes["streams"] for t in s["tokens"]]
+    found: list[Candidate] = []
+    skipped: dict[str, str] = {}
     for doc_id in store.documents():
         stored = store.shapes(doc_id)
         if stored is None:
-            without.append(doc_id)
+            skipped[doc_id] = "no shapes"
             continue
-        original, manifest = store.original(doc_id)
-        offsets = signal.manifest_offsets(manifest)
-        pairs = align(stored, leak_shapes)
-        good = agreeing(pairs, leak_values, original, manifest)
-        if len(good) >= m_min:
-            gap = statistics.median(
-                abs(leak_values[j] - offsets[k] - original[k]) for k, j in good
+        stored_tokens = [t for s in stored["streams"] for t in s["tokens"]]
+        if _shared(stored_tokens, leak_tokens) < floor:
+            continue  # exact: pairs join identical tokens only
+        try:
+            original, manifest = store.original(doc_id)
+            pairs, changed = _plan(stored, leak_shapes)
+            settled = len(agreeing(pairs, leak_values, original, manifest))
+            a, b = stored["streams"], leak_shapes["streams"]
+            open_ = sum(_shared(a[i]["tokens"], b[j]["tokens"]) for i, j in changed)
+            if settled + open_ < floor:
+                continue  # exact: the changed streams cannot make up the rest
+            pairs = sorted(pairs + _matched(stored, leak_shapes, changed))
+            candidate = _candidate(
+                doc_id, stored, original, manifest, pairs, leak_values
             )
-            kept = set(signal.signal_slots(manifest))  # the rest: baseline zeros
-            zeros = {j: i for i, j in pairs if i not in kept}
-            found.append(Candidate(doc_id, good, len(good), gap, zeros))
-    found.sort(key=lambda c: (-c.score, c.gap, c.doc_id))
-    return found, without
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            skipped[doc_id] = "unreadable"
+            continue
+        if candidate.agreement >= floor:
+            found.append(candidate)
+    found.sort(key=lambda c: (-c.agreement, c.gap, c.doc_id))
+    return found, skipped

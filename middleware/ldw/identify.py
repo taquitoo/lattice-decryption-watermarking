@@ -16,10 +16,10 @@ stored for every document at encrypt time and scored against a leak:
   (pypdfium2). Opt-in for comparison; not in the default chain.
 
 trace.py computes neither by default (no leak fingerprint);
-`ldw trace --identify layout|render` only names the probable document when
-no trace accuses, above all when the leak has no candidate (a re-distilled
-copy). Neither chooses or orders the documents traced (D16: they are traced
-in order of their difference from the leak's values).
+`ldw trace --identify layout|render` names the probable document, and the
+documents it finds plausible are traced too, in the alignment round, on
+whatever values line up with them (D16). Neither orders the same-count
+round (D16: it is traced by agreeing values).
 
 Both only rank stored documents: a score near 1 says "this leak shows that
 document's pages", a low one only that this method does not recognize it.

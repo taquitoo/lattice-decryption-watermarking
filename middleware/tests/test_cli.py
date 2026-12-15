@@ -347,8 +347,8 @@ def test_cli_trace_identification(tmp_path, capsys, monkeypatch):
     """trace says how the accusing trace's document was identified (by its
     structure, or by its values when its structure changed); by default a
     re-distilled copy is an error suggesting --identify layout, with which
-    (or with --identify render, its rendered pages) it is identified and
-    reported as not traceable yet; --doc-id takes a prefix or
+    (or with --identify render, its rendered pages) it is identified, traced
+    on the few values that still line up and reported as not traceable yet; --doc-id takes a prefix or
     the stored name, and an ambiguous one is an error listing the matches."""
     store = str(tmp_path / "store")
     assert main(["init", store, "--n", "2048"]) == 0
@@ -403,8 +403,10 @@ def test_cli_trace_identification(tmp_path, capsys, monkeypatch):
         f"Identified by its layout (page sizes and text positions) as {doc_id} (doc.pdf)"
         in report
     )
-    assert "score 1.00" in report and "re-distilled" in report
-    assert "not implemented yet" in report and "No user accused." in report
+    # The named document is traced on the few values that still line up
+    assert "score 1.00" in report and "traced on the" in report
+    assert "re-distilled" in report and "not implemented yet" in report
+    assert "ACCUSED" not in report
     assert "no stored document matches" not in report and "ACCUSED" not in report
 
     assert main(["trace", store, str(leak), "--identify", "render"]) == 0

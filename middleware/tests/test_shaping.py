@@ -11,8 +11,8 @@ from pathlib import Path
 import pikepdf
 import pytest
 
-from conftest import make_pdf, text_document
-from stat_bounds import DECODING_ERROR, leaker_score_band
+from conftest import drop_pages, make_pdf, text_document
+from stat_bounds import CHECK_FAILURE, DECODING_ERROR, leaker_score_band
 from ldw import (
     ShapingWithDitherWarning,
     UntraceableDocumentWarning,
@@ -223,6 +223,20 @@ def test_the_leaker_of_a_shaped_copy_is_accused(store, shaped):
         if user != "bob":
             assert score < result.threshold
             assert result.operand_scores[user] < result.operand_threshold
+
+
+def test_the_leaker_of_an_aligned_shaped_copy_scores_one(store, shaped):
+    """C13 with D18: a shaped copy without its last page is aligned, and its
+    trace uses each stored value's own kappa: bob's score is 1 up to the
+    rounding (C7) in both domains, as for a whole shaped copy."""
+    _, payload, copy = shaped
+    leak = drop_pages(copy, [11])
+    result = trace_document(store, leak, epsilon=CHECK_FAILURE)
+    assert result.doc_id == payload.doc_id.hex and result.aligned is not None
+    assert result.shaping == "map9" and result.accused == ["bob"]
+    band = leaker_score_band(result.aligned, 0.001)
+    assert abs(result.scores["bob"] - 1) <= band
+    assert abs(result.operand_scores["bob"] - 1) <= band
 
 
 def test_unshaped_documents_are_unchanged(store, payload, copies):

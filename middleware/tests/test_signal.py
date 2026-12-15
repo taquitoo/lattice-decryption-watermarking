@@ -1405,3 +1405,25 @@ def test_shapes_join_to_the_fingerprint_order():
 def test_shapes_size():
     """PIC.pdf's shape.json stays small next to the 2.4 MB record."""
     assert len(signal.dump_shapes(signal.shapes(_pic()))) < 100_000
+
+
+def test_shapes_use_the_read_only_walk():
+    """A leak's shapes are read stream by stream and released, like
+    signal.read: a leak whose text became outlines holds millions of path
+    operators, which the full walk keeps (8 X17 leaks crashed or ran out of
+    memory in alignment before this, 2026-12-09). On 12 pages of 1,500 path
+    operators each, shapes' Python peak stays below a quarter of the full
+    walk's (signal_values): deterministic, the same file each run."""
+    import tracemalloc
+
+    paths = b" ".join(b"%d 1 m %d 2 l S" % (i, i) for i in range(1500))
+    pdf = make_pdf([paths + b" BT 72 700 Td (x) Tj ET"] * 12)
+
+    def peak(f):
+        tracemalloc.start()
+        f(pdf)
+        top = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        return top
+
+    assert peak(signal.shapes) < peak(signal.signal_values) / 4

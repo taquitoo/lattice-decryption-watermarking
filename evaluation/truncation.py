@@ -23,13 +23,14 @@ B (candidates, key-free): the slot shapes and Signals of X17's 159 originals
 leak and six partial versions of every X17 leaker copy (the cuts above but
 the inserted page) are scored against all of them. Recorded per leak: the
 originals with its walk count (D16's candidates, in the "fingerprint" field
-of the output, which then takes D16's route), and otherwise every original's
-alignment score
-above 0, so the candidates (score >= M_min for 5 users at 1e-6) and their
+of the output: if the leak's own document is among them it takes D16's
+route; otherwise D18's second round aligns it with the rest), and every other original's
+agreement
+above 0, so the candidates (agreement >= M_min for 5 users at 1e-6) and their
 number k can be read off. A stored document that cannot reach M_min (fewer
 than M_min of its slots have a leak slot with the same token within AGREE_PT,
-an upper bound on any alignment score) is skipped without aligning: exact,
-it cannot be a candidate, but its score (below M_min) is not recorded.
+an upper bound on any agreement) is skipped without aligning: exact,
+it cannot be a candidate, but its agreement (below M_min) is not recorded.
 
 Every process runs alone, with its address space capped at TRUNC_MEM_GB
 (default 3.5) GB: X17's outlined leaks (gs-nooutputfonts) can exhaust the
@@ -357,7 +358,7 @@ def load_originals(docs: dict) -> tuple[dict, list[dict]]:
 
 def upper_bound(targets: dict, leak_values: dict) -> int:
     """Stored slots with a leak slot of the same token within AGREE_PT: at
-    least the alignment score, whatever the alignment."""
+    least the agreement, whatever the alignment."""
     n = 0
     for t, ts in targets.items():
         vs = leak_values.get(t)
@@ -371,11 +372,10 @@ def upper_bound(targets: dict, leak_values: dict) -> int:
 
 def score_leak(leak: bytes, originals: dict, m_min: float) -> dict:
     layout = signal.read(leak)
-    # D16's route: an original with the leak's walk count is a candidate,
-    # and then the leak is not aligned (D18)
+    # D16's route: the originals with the leak's walk count are traced
+    # first; if none accuses, the leak is aligned with the rest (D18's
+    # second round), so their scores are recorded too
     matches = [s for s, o in originals.items() if o[3] == len(layout.positions)]
-    if matches:
-        return {"values": len(layout.positions), "fingerprint": matches}
     shapes = signal.shapes(leak)
     leak_values: dict[str, list[float]] = {}
     flat = (t for s in shapes["streams"] for t in s["tokens"])
@@ -385,21 +385,27 @@ def score_leak(leak: bytes, originals: dict, m_min: float) -> dict:
         vs.sort()
     scores = {}
     for slug, (stored, values, manifest, _, targets) in originals.items():
-        if upper_bound(targets, leak_values) < m_min:
+        if slug in matches or upper_bound(targets, leak_values) < m_min:
             continue
         good = align.agreeing(
             align.align(stored, shapes), layout.positions, values, manifest
         )
         if good:
             scores[slug] = len(good)
-    return {"values": len(layout.positions), "fingerprint": [], "scores": scores}
+    return {"values": len(layout.positions), "fingerprint": matches, "scores": scores}
+
+
+def m_min_of(n: int, epsilon: float, width: int) -> float:
+    """M_min, the tracing floor (D5, D18): (1 + 1/l) 2 ln(n / epsilon), as
+    ldw.trace.tracing_floor computes it from a store's engine."""
+    return (1 + 1 / width) * 2 * math.log(n / epsilon)
 
 
 def run_candidates(args) -> None:
     cap_memory()
     OUT.mkdir(parents=True, exist_ok=True)
     docs = x17_documents()
-    m_min = align.floor(len(USERS), EPSILON, WIDTH)
+    m_min = m_min_of(len(USERS), EPSILON, WIDTH)
     originals, skipped = load_originals(docs)
     (OUT / "originals-skipped.json").write_text(json.dumps(skipped, indent=1))
     path = OUT / "candidates.jsonl"
@@ -471,7 +477,7 @@ def _q(xs, p):
 
 def summarize(args) -> None:
     out: dict = {}
-    m_min = align.floor(len(USERS), EPSILON, WIDTH)
+    m_min = m_min_of(len(USERS), EPSILON, WIDTH)
     out["m_min"] = round(m_min, 1)
     path = OUT / "trace.jsonl"
     if path.is_file():
@@ -529,6 +535,7 @@ def summarize(args) -> None:
                     "skipped": 0,
                     "error": 0,
                     "fingerprint": 0,
+                    "second_round": 0,
                     "k": Counter(),
                     "right_in_candidates": 0,
                     "right_first": 0,
@@ -538,9 +545,12 @@ def summarize(args) -> None:
             if r["status"] != "ok":
                 k[r["status"] if r["status"] == "error" else "skipped"] += 1
                 continue
-            if r["fingerprint"]:
-                k["fingerprint"] += 1
+            if r["doc"] in r["fingerprint"]:
+                k["fingerprint"] += 1  # traced in the same-count round
                 continue
+            # The same-count round (if any) traces other documents only: the
+            # alignment round's candidates decide (D18, sequential)
+            k["second_round"] += bool(r["fingerprint"])
             cands = sorted(
                 ((s, d) for d, s in r["scores"].items() if s >= m_min), reverse=True
             )
@@ -589,15 +599,17 @@ def markdown(s: dict) -> str:
         lines.append("")
     if "candidates" in s:
         lines += [
-            "| leak | leaks | skipped | errors | fingerprint | k distribution "
+            "| leak | leaks | skipped | errors | own count (same-count round) "
+            "| second round (another document's count) | k distribution "
             "| median | p90 | max | right doc a candidate | right doc first "
             "| growth at max |",
-            "|---|---|---|---|---|---|---|---|---|---|---|---|",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
         ]
         for name, k in s["candidates"].items():
             lines.append(
                 f"| {name} | {k['leaks']} | {k['skipped']} | {k['error']} "
-                f"| {k['fingerprint']} | {k['k']} | {k['k_median']} | {k['k_p90']} "
+                f"| {k['fingerprint']} | {k['second_round']} | {k['k']} "
+                f"| {k['k_median']} | {k['k_p90']} "
                 f"| {k['k_max']} | {k['right_in_candidates']} | {k['right_first']} "
                 f"| {k['growth_at_k_max']} |"
             )

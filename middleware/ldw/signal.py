@@ -1044,7 +1044,7 @@ def _shapes(slots: list[_Slot], streams: list[_Stream]) -> dict:
             out.append(tokens)
             tokens = []
         current = slot.stream
-        operator = streams[slot.stream].instructions[slot.instruction][1]
+        operator = slot.operator  # recorded by both walks
         link = "-" if slot.prev is None else n - slot.prev
         tokens.append(f"{operator} {slot.operand} {slot.k:.9g} {link}")
     if tokens:
@@ -1064,7 +1064,9 @@ def shapes(pdf_bytes: bytes) -> dict:
     values in walk order; like the fingerprint, they hold no operand value, so
     the original, its Syntax PDF and every copy have the same shapes."""
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
-        streams, slots = _walk(pdf)
+        # The read-only walk, as signal.read: a leak can hold millions of
+        # path operators (text turned into outlines), which keep=True keeps
+        streams, slots = _walk(pdf, keep=False)
         return _shapes(slots, streams)
 
 

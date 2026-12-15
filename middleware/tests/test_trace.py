@@ -12,6 +12,8 @@ from conftest import (
     USERS,
     append_pages,
     delete_page,
+    drop_pages,
+    glyph_document,
     insert_noop,
     make_pdf,
     redistill,
@@ -42,7 +44,13 @@ from ldw import (
     trace_document,
 )
 from ldw import align
-from ldw.trace import TraceResult, min_structure_values, rank_candidates
+from ldw import trace as trace_module
+from ldw.trace import (
+    TraceResult,
+    _trace_aligned,
+    tracing_floor,
+    rank_candidates,
+)
 
 
 # Every check that "only the leaker is accused" passes epsilon = CHECK_FAILURE:
@@ -139,15 +147,16 @@ def test_the_same_pdf_twice_is_traced_through_candidates(twice):
 
 
 def test_candidate_traces_share_epsilon(twice):
-    """Two candidate traces at epsilon / 2 each keep the overall bound."""
+    """Two same-count candidates share (1 - beta) epsilon, beta = 0.1 kept
+    for the alignment round (D18): each is traced at 0.9 epsilon / 2."""
     s, docs = twice
     doc_id, copies = docs[0]
     leak = copies["alice"]
-    # The shared trace raises if the other candidate's trace accuses anyone:
-    # probability at most epsilon / 2 = CHECK_FAILURE (A15, F9). The leaker's
-    # score is 1, far above both thresholds
+    # The shared trace fails if the other candidate's trace accuses anyone:
+    # probability at most 0.9 CHECK_FAILURE (A15, F9). The leaker's score is
+    # 1, far above both thresholds
     shared = trace_document(s, leak, epsilon=2 * CHECK_FAILURE)
-    alone = trace_document(s, leak, doc_id=doc_id, epsilon=CHECK_FAILURE)
+    alone = trace_document(s, leak, doc_id=doc_id, epsilon=0.9 * CHECK_FAILURE)
     assert shared.doc_id == doc_id and shared.epsilon == 2 * CHECK_FAILURE
     assert shared.threshold == pytest.approx(alone.threshold, rel=1e-12)
     assert shared.threshold > trace_document(s, leak, doc_id=doc_id).threshold
@@ -286,7 +295,9 @@ def test_operand_threshold_is_the_per_trace_bound_of_the_rescaled_scores(
 ):
     """The operand-domain scores are the engine's scores of D^T D r times
     ||D^T D r||^2 / ||D r||^2; their threshold is the engine's per-trace
-    threshold of D^T D r times the same factor (E3, A15). Deterministic."""
+    threshold of D^T D r times the same factor (E3, A15), each domain at
+    half the same-count round's share, (1 - beta) epsilon with beta = 0.1
+    kept for alignment (D18). Deterministic."""
     from ldw.trace import _operand_residual
 
     record, original, manifest = store.document(payload.doc_id.hex)
@@ -295,7 +306,7 @@ def test_operand_threshold_is_the_per_trace_bound_of_the_rescaled_scores(
     d, dtd = _operand_residual(residual, signal.chains(leak))
     scale = sum(x * x for x in dtd) / sum(x * x for x in d)
     result = trace_document(store, leak, epsilon=1e-6)
-    n, eps = store.user_count(), 1e-6 / 2
+    n, eps = store.user_count(), (1 - 0.1) * 1e-6 / 2
     engine = store.engine
     assert result.threshold == engine.trace_threshold(residual, record, n, eps)
     assert result.operand_threshold == pytest.approx(
@@ -417,8 +428,9 @@ def test_operand_scores_are_the_rescaled_engine_scores(store, payload, copies):
         assert result.operand_scores[user] == pytest.approx(score * scale, rel=1e-12)
 
 
-def test_a_document_without_chains_uses_all_of_epsilon(tmp_path):
-    """E3: no text-line chains, one domain at the full epsilon."""
+def test_a_document_without_chains_uses_one_domain_at_the_full_share(tmp_path):
+    """E3: no text-line chains, one domain at the whole of the trace's
+    share: (1 - beta) epsilon, beta = 0.1 kept for alignment (D18)."""
     from conftest import make_pdf
 
     s = Store.create(tmp_path / "s", SMALL_CONFIG)
@@ -433,7 +445,9 @@ def test_a_document_without_chains_uses_all_of_epsilon(tmp_path):
     residual = [a - b for a, b in zip(signal.extract(copy, manifest), original)]
     result = trace_document(s, copy, epsilon=1e-6)
     assert result.operand_scores is None and result.operand_threshold is None
-    assert result.threshold == s.engine.trace_threshold(residual, record, 2, 1e-6)
+    assert result.threshold == s.engine.trace_threshold(
+        residual, record, 2, (1 - 0.1) * 1e-6
+    )
 
 
 def test_accused_users_are_listed_best_first(store, payload, copies):
@@ -523,6 +537,24 @@ def test_epsilon_outside_the_unit_interval_is_rejected(store, copies, epsilon):
         trace_document(store, copies["bob"], epsilon=epsilon)
 
 
+def test_a_glyph_positioned_copy_is_identified_by_its_count(store, glyph_payload):
+    """C14 with D16: a copy of the glyph document has its document's walk
+    count (1,096 Signal values + 928 baseline zeros = 2,024 positions), so it
+    is a same-count candidate and traced as an intact copy, labelled
+    "structure", not rescued by alignment (D18), which would hide a count
+    that leaves the baseline zeros out (the merge's first bug, 2026-12-09)."""
+    _, payload, copies = glyph_payload
+    doc_id = payload.doc_id.hex
+    _, _, manifest = store.document(doc_id)
+    assert signal.walk_count(manifest) == 1096 + 928
+    assert store.walk_counts()[doc_id] == 1096 + 928
+    result = trace_document(store, copies["carol"], epsilon=CHECK_FAILURE)
+    assert len(signal.read(copies["carol"]).positions) == 1096 + 928
+    assert result.doc_id == doc_id and result.aligned is None
+    assert result.identification.stage == "structure"
+    assert result.accused == ["carol"]
+
+
 def test_the_leaker_of_a_glyph_positioned_copy_is_accused(store, glyph_payload):
     """C14: a pdfium-style document is traced on its M = 1,096 Signal values,
     its 928 baseline zeros skipped in both domains (chains through their
@@ -578,7 +610,7 @@ def test_a_copy_is_identified_by_its_structure(several):
     fingerprint: it stays a candidate (D16, no exclusion), so a.pdf and
     c.pdf share epsilon; a.pdf, whose structure matches, is traced first
     and accuses, with the threshold of a trace named by --doc-id at
-    epsilon / 2."""
+    (1 - beta) epsilon / 2 (beta = 0.1 kept for alignment, D18)."""
     s, ids, copies = several
     # Fails only if an innocent user is accused: at most epsilon (A15, F9)
     result = trace_document(s, copies["bob"], epsilon=CHECK_FAILURE)
@@ -590,7 +622,7 @@ def test_a_copy_is_identified_by_its_structure(several):
     assert (ident.stage, ident.document) == ("structure", ids["a.pdf"])
     assert ident.traced == [ids["a.pdf"]] and ident.scores == {}
     alone = trace_document(
-        s, copies["bob"], doc_id=ids["a.pdf"], epsilon=CHECK_FAILURE / 2
+        s, copies["bob"], doc_id=ids["a.pdf"], epsilon=(1 - 0.1) * CHECK_FAILURE / 2
     )
     assert result.threshold == pytest.approx(alone.threshold, rel=1e-12)
 
@@ -605,20 +637,40 @@ def test_a_copy_is_identified_by_its_structure(several):
     ],
     ids=["redistilled", "retypeset", "stripped-redistilled"],
 )
-def test_a_redistilled_leak_is_identified_not_traced(several, method, make):
+def test_a_redistilled_leak_is_named_and_traced_on_what_lines_up(
+    several, method, make, request
+):
     """A re-distilled copy (content streams rewritten, also with its
-    metadata stripped) has another structure and count, so no document can
-    be traced; with the opt-in method, its layout (or rendered pages)
-    names a.pdf, and the result says so instead of "no stored document
-    matches"."""
+    metadata stripped) has another structure and count, and too few values
+    line up for alignment's floor; with the opt-in method, its layout (or
+    rendered pages) names a.pdf, which is then traced (D16) on whatever
+    values still line up: PyMuPDF's clean keeps a few, so a.pdf (and any
+    other plausible document) is traced and accuses nobody; a retypeset copy keeps none, so a.pdf is reported
+    as plausible but not traced ("restructured"). Either way the result
+    says so instead of "no stored document matches" (an innocent is
+    accused with probability at most CHECK_FAILURE, F9)."""
     s, ids, copies = several
+    a = ids["a.pdf"]
     leak = make(copies["alice"])
-    result = trace_document(s, leak, method=method)
-    assert isinstance(result, NoAccusation) and result.results == {}
+    result = trace_document(s, leak, method=method, epsilon=CHECK_FAILURE)
     ident = result.identification
-    assert (ident.stage, ident.document) == (None, ids["a.pdf"])
-    assert ident.restructured[0] == ids["a.pdf"] and ident.traced == []
-    assert ident.scores[ids["a.pdf"]] >= 0.95
+    assert (ident.stage, ident.document) == (None, a)
+    if "retypeset" in request.node.callspec.id:
+        assert isinstance(result, NoAccusation) and result.results == {}
+        assert ident.restructured[0] == a and ident.traced == []
+    else:
+        # Every plausible document is traced (the layout method may find
+        # more than a.pdf), a.pdf, the most plausible, first; nobody accused
+        traced = (
+            result.results
+            if isinstance(result, NoAccusation)
+            else {result.doc_id: result}
+        )
+        assert ident.traced[0] == a and sorted(traced) == sorted(ident.traced)
+        assert set(ident.traced) <= set(ident.plausible)
+        assert 0 < traced[a].aligned and ident.restructured == []
+        assert all(r.accused == [] for r in traced.values())
+    assert ident.scores[a] >= 0.95
     assert ident.scores[ids["c.pdf"]] < identify.PLAUSIBLE
 
 
@@ -653,7 +705,7 @@ def test_a_structure_match_below_the_tracing_floor_identifies_nothing(tmp_path):
     doc = payload.doc_id.hex
     unrelated = encrypt_document(s, other, "other.pdf").doc_id.hex
     copy = decrypt_document(payload, s.credentials()["alice"])
-    floor = min_structure_values(s, 2, CHECK_FAILURE)
+    floor = tracing_floor(s, 2, CHECK_FAILURE)
     width = s.engine.width
     assert floor == pytest.approx(
         (1 + 1 / width) * 2 * math.log(2 / CHECK_FAILURE), rel=1e-12
@@ -685,8 +737,9 @@ def test_a_leak_with_a_page_deleted_or_added_is_traced_by_alignment(several, mak
     """D16 with D18: a copy with a page deleted or added matches no stored
     walk count, so it is aligned with the stored documents by their slot
     shapes and traced on the agreeing values: alice is accused against
-    a.pdf, labelled "aligned", before any opt-in method is computed (an
-    innocent user is accused with probability at most CHECK_FAILURE, F9)."""
+    a.pdf, labelled "aligned". The opt-in method ran first (its plausible
+    documents join the alignment round) and found a.pdf too (an innocent
+    user is accused with probability at most CHECK_FAILURE, F9)."""
     s, ids, copies = several
     result = trace_document(
         s, make(copies["alice"]), epsilon=CHECK_FAILURE, method="layout"
@@ -695,7 +748,7 @@ def test_a_leak_with_a_page_deleted_or_added_is_traced_by_alignment(several, mak
     assert result.doc_id == ids["a.pdf"] and result.aligned is not None
     ident = result.identification
     assert ident.stage == "aligned" and ident.document == ids["a.pdf"]
-    assert ident.scores == {}
+    assert ident.scores[ids["a.pdf"]] >= identify.PLAUSIBLE
 
 
 def test_a_removed_structural_fingerprint_only_fails_to_help(tmp_path):
@@ -882,8 +935,8 @@ def test_identical_siblings_still_accuse(twice):
 
 
 def test_epsilon_share_is_fixed_before_ordering(siblings):
-    """k = 3 candidates: every trace runs at epsilon / 3 (per domain:
-    epsilon / 6), whatever the order and however many are traced. A leak
+    """k = 3 candidates: every trace runs at (1 - beta) epsilon / 3 (per
+    domain: half of it; beta = 0.1 kept for alignment, D18), whatever the order and however many are traced. A leak
     with N(0, 1 pt) noise on the first original matches no user's
     watermark, so all three are traced (each check fails only if an
     innocent user is accused: at most epsilon in total, F9). About 68% of
@@ -905,7 +958,7 @@ def test_epsilon_share_is_fixed_before_ordering(siblings):
         record, original, manifest = s.document(d)
         residual = [a - b for a, b in zip(layout.signal(manifest), original)]
         assert traced.threshold == s.engine.trace_threshold(
-            residual, record, 2, CHECK_FAILURE / 3 / 2
+            residual, record, 2, (1 - 0.1) * CHECK_FAILURE / 3 / 2
         )
 
 
@@ -1078,7 +1131,7 @@ def test_an_aligned_trace_passes_its_chains_through_baseline_zeros(
         layout = signal.read(copies[user])
         walk = [(i, i) for i in range(len(layout.positions))]
         found, _ = align.candidates(
-            s, shapes, layout.positions, len(USERS), CHECK_FAILURE
+            s, shapes, layout.positions, tracing_floor(s, len(USERS), CHECK_FAILURE)
         )
         (candidate,) = [c for c in found if c.doc_id == doc_id]
         assert candidate.pairs == align.agreeing(
@@ -1094,6 +1147,56 @@ def test_an_aligned_trace_passes_its_chains_through_baseline_zeros(
         assert aligned.scores == result.scores
         assert aligned.operand_scores == result.operand_scores
         assert aligned.accused == result.accused == [user]
+
+
+def _own_store(tmp_path) -> Store:
+    s = Store.create(tmp_path / "s", SMALL_CONFIG)
+    for user in USERS:
+        s.add_user(user)
+    return s
+
+
+def test_a_small_glyph_copy_is_judged_by_its_signal_values(tmp_path):
+    """D5's size floor for a structure match counts the Signal values M, not
+    the walk count, which also holds the baseline zeros (C14). One glyph line
+    (12 glyphs) and one scaled glyph line: M = 27 Signal values and 23 zeros,
+    so the walk count 50 reaches M_min = (1 + 1/l) 2 ln(4 / 1e-7) = 39.4 while
+    M does not: the structure match is reported as too small to identify. Its
+    own store: added to the shared one, it would change other tests' stores."""
+    store = _own_store(tmp_path)
+    payload = encrypt_document(
+        store, glyph_document(pages=1, lines=1, glyphs=12), "small-glyphs.pdf"
+    )
+    copy = decrypt_document(payload, store.credentials()["bob"])
+    doc_id = payload.doc_id.hex
+    _, original, manifest = store.document(doc_id)
+    floor = tracing_floor(store, len(USERS), CHECK_FAILURE)
+    assert len(original) == 27 and signal.walk_count(manifest) == 50
+    assert len(original) < floor <= signal.walk_count(manifest)
+    # An innocent is accused with probability at most CHECK_FAILURE (A15, F9)
+    result = trace_document(store, copy, epsilon=CHECK_FAILURE)
+    assert result.identification.small_match == [doc_id]
+    assert result.identification.stage in (None, "values")
+
+
+def test_an_aligned_copy_of_a_document_with_coarse_offsets_is_traced(tmp_path):
+    """C3 with D18: this document's text starts at (1500, 1500), beyond
+    1024 pt, so its values carry coarse offsets in the manifest. A copy
+    without its last page (306 of 408 values left, as the other cut-copy
+    tests: far above M_min = 39.4, so the leaker's score of 1 clears the
+    threshold) is aligned and its residual subtracts the stored slot's
+    offset: the leaker is accused (an innocent with probability at most
+    CHECK_FAILURE, F9). Its own store, so no other document takes part."""
+    store = _own_store(tmp_path)
+    payload = encrypt_document(
+        store, text_document(pages=4, origin=(1500, 1500)), "far.pdf"
+    )
+    _, _, manifest = store.document(payload.doc_id.hex)
+    assert manifest["offsets"]
+    copy = decrypt_document(payload, store.credentials()["dave"])
+    result = trace_document(store, drop_pages(copy, [3]), epsilon=CHECK_FAILURE)
+    assert result.doc_id == payload.doc_id.hex and result.aligned is not None
+    assert result.accused == ["dave"]
 
 
 def test_a_copy_with_its_last_page_removed_accuses_the_leaker(store, payload, copies):
@@ -1214,7 +1317,9 @@ def test_aligned_candidates_are_fixed_before_any_score(aligned_store, monkeypatc
     first = next(i for i, e in enumerate(events) if e[0] == "scores")
     assert events[first - 1] == ("candidates", [a, b])
     assert all(e[0] != "original" for e in events[first:])
-    assert result.doc_id == a and result.candidates == [a, b]
+    # candidates in id order (D16), traced best aligned first
+    assert result.doc_id == a and result.candidates == sorted([a, b])
+    assert result.identification.traced[0] == a
     assert result.accused == ["u03"]
 
 
@@ -1263,3 +1368,176 @@ def test_old_document_without_shapes_is_named_in_the_error(tmp_path):
     with pytest.raises(ValueError, match="no stored document matches") as e:
         trace_document(s, leak)
     assert doc_id in str(e.value) and "re-encrypt" in str(e.value)
+
+
+@pytest.mark.slow  # the 20-user store takes about 4 s
+def test_aligned_candidates_share_epsilon(aligned_store):
+    """D18's union bound: a leak of A without its last page aligns with A and
+    B (k = 2), and A's trace uses epsilon / k: its thresholds equal those of
+    the same aligned trace at epsilon / 2 (deterministic: same residual and
+    record)."""
+    s, users, docs = aligned_store
+    a, b = docs["A"][0], docs["B"][0]
+    leak = drop_pages(docs["A"][1]["u07"], [5])
+    layout = signal.read(leak)
+    found, _ = align.candidates(
+        s,
+        signal.shapes(leak),
+        layout.positions,
+        tracing_floor(s, len(users), CHECK_FAILURE),
+    )
+    assert [c.doc_id for c in found] == [a, b]
+    result = trace_document(s, leak, epsilon=CHECK_FAILURE)
+    alone = _trace_aligned(s, layout, found[0], len(users), CHECK_FAILURE / 2, 64)
+    assert result.doc_id == a and result.accused == ["u07"]
+    assert result.threshold == alone.threshold
+    assert result.operand_threshold == alone.operand_threshold
+
+
+def test_a_glyph_copy_named_by_its_doc_id_is_traced(store, glyph_payload):
+    """--doc-id compares the leak's walk count with the named document's
+    (M plus its baseline zeros, C14): carol's glyph copy (1,096 + 928
+    positions) is traced as an intact copy, not aligned, and carol accused (an innocent with probability at
+    most CHECK_FAILURE, F9)."""
+    _, payload, copies = glyph_payload
+    result = trace_document(
+        store, copies["carol"], doc_id=payload.doc_id.hex, epsilon=CHECK_FAILURE
+    )
+    assert result.doc_id == payload.doc_id.hex and result.accused == ["carol"]
+    # The ordinary trace, not alignment (which would hide a count without
+    # the baseline zeros, as the merge's first bug did)
+    assert result.aligned is None
+
+
+@pytest.fixture(scope="module")
+def cut_to_count(tmp_path_factory):
+    """A store with A (4 pages: 408 values) and B (3 pages: 306), and a
+    copy of A for each user: A without its last page has B's count."""
+    s = Store.create(tmp_path_factory.mktemp("cut") / "s", SMALL_CONFIG)
+    for u in USERS:
+        s.add_user(u)
+    a = encrypt_document(s, text_document(pages=4), "A.pdf")
+    b = encrypt_document(s, text_document(pages=3, origin=(80, 700)), "B.pdf")
+    blob = a.to_bytes()
+    copies = {
+        u: decrypt_document(Payload.from_bytes(blob), c)
+        for u, c in s.credentials().items()
+    }
+    return s, a.doc_id.hex, b.doc_id.hex, copies
+
+
+def test_a_copy_cut_to_another_documents_count_is_aligned_with_its_own(cut_to_count):
+    """D18 after D16 (sequential, beta = 0.1): B alone has the cut copy's
+    walk count (306), is traced at 0.9 epsilon and accuses nobody; the
+    alignment round then traces A, its only aligned candidate, at 0.1
+    epsilon, and accuses the leaker (an innocent with probability at most
+    CHECK_FAILURE in all, A15, F9)."""
+    s, a, b, copies = cut_to_count
+    leak = drop_pages(copies["dave"], [3])
+    assert len(signal.read(leak).positions) == s.walk_counts()[b] == 306
+    result = trace_document(s, leak, epsilon=CHECK_FAILURE)
+    assert result.doc_id == a and result.accused == ["dave"]
+    ident = result.identification
+    assert ident.stage == "aligned" and ident.traced == [b, a]
+    assert result.candidates == sorted([a, b])
+    layout = signal.read(leak)
+    found, _ = align.candidates(
+        s, signal.shapes(leak), layout.positions, tracing_floor(s, 4, CHECK_FAILURE)
+    )
+    assert [c.doc_id for c in found] == [a]
+    alone = _trace_aligned(s, layout, found[0], 4, 0.1 * CHECK_FAILURE, 64)
+    assert result.threshold == alone.threshold
+    assert result.operand_threshold == alone.operand_threshold
+
+
+def test_identify_names_the_document_after_an_aligned_round(cut_to_count):
+    """--identify runs whenever nobody is accused, the alignment round
+    included: a cut copy of A carrying no user's watermark (the original's
+    values plus seeded 0.05 pt noise) aligns with A, accuses nobody, and the
+    layout method names A."""
+    s, a, _, copies = cut_to_count
+    _, original, manifest = s.document(a)
+    rng = random.Random(5)
+    stray = signal.inject(
+        copies["alice"], manifest, [v + rng.gauss(0, 0.05) for v in original]
+    )
+    leak = drop_pages(stray, [3])
+    # Fails only if an innocent is accused: at most CHECK_FAILURE (A15, F9)
+    result = trace_document(s, leak, epsilon=CHECK_FAILURE, method="layout")
+    assert not result.accused
+    assert a in result.identification.traced
+    assert result.identification.scores and result.identification.document == a
+
+
+def test_a_cut_copy_named_by_its_doc_id_is_aligned_with_it(cut_to_count):
+    """--doc-id on a copy whose walk count differs from the named document's
+    (A without its last page): the copy is aligned with that document only
+    (D18) and traced at all of epsilon; B, which has the copy's count, is
+    not traced (an innocent is accused with probability at most
+    CHECK_FAILURE, F9)."""
+    s, a, _, copies = cut_to_count
+    leak = drop_pages(copies["dave"], [3])
+    result = trace_document(s, leak, doc_id=a, epsilon=CHECK_FAILURE)
+    assert result.doc_id == a and result.accused == ["dave"]
+    assert result.candidates == [a] and result.identification.stage == "doc-id"
+    layout = signal.read(leak)
+    candidate = align.candidate_for(s, a, signal.shapes(leak), layout.positions)
+    assert result.aligned == candidate.agreement == 306
+    alone = _trace_aligned(s, layout, candidate, 4, CHECK_FAILURE, 64)
+    assert result.threshold == alone.threshold
+
+
+def test_plausible_documents_are_traced_in_the_alignment_round(
+    cut_to_count, monkeypatch
+):
+    """With --identify, every plausible document (score >= PLAUSIBLE) not
+    already a candidate is traced in the alignment round on whatever values
+    line up with it, even fewer than M_min. The method's scores are fixed
+    here (no trace reads them, D16), so the round's set is still fixed
+    before any score: A cut to B's count, its values but 10 moved by
+    N(0, 20 pt), agrees with A on fewer than M_min values, so only the
+    method makes A a candidate; it shares the round's 0.1 epsilon alone."""
+    s, a, b, copies = cut_to_count
+    monkeypatch.setattr(trace_module, "_rank", lambda *args: {a: 0.9, b: 0.1})
+    _, original, manifest = s.document(a)
+    rng = random.Random(7)
+    moved = [v if i < 10 else v + rng.gauss(0, 20) for i, v in enumerate(original)]
+    leak = drop_pages(signal.inject(copies["dave"], manifest, moved), [3])
+    layout = signal.read(leak)
+    candidate = align.candidate_for(s, a, signal.shapes(leak), layout.positions)
+    floor = tracing_floor(s, 4, CHECK_FAILURE)
+    assert 10 <= candidate.agreement < floor
+    # Fails only if an innocent is accused: at most CHECK_FAILURE (A15, F9)
+    result = trace_document(s, leak, epsilon=CHECK_FAILURE, method="layout")
+    assert isinstance(result, NoAccusation)
+    assert result.identification.traced == [b, a]
+    assert result.identification.restructured == []
+    traced = result.results[a]
+    assert traced.aligned == candidate.agreement
+    alone = _trace_aligned(s, layout, candidate, 4, 0.1 * CHECK_FAILURE, 64)
+    assert traced.threshold == alone.threshold
+
+
+def test_identify_runs_only_when_the_same_count_round_accuses_nobody(
+    cut_to_count, monkeypatch
+):
+    """The opt-in method is only needed for the alignment round, so it runs
+    after the same-count round and only when that accuses nobody: an
+    intact copy of A is caught first and the method never runs; A cut to
+    B's count is not caught by B, so it runs once (an innocent is accused
+    with probability at most CHECK_FAILURE per trace, F9)."""
+    s, a, b, copies = cut_to_count
+    calls = []
+
+    def rank(store, pdf, method):
+        calls.append(method)
+        return {a: 0.9}
+
+    monkeypatch.setattr(trace_module, "_rank", rank)
+    caught = trace_document(s, copies["dave"], epsilon=CHECK_FAILURE, method="layout")
+    assert caught.accused == ["dave"] and caught.identification.stage == "structure"
+    assert calls == []
+    cut = drop_pages(copies["dave"], [3])
+    aligned = trace_document(s, cut, epsilon=CHECK_FAILURE, method="layout")
+    assert aligned.accused == ["dave"] and aligned.identification.stage == "aligned"
+    assert calls == ["layout"]

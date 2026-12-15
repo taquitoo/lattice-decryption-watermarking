@@ -172,9 +172,24 @@ def _identified(store: Store, ident, traced: str | None) -> None:
             f"{_METHOD[ident.method]} as {_document(store, doc)} "
             f"({score(doc)}), but the copy's structure differs from the stored "
             "one (re-distilled: its content streams rewritten, e.g. by printing "
-            "to PDF; or pages deleted or added): its layout values no longer "
+            "to PDF; it was not traced against that document): its layout values no longer "
             "line up with the stored ones, and tracing such copies is not "
             "implemented yet."
+        )
+    elif doc is not None and doc in ident.traced:
+        # A plausible document is traced too (D16), on the values that line
+        # up with it; below the tracing floor that could never accuse
+        k = ident.agreements.get(doc, 0)
+        low = (
+            " Fewer than the tracing floor line up: the copy was probably "
+            "re-distilled (its content streams rewritten, e.g. by printing to "
+            "PDF), and tracing such copies is not implemented yet."
+            if ident.min_values is not None and k < ident.min_values
+            else ""
+        )
+        print(
+            f"{_METHOD[ident.method]} as {_document(store, doc)} ({score(doc)}); "
+            f"traced on the {k} of its values that line up with the copy.{low}"
         )
     elif doc is not None:
         print(f"Its {how} is closest to {_document(store, doc)} ({score(doc)}).")
