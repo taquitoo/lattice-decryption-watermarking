@@ -316,17 +316,23 @@ void CryptoEngine::CheckStructure(const std::string &bytes, const char *tag,
     std::string t1 = makeTemplate(q - 1, length, params);
     std::string t2 = makeTemplate(ones, length, params);
     auto structure = std::make_shared<StructureTemplate>();
-    if (t1.size() == t0.size() && t2.size() == t0.size()) {
-      for (size_t i = 0; i < t0.size();) {
-        if (t0[i] == t1[i] && t0[i] == t2[i]) {
-          size_t begin = i;
-          while (i < t0.size() && t0[i] == t1[i] && t0[i] == t2[i]) {
-            ++i;
-          }
-          structure->runs.emplace_back(begin, i);
-        } else {
+    // Fixed-width coefficients make the three the same size; if a different
+    // OpenFHE build ever breaks that, the byte comparison below would be
+    // empty and only the total size checked: refuse instead (fail closed)
+    if (t1.size() != t0.size() || t2.size() != t0.size()) {
+      throw std::logic_error(
+          "CheckStructure: templates differ in size; this OpenFHE build "
+          "does not serialize coefficients at a fixed width");
+    }
+    for (size_t i = 0; i < t0.size();) {
+      if (t0[i] == t1[i] && t0[i] == t2[i]) {
+        size_t begin = i;
+        while (i < t0.size() && t0[i] == t1[i] && t0[i] == t2[i]) {
           ++i;
         }
+        structure->runs.emplace_back(begin, i);
+      } else {
+        ++i;
       }
     }
     structure->bytes = std::move(t0);
