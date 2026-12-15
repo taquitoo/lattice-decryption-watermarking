@@ -12,11 +12,11 @@ References in the tables are to `docs/DECISIONS.md` (A1, C7, …), `docs/THREAT_
 |---|---|---|---|---|
 | C++ engine tests | `engine/tests/test_*.cpp` | CTest | the scheme, tracing, serialization and configuration, white-box where useful | 6 executables, 146 checks |
 | Python engine tests | `engine/python/tests/` | pytest | the `ldw_engine` bindings: objects, bytes, parameter checks, errors; a large threshold calibration | 2 files, 24 functions, 55 collected tests |
-| Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, the statistics helpers, and the maintenance scripts | 14 files, 277 functions, 407 collected tests |
+| Middleware tests | `middleware/tests/` | pytest | the `ldw` package, one file per module, the statistics helpers, and the maintenance scripts | 14 files, 280 functions, 413 collected tests |
 | Corpus checks | `middleware/tests/test_corpus.py` with `corpus/` | pytest | nine real PDFs pinned by `corpus/manifest.json` and run through the whole pipeline | part of the middleware tests (47 collected tests) |
 | Wild corpus | `corpus/wild/run.py` with a fetched sample | `standard` by hand; `small` weekly in CI (`wild.yml`) | the Signal traversal on a producer-stratified sample of web PDFs (SafeDocs), and a survey of what they contain | 200 (`small`) or 2,000 (`standard`) files |
 
-In total: 146 C++ checks and 301 Python test functions (462 collected tests once parametrized: 447 in the fast tier, 15 in the slow one).
+In total: 146 C++ checks and 304 Python test functions (468 collected tests once parametrized: 453 in the fast tier, 15 in the slow one).
 
 The rules behind the layout are DECISIONS.md F6 (module tests: one executable or file per module, shared helpers in one place, no monolith), F7 (the corpus), F8 (tiers), F9 (statistical bounds), F10 (coverage), F11 (CI) and F12 (development logs: the reasoning behind many of the bounds below is in `docs/dev-logs/`).
 
@@ -335,7 +335,7 @@ Calibration of the accusation threshold over about 10⁴ innocent scores (G3, A1
 
 ## Middleware tests (`middleware/tests/`)
 
-### `test_signal.py` (fast, 73 functions, 110 collected)
+### `test_signal.py` (fast, 75 functions, 115 collected)
 
 The Signal/Syntax split (`ldw.signal`, C1–C10, C14, D5): which values are Signal, their units, chains, offsets, written precision, the baseline zeros, the fingerprint, the public read/rewrite API and the file-level properties a copy keeps (C11). Synthetic PDFs from `make_pdf`/`text_document`/`glyph_document`, and from `raw_pdf` for the file-level tests; no store. `assert_round_trip` checks that the Syntax has zeros, and that injecting the original Signal restores every word position (10⁻⁴ pt) and the extracted values.
 
@@ -414,6 +414,8 @@ The Signal/Syntax split (`ldw.signal`, C1–C10, C14, D5): which values are Sign
 | `test_shapes_join_to_the_fingerprint_order` | concatenated, the tokens are the walk's values in order (operator, operand, k, chain distance or `-`), one per value; each stream's hash is the SHA-256 of its tokens (a text document and `PIC.pdf`) | exact | fast | D18, D5 |
 | `test_shapes_size` | `PIC.pdf`'s `shape.json` is under 100 KB | exact | fast | D18 |
 | `test_shapes_use_the_read_only_walk` | on 12 pages of 1,500 path operators each, `signal.shapes`' Python memory peak (tracemalloc) stays below a quarter of the full walk's (`signal_values`): the read-only walk releases each stream | exact | fast | D18 |
+| `test_malformed_graphics_are_skipped_and_named` (a Form's resources, an /XObject entry, a Do operand, a Form /Matrix) | each malformed element is skipped, not a crash: `read()` names it once in `Layout.skipped` ("page 1: …") and still reads the page's values; `split()` raises a `SkippedElementWarning` naming it | exact, error path | fast | traversal audit 2026-12-15 |
+| `test_values_too_large_to_represent_are_left_unwatermarked` | a `cm` whose scale overflows a double: `split` warns (`SkippedElementWarning`) instead of raising OverflowError, `read()` skips the same values (same count, all positions finite) and names them, the sane Td chain is still read, and a copy reads back the same | exact, error path | fast | traversal audit finding 7 |
 
 ### `test_payload.py` (fast, 18 functions, 39 collected)
 
@@ -552,7 +554,7 @@ Aligning a partial leak with a stored document by slot shapes (`ldw.align`, D18)
 | `test_an_unreadable_document_is_skipped_not_fatal` | a stub store: a document whose original cannot be read is skipped as "unreadable" and one without shapes as "no shapes"; the readable one is still aligned | exact | fast | D18 |
 | `test_documents_that_cannot_reach_the_floor_are_never_matched_token_by_token` | two exact upper bounds (aligned pairs join identical tokens only; floor 35.8): a document sharing no token is skipped before its original is read; one sharing 40 tokens, whose unchanged stream disagrees by 5 pt and whose changed stream shares 20, is skipped before token matching; the identical document is found without it | exact | fast | D18 |
 
-### `test_trace.py` (65 functions, 75 collected; 3 slow)
+### `test_trace.py` (66 functions, 76 collected; 3 slow)
 
 Tracing a leaked PDF (`trace_document`; §6, A15, D5, D16, D17, D18, E3): conftest's store and copies, the glyph document's copies (`glyph_payload`), a `twice` fixture (the same PDF encrypted twice in a two-user store), a `siblings` fixture (a two-user store with the standard document, `sibling_pdf` and the document moved by 10 pt: one structure, one count, and alice's and bob's copies of each), and a `several` fixture (a two-user store with `a.pdf`, 3 pages of 40 lines; `b.pdf`, its template with 30 lines; `c.pdf`, 123 cm translations with a.pdf's Signal count and no text; and alice's and bob's copies of a.pdf), and an `aligned_store` fixture (20 users; a 6-page and a related 4-page text document, each with every user's copy).
 
@@ -574,6 +576,7 @@ Tracing a leaked PDF (`trace_document`; §6, A15, D5, D16, D17, D18, E3): confte
 | `test_documents_without_a_current_fingerprint_are_traced_as_candidates` | the stored fingerprint is the original's; without one, or with another format, the copy is still traced and accuses, labelled "values", also with `method="layout"` and with the layout and render fingerprints removed (no scores when a trace accused) | statistical, end-to-end | fast | D5, D16 |
 | `test_rounding_to_the_original_grid_erases_the_watermark` | rounding to whole units leaves exactly round(D w) per operand; the non-zero operands stay under a binomial bound; with three edited operands at most alice is accused | exact, statistical | fast | C9, A15 |
 | `test_operand_residual_is_the_chain_difference` | ⟨DᵀD r, w⟩ = ⟨D r, D w⟩ for the chain-difference operator (seeded) | exact | fast | E3 |
+| `test_a_malformed_element_is_reported_and_the_rest_traced` | a `5 Do` appended to alice's copy: the trace names it in `skipped` and accuses only alice | statistical, error path | fast | traversal audit 2026-12-15 |
 | `test_operand_threshold_is_the_per_trace_bound_of_the_rescaled_scores` | the absolute threshold is the engine's at (1 − β)ε/2 (β = 0.1); the operand threshold is the engine's for DᵀD r times ‖DᵀD r‖²/‖D r‖² | exact | fast | E3, A15 |
 | `test_trace_is_independent_of_the_batch_size` | batch sizes 1, 2 and 4 give bit-identical scores, thresholds and accusations | exact | fast | D6 (streaming keys) |
 | `test_trace_holds_one_batch_of_keys_at_a_time` | every `UserKey` of a batch is freed (weak references) before the next batch loads | exact | fast | D6 (streaming keys) |

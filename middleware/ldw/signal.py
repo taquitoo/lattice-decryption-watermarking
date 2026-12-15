@@ -58,6 +58,7 @@ import io
 import json
 import math
 import re
+import warnings
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -170,12 +171,19 @@ def _inherited(page: pikepdf.Object, key: str):
     return None
 
 
+class SkippedElementWarning(UserWarning):
+    """split skipped a malformed element (_walk): what it draws, if anything,
+    carries no watermark."""
+
+
 # The operators the walk reads (q Q BT ET cm Tm Td TD Do); a read-only walk
 # keeps only these
 _WALK_OPERATORS = frozenset(("q", "Q", "BT", "ET", "cm", "Tm", "Td", "TD", "Do"))
 
 
-def _walk(pdf: pikepdf.Pdf, keep: bool = True) -> tuple[list[_Stream], list[_Slot]]:
+def _walk(
+    pdf: pikepdf.Pdf, keep: bool = True, skipped: list[str] | None = None
+) -> tuple[list[_Stream], list[_Slot]]:
     """Parse every page and Form XObject stream and locate the Signal.
 
     keep=False is a read-only walk: each stream's parsed instructions are
@@ -188,10 +196,17 @@ def _walk(pdf: pikepdf.Pdf, keep: bool = True) -> tuple[list[_Stream], list[_Slo
     ancestor's parsed stream alive (traversal audit, 2026-12-15: 40 nested
     Forms of 40,000 path operators took 771 MB). Its streams carry
     instructions = None; the slots, their order and values are the same as
-    with keep=True."""
+    with keep=True.
+
+    A malformed element (resources or an /XObject entry that is not a
+    dictionary, a Do operand that is not a name, a Form /Matrix that is not
+    six numbers) is skipped, as viewers skip what they cannot draw, and
+    described in `skipped` when a list is given (traversal audit,
+    2026-12-15: before, it crashed the trace)."""
     streams: list[_Stream] = []
     slots: list[_Slot] = []
     visited: set = set()
+    pages_of: list[int] = []  # the page of each stream, for the notes
 
     def add(stream, instruction, operands, operand, op, k, prev=None):
         # k = 0 (a degenerate matrix), or a space so small that no decimal
@@ -199,13 +214,29 @@ def _walk(pdf: pikepdf.Pdf, keep: bool = True) -> tuple[list[_Stream], list[_Slo
         if k < WRITE_STEP:
             return None
         value = float(operands[operand])
+        if not (math.isfinite(k) and math.isfinite(value * k)):
+            # An operand or scale that overflows a double (a 400-digit real
+            # is valid syntax; traversal audit finding 7): left in the Syntax,
+            # on every side alike, and named in `skipped`
+            note(
+                pages_of[stream],
+                f"a {op} operand or scale too large to represent (not watermarked)",
+            )
+            return None
         slots.append(_Slot(stream, instruction, operand, k, prev, op, value))
         return len(slots) - 1
+
+    def note(page, what):
+        if skipped is not None:
+            message = f"page {page + 1}: {what}"
+            if message not in skipped:
+                skipped.append(message)
 
     def visit(owner, is_page, source, ctm, resources, page):
         # source (a page or a Form XObject) is parsed here, not by the caller,
         # so that no caller frame holds the parsed stream during the recursion
         index = len(streams)
+        pages_of.append(page)
         parsed = pikepdf.parse_content_stream(source)
         if keep:
             instructions = []
@@ -267,7 +298,18 @@ def _walk(pdf: pikepdf.Pdf, keep: bool = True) -> tuple[list[_Stream], list[_Slo
                     last = add(index, i, operands, 1, op, ky, chain[1])
                     chain[1] = last if last is not None else chain[1]
             elif op == "Do" and operands and resources is not None:
+                if not isinstance(resources, pikepdf.Dictionary):
+                    note(page, "resources that are not a dictionary (graphics skipped)")
+                    continue
                 xobjects = resources.get("/XObject")
+                if xobjects is not None and not isinstance(
+                    xobjects, pikepdf.Dictionary
+                ):
+                    note(page, "an /XObject entry that is not a dictionary (skipped)")
+                    continue
+                if not isinstance(operands[0], pikepdf.Name):
+                    note(page, f"a Do whose operand is not a name ({operands[0]!r})")
+                    continue
                 xobj = xobjects.get(operands[0]) if xobjects is not None else None
                 if (
                     xobj is None
@@ -279,7 +321,14 @@ def _walk(pdf: pikepdf.Pdf, keep: bool = True) -> tuple[list[_Stream], list[_Slo
                 if key in visited:
                     continue
                 visited.add(key)
-                matrix = _linear(list(xobj.get("/Matrix", [])))
+                raw_matrix = xobj.get("/Matrix", pikepdf.Array())
+                if not isinstance(raw_matrix, pikepdf.Array):
+                    note(
+                        page,
+                        f"graphic {operands[0]} has a /Matrix that is not an array (skipped)",
+                    )
+                    continue
+                matrix = _linear(list(raw_matrix))
                 inner = _mul(matrix, ctm) if matrix is not None else ctm
                 visit(
                     xobj,
@@ -743,6 +792,8 @@ class Layout:
     fingerprint: str
     positions: list[float]  # each walk value in page points (no coarse offsets)
     chains: list[int | None]  # as chains(), over the walk
+    # Malformed elements the walk skipped, one description each (_walk)
+    skipped: tuple[str, ...] = ()
 
     def signal(self, manifest: dict) -> list[float]:
         """The Signal (p - o per value) for a stored document's manifest: the
@@ -760,11 +811,13 @@ class Layout:
 def read(pdf_bytes: bytes) -> Layout:
     """Fingerprint, positions and chains of a PDF, parsing it once."""
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
-        streams, slots = _walk(pdf, keep=False)
+        skipped: list[str] = []
+        streams, slots = _walk(pdf, keep=False, skipped=skipped)
         return Layout(
             _fingerprint(streams, slots),
             _read_positions(slots),
             [slot.prev for slot in slots],
+            tuple(skipped),
         )
 
 
@@ -790,7 +843,13 @@ def split(pdf_bytes: bytes, *, baseline_zeros: bool = True):
     from that time only (the broadcaster and every study use the default).
     """
     with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
-        streams, slots = _walk(pdf)
+        skipped: list[str] = []
+        streams, slots = _walk(pdf, skipped=skipped)
+        for what in skipped:
+            warnings.warn(
+                SkippedElementWarning(f"unreadable element, not watermarked: {what}"),
+                stacklevel=2,
+            )
         profile = _profile(pdf, pdf_bytes, streams)
         zeros = (
             [i for i, slot in enumerate(slots) if _is_baseline_zero(streams, slot)]

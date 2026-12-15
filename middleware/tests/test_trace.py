@@ -1,10 +1,12 @@
 """Tracing a leaked PDF (paper §6; DECISIONS.md A15, D5, E3)."""
 
 import json
+import io
 import math
 import random
 import statistics
 
+import pikepdf
 import pytest
 
 from conftest import (
@@ -1541,3 +1543,18 @@ def test_identify_runs_only_when_the_same_count_round_accuses_nobody(
     aligned = trace_document(s, cut, epsilon=CHECK_FAILURE, method="layout")
     assert aligned.accused == ["dave"] and aligned.identification.stage == "aligned"
     assert calls == ["layout"]
+
+
+def test_a_malformed_element_is_reported_and_the_rest_traced(store, payload, copies):
+    """Traversal audit (2026-12-15): a malformed element in the leak (here a
+    Do whose operand is a number, appended to page 1) no longer crashes the
+    trace: the walk skips it, the result names it in `skipped`, and the
+    rest of the copy is traced (alice accused, nobody else with probability
+    at least 1 - CHECK_FAILURE, F9)."""
+    with pikepdf.open(io.BytesIO(copies["alice"])) as pdf:
+        pdf.pages[0].contents_add(pdf.make_stream(b"5 Do"), prepend=False)
+        out = io.BytesIO()
+        pdf.save(out)
+    result = trace_document(store, out.getvalue(), epsilon=CHECK_FAILURE)
+    assert result.accused == ["alice"]
+    assert result.skipped == ["page 1: a Do whose operand is not a name (5)"]

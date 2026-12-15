@@ -140,6 +140,8 @@ class TraceResult:
     # walk count): the stored values aligned and agreeing with the leak's;
     # None otherwise
     aligned: int | None = None
+    # What the reading of the leak skipped as unreadable (signal.Layout.skipped)
+    skipped: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -155,6 +157,8 @@ class NoAccusation:
     accused: list[str] = field(default_factory=list)  # always empty
     doc_id: None = None
     identification: Identification | None = None
+    # What the reading of the leak skipped as unreadable (signal.Layout.skipped)
+    skipped: list[str] = field(default_factory=list)
 
 
 def _operand_residual(residual: list[float], prev: list[int | None]):
@@ -357,10 +361,28 @@ def trace_document(
     n = store.user_count()
     if not n:
         raise ValueError("the store has no users")
-    if doc_id is not None:
-        return _trace_named(store, leaked_pdf, doc_id, n, epsilon, batch_size, method)
-
     layout = _read(leaked_pdf)
+    if doc_id is not None:
+        result = _trace_named(
+            store, leaked_pdf, layout, doc_id, n, epsilon, batch_size, method
+        )
+    else:
+        result = _trace_leak(store, leaked_pdf, layout, n, epsilon, batch_size, method)
+    if layout is not None:
+        result.skipped = list(layout.skipped)
+    return result
+
+
+def _trace_leak(
+    store: Store,
+    leaked_pdf: bytes,
+    layout: signal.Layout | None,
+    n: int,
+    epsilon: float,
+    batch_size: int,
+    method: str | None,
+) -> TraceResult | NoAccusation:
+    """trace_document without a named document, on the leak already read."""
     structural = store.fingerprints()
     # The candidates, their order and their number are fixed here, before
     # any score: from the leak (its walk count, values and fingerprint)
@@ -514,6 +536,7 @@ def trace_document(
 def _trace_named(
     store: Store,
     leaked_pdf: bytes,
+    layout: signal.Layout | None,
     ref: str,
     n: int,
     epsilon: float,
@@ -522,7 +545,6 @@ def _trace_named(
 ) -> TraceResult:
     """Trace against the document the caller named, at all of epsilon."""
     doc_id = identify.resolve_document(store.documents(), ref)
-    layout = _read(leaked_pdf)
     expected = store.walk_counts().get(doc_id)
     found = len(layout.positions) if layout is not None else None
     if found == expected:

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ldw_engine import Engine
 from . import shaping
+from .signal import SkippedElementWarning
 from .broadcast import UntraceableDocumentWarning, encrypt_document
 from .client import decrypt_document
 from .payload import Payload
@@ -65,7 +66,7 @@ def _add_user(args) -> None:
     )
 
 
-_OURS = (UntraceableDocumentWarning,)
+_OURS = (UntraceableDocumentWarning, SkippedElementWarning)
 
 
 def _shape_option(args) -> str | dict | None:
@@ -203,6 +204,8 @@ def _trace(args) -> None:
         epsilon=args.epsilon,
         method=args.identify,
     )
+    for what in result.skipped:
+        print(f"Skipped while reading the leak (unreadable, not traced): {what}")
     bound = f"P[any innocent user accused] <= {args.epsilon}, whatever the leakers did"
     if isinstance(result, NoAccusation):
         if not result.results:

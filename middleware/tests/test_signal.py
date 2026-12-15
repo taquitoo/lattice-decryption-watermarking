@@ -1,6 +1,7 @@
 """Signal/Syntax split: which values are Signal, their units, and round trips."""
 
 import io
+import math
 import zlib
 from decimal import Decimal
 
@@ -1440,3 +1441,77 @@ def test_shapes_use_the_read_only_walk():
         return top
 
     assert peak(signal.shapes) < peak(signal.signal_values) / 4
+
+
+def _with_page_resources(pdf_bytes: bytes, fn) -> bytes:
+    """A copy whose first page's /Resources is changed by fn(pdf, resources)."""
+    with pikepdf.open(io.BytesIO(pdf_bytes)) as pdf:
+        fn(pdf, pdf.pages[0].obj)
+        out = io.BytesIO()
+        pdf.save(out)
+        return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    "malformed, note",
+    [
+        ("resources", "resources that are not a dictionary"),
+        ("xobject", "an /XObject entry that is not a dictionary"),
+        ("operand", "a Do whose operand is not a name"),
+        ("matrix", "has a /Matrix that is not an array"),
+    ],
+)
+def test_malformed_graphics_are_skipped_and_named(malformed, note):
+    """Traversal audit (2026-12-15): resources (here a Form's) or an /XObject
+    entry that is not a dictionary, a Do operand that is not a name and a Form /Matrix
+    that is not an array crashed the walk (AttributeError, TypeError). The
+    walk now skips them as viewers do and names them: read() in
+    Layout.skipped (the tracer reports it), split() as a
+    SkippedElementWarning. The text drawn outside the Form is still read."""
+    body = b"BT /F1 12 Tf 72 700 Td (a) Tj 0 -14 Td (b) Tj ET q /Fx Do Q"
+    if malformed == "operand":
+        body = body.replace(b"/Fx Do", b"5 Do")
+    form = b"BT /F1 9 Tf 1 0 0 1 72 600 Tm (c) Tj ET /Fx Do"
+    pdf_bytes = make_pdf([body], xobjects={"Fx": ([1, 0, 0, 1, 0, 0], form)})
+
+    def corrupt(pdf, page):
+        if malformed == "resources":
+            # on the Form: qpdf repairs a page's on saving
+            page.Resources.XObject.Fx.Resources = 5
+        elif malformed == "xobject":
+            page.Resources.XObject = 5
+        elif malformed == "matrix":
+            page.Resources.XObject.Fx.Matrix = 5
+
+    pdf_bytes = _with_page_resources(pdf_bytes, corrupt)
+    layout = signal.read(pdf_bytes)
+    assert len(layout.skipped) == 1 and note in layout.skipped[0]
+    assert layout.skipped[0].startswith("page 1: ")
+    # the page's two Td (and the Form's Tm when the Form itself is read)
+    assert layout.positions[:4] == [72.0, 700.0, 72.0, 686.0]
+    with pytest.warns(signal.SkippedElementWarning, match=note):
+        signal.split(pdf_bytes)
+
+
+def test_values_too_large_to_represent_are_left_unwatermarked():
+    """Traversal audit finding 7 (2026-12-15): a cm whose scale is a real
+    that overflows a double (valid PDF syntax) made split raise
+    OverflowError. Such an operand or scale is now no Signal value, on every
+    side alike: split warns and leaves it in the Syntax, read() skips it the
+    same way (same walk count) and names it, and the Td chain under a sane
+    space is still read."""
+    huge = b"1" + b"0" * 400 + b".5"
+    body = (
+        b"q " + huge + b" 0 0 1 10 20 cm BT /F1 12 Tf 72 700 Td (a) Tj ET Q "
+        b"BT /F1 12 Tf 72 650 Td (b) Tj 0 -14 Td (c) Tj ET"
+    )
+    pdf_bytes = make_pdf([body])
+    with pytest.warns(signal.SkippedElementWarning, match="too large to represent"):
+        syntax, manifest, values = signal.split(pdf_bytes)
+    layout = signal.read(pdf_bytes)
+    assert all(math.isfinite(p) for p in layout.positions)
+    assert len(layout.positions) == len(values)
+    assert any("too large to represent" in s for s in layout.skipped)
+    assert values[-4:] == [72.0, 650.0, 72.0, 636.0]
+    copy = signal.inject(syntax, manifest, values)
+    assert signal.read(copy).positions == layout.positions
