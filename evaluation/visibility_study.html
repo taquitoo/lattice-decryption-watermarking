@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Document appearance study</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #f4f4f4; color: #222;
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #progress { position: fixed; top: 0; left: 0; height: 6px; width: 100%; background: #ddd; z-index: 5; }
+  #progress div { height: 100%; width: 0; background: #3b78c4; }
+  #screen { position: absolute; top: 6px; bottom: 0; left: 0; right: 0; overflow: auto; }
+  .text { max-width: 760px; margin: 24px auto; padding: 0 20px 60px; }
+  h1 { font-size: 24px; margin: 0 0 8px; }
+  button { font: inherit; padding: 8px 18px; border: 1px solid #888; background: #fff;
+    border-radius: 5px; cursor: pointer; }
+  button:hover { background: #eef3fa; }
+  button.primary { background: #3b78c4; color: #fff; border-color: #2d5f9f; }
+  button:disabled { opacity: .45; cursor: default; }
+  input[type=text] { font: inherit; padding: 5px 8px; width: 260px; }
+  .warn { background: #fff3cd; border: 1px solid #e0c36a; padding: 8px 12px; border-radius: 5px; margin: 10px 0; }
+  .ok { background: #e3f3e3; border: 1px solid #8cc58c; padding: 8px 12px; border-radius: 5px; margin: 10px 0; }
+  .fb { padding: 8px 12px; border-radius: 5px; margin: 6px 0; font-weight: 600; }
+  /* trial layout */
+  #trial { position: absolute; top: 0; bottom: 0; left: 0; right: 0; display: flex; flex-direction: column; }
+  #q { flex: 0 0 auto; text-align: center; font-size: 17px; padding: 4px 8px; height: 28px; }
+  #stage { flex: 1 1 auto; overflow: auto; background: #fff; }
+  #stage.b { display: flex; align-items: flex-start; justify-content: flex-start; overflow: auto; }
+  #stage img { display: block; image-rendering: pixelated; }
+  #pair { display: flex; gap: 24px; }
+  #pair .cell { outline: 1px solid #bbb; }
+  #bar { flex: 0 0 auto; background: #e9e9e9; border-top: 1px solid #bbb; padding: 8px 12px;
+    display: flex; align-items: center; gap: 12px; height: 70px; box-sizing: content-box; }
+  #bar textarea { flex: 1 1 auto; height: 58px; resize: none; font: 14px system-ui, sans-serif; padding: 4px 6px; }
+  #bar .btns { display: flex; gap: 10px; flex: 0 0 auto; }
+  #fb { position: absolute; left: 0; right: 0; top: 34px; text-align: center; z-index: 3; }
+  #cnt { font-size: 13px; color: #555; flex: 0 0 auto; min-width: 70px; }
+</style>
+</head>
+<body>
+<div id="progress"><div></div></div>
+<div id="screen"></div>
+<script src="manifest.js"></script>
+<script>
+"use strict";
+const M = JSON.parse(atob(window.PACKED));
+const KEY = "ldw-x20-state-v1";
+const $ = (s) => document.querySelector(s);
+const root = $("#screen");
+let S = null;            // persisted state
+let stepList = [];       // derived from S.plan, never stored
+
+// ---------- seeded random ----------
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function shuffle(arr, rnd) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+// ---------- schedule (blinded: opaque trial ids and image files only) ----------
+function pickSchedule() {
+  return crypto.getRandomValues(new Uint32Array(1))[0] % M.schedules.length;
+}
+
+function buildSteps() {
+  const sc = M.schedules[S.schedule];
+  const mk = (part, practice) => (t) => ({ type: "trial", t: { ...t, part, practice } });
+  const s = [{ type: "introA" }];
+  sc.A.forEach((t) => s.push(mk("A", false)(t)));
+  s.push({ type: "introB" });
+  sc.P.forEach((t) => s.push(mk("B", true)(t)));
+  s.push({ type: "afterPractice" });
+  sc.B.forEach((t) => s.push(mk("B", false)(t)));
+  s.push({ type: "end" });
+  stepList = s;
+}
+
+// ---------- persistence ----------
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* private mode */ } }
+function loadState() { try { return JSON.parse(localStorage.getItem(KEY)); } catch (e) { return null; } }
+
+// ---------- device ----------
+function deviceInfo() {
+  return {
+    devicePixelRatio: window.devicePixelRatio,
+    screen: [screen_.width, screen_.height], availScreen: [screen_.availWidth, screen_.availHeight],
+    viewport: [window.innerWidth, window.innerHeight], outer: [window.outerWidth, window.outerHeight],
+    colorDepth: screen_.colorDepth, userAgent: navigator.userAgent, language: navigator.language,
+    platform: navigator.platform, touchPoints: navigator.maxTouchPoints,
+    coarsePointer: matchMedia("(pointer: coarse)").matches,
+    timezoneOffsetMin: new Date().getTimezoneOffset(), time: new Date().toISOString(),
+  };
+}
+const screen_ = window.screen;
+const dprOk = () => M.scales.some((k) => Math.abs(k - window.devicePixelRatio) < 0.01);
+function variant() {  // the rendered scale to show: the one equal to dpr, else the nearest
+  const d = window.devicePixelRatio;
+  let best = M.scales[0];
+  for (const k of M.scales) if (Math.abs(Math.log(k / d)) < Math.abs(Math.log(best / d))) best = k;
+  return best;
+}
+
+// ---------- screens ----------
+function setProgress() {
+  const trials = stepList.filter((s) => s.type === "trial").length;
+  const done = stepList.slice(0, S.step).filter((s) => s.type === "trial").length;
+  $("#progress div").style.width = (100 * done / trials) + "%";
+}
+
+function showIntro() {
+  $("#progress div").style.width = "0%";
+  root.innerHTML = `<div class="text">
+    <h1>Document appearance study</h1>
+    <p>Thank you for helping. You will look at pages of documents and answer a short question about
+    each one. The whole study takes about <b>15 to 17 minutes</b> (two parts, with a short break between them).
+    You can stop and reopen this page; it remembers where you were.</p>
+    <ul>
+      <li>Use a <b>laptop or desktop computer</b> (not a phone or tablet), with the browser window maximised
+      (at least 1280 x 720) and the <b>browser zoom at 100%</b> (press Ctrl+0).</li>
+      <li>Sit at your <b>normal reading distance</b>. Do not use magnifiers, browser zoom, screenshots,
+      image editors or any other tool; just look at the screen.</li>
+      <li>Take your time, but do not over-deliberate: your first impression is what we want.</li>
+      <li>There are no right or wrong people here; if you are unsure, give your best guess.</li>
+    </ul>
+    <div id="dprbox"></div>
+    <p>Optional: a name or nickname for the results file (so you can tell your file apart):<br>
+    <input type="text" id="alias" maxlength="40" placeholder="alias (optional)"></p>
+    <p><button class="primary" id="start">Start</button></p>
+    <p style="font-size:13px;color:#666">Nothing leaves your computer. At the end you download one small file
+    and send it back to the person who sent you this study. Your device's screen size and browser
+    name are included in it.</p>
+  </div>`;
+  const upd = () => {
+    const d = window.devicePixelRatio;
+    $("#dprbox").innerHTML = dprOk()
+      ? `<div class="ok">Display check: OK (pixel ratio ${d}).</div>`
+      : `<div class="warn">Display check: your pixel ratio is ${d.toFixed(2)}, which this study cannot show exactly.
+         Press Ctrl+0 to reset the browser zoom, or press Ctrl+minus / Ctrl+plus until this box turns green
+         (pixel ratio 1 or 2). If it will not turn green you may continue, but please say so in the final comment.</div>`;
+  };
+  upd();
+  window.addEventListener("resize", upd);
+  $("#start").onclick = () => {
+    window.removeEventListener("resize", upd);
+    S = { schedule: pickSchedule(), alias: $("#alias").value.trim(), device: deviceInfo(),
+      step: 0, answers: [], endComment: "", started: new Date().toISOString() };
+    buildSteps(); save(); go();
+  };
+  const part = loadState();
+  if (part && part.answers && part.answers.length) {
+    const b = document.createElement("div");
+    b.className = "warn";
+    b.innerHTML = `A previous session was found (${part.answers.length} answers). <button id="res">Resume it</button>
+      <button id="dl0">Download what it has</button> <button id="fresh">Discard it and start again</button>`;
+    $(".text").insertBefore(b, $("#dprbox"));
+    $("#res").onclick = () => { S = part; buildSteps(); go(); };
+    $("#dl0").onclick = () => download(part);
+    $("#fresh").onclick = () => { localStorage.removeItem(KEY); b.remove(); };
+  }
+}
+
+function go() {
+  setProgress();
+  const st = stepList[S.step];
+  if (st.type === "introA") return showIntroA();
+  if (st.type === "introB") return showIntroB();
+  if (st.type === "afterPractice") return showAfterPractice();
+  if (st.type === "end") return showEnd();
+  return showTrial(st.t);
+}
+const next = () => { S.step++; save(); go(); };
+
+function showIntroA() {
+  root.innerHTML = `<div class="text"><h1>Part 1 of 2: single pages (about 7 minutes)</h1>
+    <p>You will see one document page at a time, at normal size (scroll down if the page is longer than your
+    window). For each page, answer:</p>
+    <p style="font-size:18px"><b>"Does anything on this page look misaligned or uneven?"</b></p>
+    <p>Click <b>Yes</b> or <b>No</b> (keyboard: Y / N). There is an optional comment box under each page if you
+    want to tell us what you noticed. About 70 pages; there is no feedback.</p>
+    <p><button class="primary" id="go">Begin part 1</button></p></div>`;
+  $("#go").onclick = next;
+}
+function showIntroB() {
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const small = vw < 1260 || vh < 700;
+  root.innerHTML = `<div class="text"><h1>Part 2 of 2: two copies (about 8 minutes)</h1>
+    <p>Part 1 is done. You may take a short break now.</p>
+    <p>In this part you see <b>two copies of the same piece of a page</b>, side by side. <b>One of the two has been
+    slightly altered.</b> Click the one you think is altered (keyboard: left / right arrow). If you cannot tell,
+    guess; guessing is expected for many of them. Some pieces are enlarged. There are about 60 pairs.</p>
+    <p>First come <b>3 practice pairs</b> with an obvious alteration; they tell you whether you were right. After
+    them there is no more feedback.</p>
+    ${small ? `<div class="warn">Your window is ${vw} x ${vh}; the two copies need about 1260 x 700. Maximise the
+    window (or press F11) so that nothing needs scrolling.</div>` : ""}
+    <p><button class="primary" id="go">Begin the practice</button></p></div>`;
+  $("#go").onclick = next;
+}
+function showAfterPractice() {
+  root.innerHTML = `<div class="text"><h1>Practice done</h1>
+    <p>From now on there is no feedback, and many alterations will be much smaller than in the practice
+    (some pairs may look identical to you; guess).</p>
+    <p><button class="primary" id="go">Begin part 2</button></p></div>`;
+  $("#go").onclick = next;
+}
+
+function showEnd() {
+  $("#progress div").style.width = "100%";
+  root.innerHTML = `<div class="text"><h1>All done, thank you!</h1>
+    <p>Any final comment (optional)? For example: what made you answer Yes or pick one side, anything odd about
+    your screen or the study.</p>
+    <p><textarea id="endc" rows="5" style="width:100%;font:inherit"></textarea></p>
+    <p><button class="primary" id="dl">Download my results</button></p>
+    <p>Please send the downloaded file back to whoever sent you the study.</p></div>`;
+  $("#endc").value = S.endComment || "";
+  $("#endc").oninput = () => { S.endComment = $("#endc").value; save(); };
+  $("#dl").onclick = () => { S.endComment = $("#endc").value; S.finished = new Date().toISOString(); save(); download(S); };
+}
+
+function download(state) {
+  const out = { study: "X20", version: 2, schedule: state.schedule, alias: state.alias, device: state.device,
+    started: state.started, finished: state.finished || null, end_comment: state.endComment,
+    complete: state.answers.length === stepList.filter((s) => s.type === "trial").length,
+    trials: state.answers };
+  const blob = new Blob([JSON.stringify(out, null, 1)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `ldw-x20-${(state.alias || "judge").replace(/[^\w-]+/g, "_")}-${state.schedule}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+// ---------- trials ----------
+const cache = new Map();
+function loadImg(path) {
+  if (!cache.has(path)) {
+    const im = new Image();
+    im.src = path;
+    cache.set(path, im.decode().then(() => im).catch(() => im));
+  }
+  return cache.get(path);
+}
+function fileOf(f) { return "i/" + f[String(variant())]; }
+function preloadNext() {
+  for (let j = S.step + 1; j < Math.min(S.step + 3, stepList.length); j++) {
+    const st = stepList[j];
+    if (st.type !== "trial") break;
+    const t = st.t;
+    for (const k of ["f", "l", "r"]) if (t[k]) loadImg(fileOf(t[k]));
+  }
+}
+
+let trialLive = null;
+async function showTrial(t) {
+  const isB = t.part === "B";
+  const k = variant();
+  const q = isB
+    ? "One of the two has been slightly altered: which one? (guess if unsure)"
+    : "Does anything on this page look misaligned or uneven?";
+  root.innerHTML = `<div id="trial"><div id="q">${t.practice ? "<b>PRACTICE</b> &mdash; " : ""}${q}</div>
+    <div id="fb"></div>
+    <div id="stage" class="${isB ? "b" : ""}"></div>
+    <div id="bar"><span id="cnt"></span>
+      <textarea id="cm" placeholder="Optional comment about this one"></textarea>
+      <div class="btns">${isB
+        ? `<button id="bl" disabled>&larr; Left is altered</button><button id="br" disabled>Right is altered &rarr;</button>`
+        : `<button id="bn" disabled>No (N)</button><button id="by" disabled>Yes (Y)</button>`}</div></div></div>`;
+  const nTr = stepList.filter((s) => s.type === "trial" && s.t.part === t.part && !s.t.practice).length;
+  const idx = stepList.slice(0, S.step + 1).filter((s) => s.type === "trial" && s.t.part === t.part && !s.t.practice).length;
+  $("#cnt").textContent = t.practice ? "practice" : `${idx} / ${nTr}`;
+  const stage = $("#stage");
+  const imgs = [];
+  const mkImg = async (f) => {
+    const base = await loadImg(fileOf(f));
+    const im = new Image();
+    im.src = base.src;
+    await im.decode().catch(() => {});
+    im.style.width = (im.naturalWidth / k) + "px";
+    im.style.height = (im.naturalHeight / k) + "px";
+    imgs.push(im);
+    return im;
+  };
+  let altered = null;
+  if (isB) {
+    const left = await mkImg(t.l), right = await mkImg(t.r), o = left;
+    const pair = document.createElement("div");
+    pair.id = "pair";
+    for (const im of [left, right]) {
+      const cell = document.createElement("div");
+      cell.className = "cell";
+      cell.appendChild(im);
+      pair.appendChild(cell);
+    }
+    const w = Math.round(2 * o.naturalWidth / k + 24);
+    pair.style.marginLeft = Math.max(0, Math.floor((window.innerWidth - w) / 2)) + "px";
+    pair.style.marginTop = "6px";
+    stage.appendChild(pair);
+  } else {
+    const im = await mkImg(t.f);
+    const w = Math.round(im.naturalWidth / k);
+    im.style.marginLeft = Math.max(0, Math.floor((window.innerWidth - 20 - w) / 2)) + "px";
+    stage.appendChild(im);
+    stage.scrollTop = 0;
+  }
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const d = window.devicePixelRatio;
+  const oneToOne = imgs.every((im) => Math.abs(im.getBoundingClientRect().width * d - im.naturalWidth) < 0.01);
+  const t0 = performance.now();
+  const btns = [...root.querySelectorAll(".btns button")];
+  btns.forEach((b) => (b.disabled = false));
+  let answered = false;
+  const answer = (a) => {
+    if (answered) return;
+    answered = true;
+    const rt = Math.round(performance.now() - t0);
+    const rec = { part: t.part, trial: t.t, answer: a, rt_ms: rt, comment: $("#cm").value.trim(),
+      practice: t.practice, one_to_one: oneToOne, scale_shown: k, dpr: d };
+    S.answers.push(rec);
+    trialLive = null;
+    if (t.practice) {
+      const ok = a === t.alt;
+      $("#fb").innerHTML = `<span class="fb" style="background:${ok ? "#cfeccf" : "#f6d3d3"}">${ok ? "Correct" : "Not quite"}: the altered
+        one was the ${t.alt} one.</span> <button id="cont" class="primary">Continue</button>`;
+      btns.forEach((b) => (b.disabled = true));
+      $("#cont").onclick = next;
+      save();
+      return;
+    }
+    save();
+    stage.innerHTML = "";
+    setTimeout(next, 250);
+  };
+  trialLive = {
+    key: (e) => {
+      if (e.target && e.target.tagName === "TEXTAREA") return;
+      const c = e.key.toLowerCase();
+      if (isB) { if (c === "arrowleft") answer("left"); if (c === "arrowright") answer("right"); }
+      else { if (c === "y") answer("yes"); if (c === "n") answer("no"); }
+    },
+  };
+  if (isB) { $("#bl").onclick = () => answer("left"); $("#br").onclick = () => answer("right"); }
+  else { $("#by").onclick = () => answer("yes"); $("#bn").onclick = () => answer("no"); }
+  preloadNext();
+}
+document.addEventListener("keydown", (e) => { if (trialLive) trialLive.key(e); });
+
+// ---------- start ----------
+(function init() {
+  const part = loadState();
+  S = null;
+  if (part && part.answers) {
+    // an unfinished or finished session exists: offered on the intro screen
+  }
+  showIntro();
+})();
+</script>
+</body>
+</html>
