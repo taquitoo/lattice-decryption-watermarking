@@ -29,7 +29,15 @@ spacing change, and the pixel difference of the two renders actually shown (dpr 
                                                   # the sizes a stored render lacks
     uv run python evaluation/visibility.py package                    # build/visibility/package/
     uv run python evaluation/visibility.py check                      # pixel/size checks
-    uv run python evaluation/visibility.py load <results dir>         # merge judges' JSON
+    uv run python evaluation/visibility.py add <result.json ...>      # store a judge's answers
+    uv run python evaluation/visibility.py load [<results dir>]       # merge judges' JSON
+
+Answers are kept in git (the user, 2026-12-17): `add` copies each received result to
+docs/evaluation/data/x20/responses/ under a pseudonym (judge1, judge2, ...; the names
+typed as session names stay in build/visibility/aliases.json, never in git), and the
+answer keys (which page and size each opaque trial id was, per schedule) are committed
+next to them as key-v1.json.gz (version 1 results) and key-v2.json.gz (version 2), so
+the answers decode from a fresh clone.
 
 Run `render` under `ulimit -v 2500000` with OMP_NUM_THREADS=1 (7 GB machine; take
 build/.heavy.lock when no other long run holds it).
@@ -76,6 +84,37 @@ N_JUDGE = 42  # pages per judge: 7 per condition
 MAX_PAGE = (1100, 1500)  # CSS px at 100%: Letter 816x1056, A4 794x1123, slides 960x540
 MIN_WORDS_A = 60
 PX = 96 / 72  # CSS px per pt
+DATA = ROOT / "docs" / "evaluation" / "data" / "x20"  # answers and keys, kept in git
+RESPONSES = DATA / "responses"
+ALIASES = OUT / "aliases.json"  # pseudonym -> typed session name; local only
+KEY_FILES = {
+    3: DATA / "key-v1.json.gz",
+    4: DATA / "key-v2.json.gz",
+}  # by result version
+
+
+def write_key(version: int, schedules: dict) -> None:
+    """The committed answer key of a results version: seed and trials per schedule."""
+    import gzip
+
+    DATA.mkdir(parents=True, exist_ok=True)
+    blob = json.dumps(schedules, separators=(",", ":"), sort_keys=True).encode()
+    KEY_FILES[version].write_bytes(gzip.compress(blob, mtime=0))
+
+
+def read_keys() -> dict:
+    """Answer keys by results version: the committed ones, else the local plans."""
+    import gzip
+
+    keys = {}
+    for v, f in KEY_FILES.items():
+        if f.exists():
+            keys[v] = json.loads(gzip.decompress(f.read_bytes()))
+    local = {4: OUT / "plan.json", 3: OUT / "plan-v1.json"}
+    for v, f in local.items():
+        if v not in keys and f.exists():
+            keys[v] = json.loads(f.read_text())["schedules"]
+    return keys
 
 
 def log(*a) -> None:
@@ -543,6 +582,7 @@ def package(args) -> None:
         keys[i] = {"seed": sc["seed"], "trials": key}
     plan_["schedules"] = {str(i): v for i, v in keys.items()}
     (OUT / "plan.json").write_text(json.dumps(plan_, indent=1))
+    write_key(4, plan_["schedules"])  # seeded: unchanged unless the pool changes
     if PKG.exists():
         shutil.rmtree(PKG)
     (PKG / "i").mkdir(parents=True)
@@ -625,16 +665,47 @@ def check(args) -> None:
 # --- Loader ----------------------------------------------------------------------------
 
 
+def add(args) -> None:
+    """Store received results in git under a pseudonym: a session already stored keeps
+    its pseudonym (and is replaced only by a copy with more trials), a new one gets the
+    next judgeN. The typed session name goes to the local ALIASES file only."""
+    RESPONSES.mkdir(parents=True, exist_ok=True)
+    aliases = json.loads(ALIASES.read_text()) if ALIASES.exists() else {}
+    stored = {}  # session -> (pseudonym, trials)
+    for f in RESPONSES.glob("judge*.json"):
+        r = json.loads(f.read_text())
+        stored[r.get("session") or f.stem] = (f.stem, len(r["trials"]))
+    for src in args.files:
+        r = json.loads(Path(src).read_text())
+        assert r.get("study") == "X20" and "trials" in r, f"{src}: not an X20 result"
+        assert r.get("version", 3) in read_keys(), f"{src}: no key for its version"
+        sid = r.get("session") or Path(src).name
+        if sid in stored:
+            name, n = stored[sid]
+            if len(r["trials"]) <= n:
+                log(f"{src}: session already stored as {name}, skipped")
+                continue
+        else:
+            nums = [int(v[5:]) for v, _ in stored.values()] + [
+                int(k[5:]) for k in aliases
+            ]
+            name = f"judge{max(nums, default=0) + 1}"
+        aliases[name] = r.get("alias")
+        r["alias"] = name
+        (RESPONSES / f"{name}.json").write_text(json.dumps(r, indent=1) + "\n")
+        stored[sid] = (name, len(r["trials"]))
+        log(f"{src}: stored as {name} ({len(r['trials'])} trials)")
+    OUT.mkdir(parents=True, exist_ok=True)
+    ALIASES.write_text(json.dumps(aliases, indent=1))
+
+
 def load(args) -> None:
-    """Merge the judges' JSON files, decoding trial ids through plan.json."""
-    d = Path(args.dir)
-    # Results of version 4 decode with plan.json; version 3 (the first study, with its
-    # two-alternative part) with plan-v1.json, the plan as it was then.
-    plans = {
-        4: json.loads((OUT / "plan.json").read_text())["schedules"],
-    }
-    if (OUT / "plan-v1.json").exists():
-        plans[3] = json.loads((OUT / "plan-v1.json").read_text())["schedules"]
+    """Merge the judges' JSON files (default: the ones kept in git), decoding trial ids
+    through the answer keys; merged.json and merged.csv go to build/visibility/."""
+    d = Path(args.dir) if args.dir else RESPONSES
+    # Results of version 4 decode with key-v2; version 3 (the first study, with its
+    # two-alternative part) with key-v1, the plan as it was then.
+    plans = read_keys()
     rows, judges = [], []
     # One result per session (version 3: a session may arrive both downloaded
     # and pasted from Copy): the one with the most trials is kept
@@ -695,11 +766,12 @@ def load(args) -> None:
                     else None,
                 }
             )
-    (d / "merged.json").write_text(
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "merged.json").write_text(
         json.dumps({"judges": judges, "trials": rows}, indent=1)
     )
     if rows:
-        with (d / "merged.csv").open("w", newline="") as fh:
+        with (OUT / "merged.csv").open("w", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=list(rows[0]))
             w.writeheader()
             for r in rows:
@@ -709,7 +781,9 @@ def load(args) -> None:
                         for k, v in r.items()
                     }
                 )
-    log(f"{len(judges)} judges, {len(rows)} trials -> {d / 'merged.json'}, merged.csv")
+    log(
+        f"{len(judges)} judges, {len(rows)} trials -> {OUT / 'merged.json'}, merged.csv"
+    )
 
 
 def main() -> None:
@@ -720,14 +794,17 @@ def main() -> None:
         p.add_argument("--only", nargs="*")
     sub.add_parser("package")
     sub.add_parser("check")
+    p = sub.add_parser("add")
+    p.add_argument("files", nargs="+")
     p = sub.add_parser("load")
-    p.add_argument("dir")
+    p.add_argument("dir", nargs="?")
     args = ap.parse_args()
     {
         "plan": plan,
         "render": render_all,
         "package": package,
         "check": check,
+        "add": add,
         "load": load,
     }[args.cmd](args)
 

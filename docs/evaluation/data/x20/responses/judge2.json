@@ -1,0 +1,502 @@
+{
+ "study": "X20",
+ "version": 4,
+ "session": "mxrjeam0-9m2f3r16a5kn0",
+ "schedule": 4,
+ "alias": "judge2",
+ "device": {
+  "devicePixelRatio": 1,
+  "screen": [
+   1536,
+   864
+  ],
+  "availScreen": [
+   1536,
+   864
+  ],
+  "viewport": [
+   1920,
+   928
+  ],
+  "outer": [
+   1536,
+   864
+  ],
+  "colorDepth": 24,
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+  "language": "en-GB",
+  "platform": "Win32",
+  "touchPoints": 0,
+  "coarsePointer": false,
+  "timezoneOffsetMin": 0,
+  "time": "2026-12-17T12:29:53.592Z"
+ },
+ "started": "2026-12-17T12:29:53.592Z",
+ "finished": "2026-12-17T12:42:35.254Z",
+ "end_comment": "",
+ "complete": true,
+ "trials": [
+  {
+   "part": "A",
+   "trial": "tfab5b009",
+   "answer": "no",
+   "rt_ms": 12920,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t343ed396",
+   "answer": "no",
+   "rt_ms": 12152,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "teb76b51a",
+   "answer": "no",
+   "rt_ms": 11531,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t0a2daa75",
+   "answer": "no",
+   "rt_ms": 14478,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "tf09d8781",
+   "answer": "no",
+   "rt_ms": 10808,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "tcf7be1e9",
+   "answer": "yes",
+   "rt_ms": 61512,
+   "comment": "The layout in itself its supposed to a messy thing, so it's impossible to tell. I'll say yes just because that's the nature of this document.",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t6744ce75",
+   "answer": "no",
+   "rt_ms": 17971,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t67bac3f5",
+   "answer": "no",
+   "rt_ms": 10044,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t8cd46650",
+   "answer": "no",
+   "rt_ms": 4757,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t0c9fd89e",
+   "answer": "no",
+   "rt_ms": 6963,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t3a846225",
+   "answer": "no",
+   "rt_ms": 32483,
+   "comment": "With foreign characters it's hard to tell",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "tedbf15e6",
+   "answer": "no",
+   "rt_ms": 11080,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t3c8cda22",
+   "answer": "no",
+   "rt_ms": 14024,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t220777b7",
+   "answer": "no",
+   "rt_ms": 14569,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t3c1bf93a",
+   "answer": "no",
+   "rt_ms": 11924,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "tadfcfa5a",
+   "answer": "yes",
+   "rt_ms": 25362,
+   "comment": "Restautant zum.",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t4deb9393",
+   "answer": "no",
+   "rt_ms": 7606,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t0c92f97e",
+   "answer": "yes",
+   "rt_ms": 17698,
+   "comment": "second horizontal line of the table",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "tb1020faf",
+   "answer": "yes",
+   "rt_ms": 38019,
+   "comment": "hyphens",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t055478c9",
+   "answer": "yes",
+   "rt_ms": 14167,
+   "comment": "hyphens",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t501be466",
+   "answer": "no",
+   "rt_ms": 18627,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t6481dd28",
+   "answer": "no",
+   "rt_ms": 6722,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t0035c9ea",
+   "answer": "no",
+   "rt_ms": 14941,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "tdf25a465",
+   "answer": "no",
+   "rt_ms": 16779,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t6d208e82",
+   "answer": "no",
+   "rt_ms": 72574,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t223361d5",
+   "answer": "no",
+   "rt_ms": 12706,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "tf8e89f84",
+   "answer": "yes",
+   "rt_ms": 38055,
+   "comment": "Big gap between 50 and 51, and some others.",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "tbe519a20",
+   "answer": "no",
+   "rt_ms": 11979,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "tb9869b03",
+   "answer": "no",
+   "rt_ms": 6938,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t589cc939",
+   "answer": "no",
+   "rt_ms": 8419,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "td82236bf",
+   "answer": "no",
+   "rt_ms": 20535,
+   "comment": "Hard to tell with foreign characters",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t6bd79b1e",
+   "answer": "no",
+   "rt_ms": 9703,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "tf59a9967",
+   "answer": "no",
+   "rt_ms": 14383,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t810b5adf",
+   "answer": "yes",
+   "rt_ms": 33793,
+   "comment": "Drawing's lines blatantly misplaced",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t94e3643c",
+   "answer": "yes",
+   "rt_ms": 16070,
+   "comment": "Cell corners misalignments",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "ta3dde328",
+   "answer": "no",
+   "rt_ms": 21836,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t140aa784",
+   "answer": "no",
+   "rt_ms": 6251,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t3799d493",
+   "answer": "no",
+   "rt_ms": 7534,
+   "comment": "Foreign language",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "taef38476",
+   "answer": "no",
+   "rt_ms": 18000,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "t751c2e62",
+   "answer": "no",
+   "rt_ms": 19409,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "td8807113",
+   "answer": "no",
+   "rt_ms": 7690,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  },
+  {
+   "part": "A",
+   "trial": "td94899e4",
+   "answer": "no",
+   "rt_ms": 5526,
+   "comment": "",
+   "practice": false,
+   "one_to_one": true,
+   "scale_shown": 1,
+   "dpr": 1
+  }
+ ]
+}
