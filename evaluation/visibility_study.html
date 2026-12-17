@@ -20,20 +20,15 @@
   input[type=text] { font: inherit; padding: 5px 8px; width: 260px; }
   .warn { background: #fff3cd; border: 1px solid #e0c36a; padding: 8px 12px; border-radius: 5px; margin: 10px 0; }
   .ok { background: #e3f3e3; border: 1px solid #8cc58c; padding: 8px 12px; border-radius: 5px; margin: 10px 0; }
-  .fb { padding: 8px 12px; border-radius: 5px; margin: 6px 0; font-weight: 600; }
   /* trial layout */
   #trial { position: absolute; top: 0; bottom: 0; left: 0; right: 0; display: flex; flex-direction: column; }
   #q { flex: 0 0 auto; text-align: center; font-size: 17px; padding: 4px 8px; height: 28px; }
   #stage { flex: 1 1 auto; overflow: auto; background: #fff; }
-  #stage.b { display: flex; align-items: flex-start; justify-content: flex-start; overflow: auto; }
   #stage img { display: block; image-rendering: pixelated; }
-  #pair { display: flex; gap: 24px; }
-  #pair .cell { outline: 1px solid #bbb; }
   #bar { flex: 0 0 auto; background: #e9e9e9; border-top: 1px solid #bbb; padding: 8px 12px;
     display: flex; align-items: center; gap: 12px; height: 70px; box-sizing: content-box; }
   #bar textarea { flex: 1 1 auto; height: 58px; resize: none; font: 14px system-ui, sans-serif; padding: 4px 6px; }
   #bar .btns { display: flex; gap: 10px; flex: 0 0 auto; }
-  #fb { position: absolute; left: 0; right: 0; top: 34px; text-align: center; z-index: 3; }
   #cnt { font-size: 13px; color: #555; flex: 0 0 auto; min-width: 70px; }
 </style>
 </head>
@@ -44,7 +39,7 @@
 <script>
 "use strict";
 const M = JSON.parse(atob(window.PACKED));
-const KEY = "ldw-x20-state-v1";
+const KEY = "ldw-x20-state-v2";  // version 2 of the study: a saved version 1 session is not resumed
 const $ = (s) => document.querySelector(s);
 const root = $("#screen");
 let S = null;            // persisted state
@@ -74,13 +69,8 @@ function pickSchedule() {
 
 function buildSteps() {
   const sc = M.schedules[S.schedule];
-  const mk = (part, practice) => (t) => ({ type: "trial", t: { ...t, part, practice } });
   const s = [{ type: "introA" }];
-  sc.A.forEach((t) => s.push(mk("A", false)(t)));
-  s.push({ type: "introB" });
-  sc.P.forEach((t) => s.push(mk("B", true)(t)));
-  s.push({ type: "afterPractice" });
-  sc.B.forEach((t) => s.push(mk("B", false)(t)));
+  sc.A.forEach((t) => s.push({ type: "trial", t: { ...t, part: "A", practice: false } }));
   s.push({ type: "end" });
   stepList = s;
 }
@@ -126,7 +116,7 @@ function showIntro() {
   root.innerHTML = `<div class="text">
     <h1>Document appearance study</h1>
     <p>Thank you for helping. You will look at pages of documents and answer a short question about
-    each one. The whole study takes about <b>15 to 17 minutes</b> (two parts, with a short break between them).
+    each one. The whole study takes about <b>10 minutes</b>.
     You can stop and reopen this page; it remembers where you were.</p>
     <ul>
       <li>Use a <b>laptop or desktop computer</b> (not a phone or tablet), with the browser window maximised
@@ -179,50 +169,25 @@ function go() {
   setProgress();
   const st = stepList[S.step];
   if (st.type === "introA") return showIntroA();
-  if (st.type === "introB") return showIntroB();
-  if (st.type === "afterPractice") return showAfterPractice();
   if (st.type === "end") return showEnd();
   return showTrial(st.t);
 }
 const next = () => { S.step++; save(); go(); };
 
 function showIntroA() {
-  root.innerHTML = `<div class="text"><h1>Part 1 of 2: single pages (about 7 minutes)</h1>
+  root.innerHTML = `<div class="text"><h1>Single pages (about 10 minutes)</h1>
     <p>You will see one document page at a time, at normal size (scroll down if the page is longer than your
     window). For each page, answer:</p>
     <p style="font-size:18px"><b>"Does anything on this page look misaligned or uneven?"</b></p>
-    <p>Click <b>Yes</b> or <b>No</b> (keyboard: Y / N). There is an optional comment box under each page if you
-    want to tell us what you noticed. About 70 pages; there is no feedback.</p>
-    <p><button class="primary" id="go">Begin part 1</button></p></div>`;
+    <p>Click <b>Yes</b> or <b>No</b> (keyboard: Y / N); if you click the wrong one, <b>Back</b> (B) returns to the previous page. There is an optional comment box under each page if you
+    want to tell us what you noticed. About 40 pages; there is no feedback. Most pages will look perfectly fine; on some, the change is too small to see, so answer what you actually see.</p>
+    <p><button class="primary" id="go">Begin</button></p></div>`;
   $("#go").onclick = next;
 }
-function showIntroB() {
-  const vw = window.innerWidth, vh = window.innerHeight;
-  const small = vw < 1260 || vh < 700;
-  root.innerHTML = `<div class="text"><h1>Part 2 of 2: two copies (about 8 minutes)</h1>
-    <p>Part 1 is done. You may take a short break now.</p>
-    <p>In this part you see <b>two copies of the same piece of a page</b>, side by side. <b>One of the two has been
-    slightly altered.</b> Click the one you think is altered (keyboard: left / right arrow). If you cannot tell,
-    guess; guessing is expected for many of them. Some pieces are enlarged. There are about 60 pairs.</p>
-    <p>First come <b>3 practice pairs</b> with an obvious alteration; they tell you whether you were right. After
-    them there is no more feedback.</p>
-    ${small ? `<div class="warn">Your window is ${vw} x ${vh}; the two copies need about 1260 x 700. Maximise the
-    window (or press F11) so that nothing needs scrolling.</div>` : ""}
-    <p><button class="primary" id="go">Begin the practice</button></p></div>`;
-  $("#go").onclick = next;
-}
-function showAfterPractice() {
-  root.innerHTML = `<div class="text"><h1>Practice done</h1>
-    <p>From now on there is no feedback, and many alterations will be much smaller than in the practice
-    (some pairs may look identical to you; guess).</p>
-    <p><button class="primary" id="go">Begin part 2</button></p></div>`;
-  $("#go").onclick = next;
-}
-
 function showEnd() {
   $("#progress div").style.width = "100%";
   root.innerHTML = `<div class="text"><h1>All done, thank you!</h1>
-    <p>Any final comment (optional)? For example: what made you answer Yes or pick one side, anything odd about
+    <p>Any final comment (optional)? For example: what made you answer Yes, anything odd about
     your screen or the study.</p>
     <p><textarea id="endc" rows="5" style="width:100%;font:inherit"></textarea></p>
     <p><button class="primary" id="fin">Finish</button></p>
@@ -248,7 +213,7 @@ function showEnd() {
 }
 
 function result(state, final) {
-  return { study: "X20", version: 3, session: state.sid || null, schedule: state.schedule, alias: state.alias,
+  return { study: "X20", version: 4, session: state.sid || null, schedule: state.schedule, alias: state.alias,
     device: state.device, started: state.started, finished: final ? (state.finished || null) : null,
     end_comment: state.endComment,
     complete: state.answers.length === stepList.filter((s) => s.type === "trial").length,
@@ -290,28 +255,22 @@ function preloadNext() {
     const st = stepList[j];
     if (st.type !== "trial") break;
     const t = st.t;
-    for (const k of ["f", "l", "r"]) if (t[k]) loadImg(fileOf(t[k]));
+    loadImg(fileOf(t.f));
   }
 }
 
 let trialLive = null;
 async function showTrial(t) {
-  const isB = t.part === "B";
   const k = variant();
-  const q = isB
-    ? "One of the two has been slightly altered: which one? (guess if unsure)"
-    : "Does anything on this page look misaligned or uneven?";
-  root.innerHTML = `<div id="trial"><div id="q">${t.practice ? "<b>PRACTICE</b> &mdash; " : ""}${q}</div>
-    <div id="fb"></div>
-    <div id="stage" class="${isB ? "b" : ""}"></div>
+  const q = "Does anything on this page look misaligned or uneven?";
+  root.innerHTML = `<div id="trial"><div id="q">${q}</div>
+    <div id="stage"></div>
     <div id="bar"><span id="cnt"></span>
       <textarea id="cm" placeholder="Optional comment about this one"></textarea>
-      <div class="btns">${isB
-        ? `<button id="bl" disabled>&larr; Left is altered</button><button id="br" disabled>Right is altered &rarr;</button>`
-        : `<button id="bn" disabled>No (N)</button><button id="by" disabled>Yes (Y)</button>`}</div></div></div>`;
-  const nTr = stepList.filter((s) => s.type === "trial" && s.t.part === t.part && !s.t.practice).length;
-  const idx = stepList.slice(0, S.step + 1).filter((s) => s.type === "trial" && s.t.part === t.part && !s.t.practice).length;
-  $("#cnt").textContent = t.practice ? "practice" : `${idx} / ${nTr}`;
+      <div class="btns"><button id="bb" disabled title="Change the previous answer">&larr; Back (B)</button><button id="bn" disabled>No (N)</button><button id="by" disabled>Yes (Y)</button></div></div></div>`;
+  const nTr = stepList.filter((s) => s.type === "trial").length;
+  const idx = stepList.slice(0, S.step + 1).filter((s) => s.type === "trial").length;
+  $("#cnt").textContent = `${idx} / ${nTr}`;
   const stage = $("#stage");
   const imgs = [];
   const mkImg = async (f) => {
@@ -324,34 +283,21 @@ async function showTrial(t) {
     imgs.push(im);
     return im;
   };
-  let altered = null;
-  if (isB) {
-    const left = await mkImg(t.l), right = await mkImg(t.r), o = left;
-    const pair = document.createElement("div");
-    pair.id = "pair";
-    for (const im of [left, right]) {
-      const cell = document.createElement("div");
-      cell.className = "cell";
-      cell.appendChild(im);
-      pair.appendChild(cell);
-    }
-    const w = Math.round(2 * o.naturalWidth / k + 24);
-    pair.style.marginLeft = Math.max(0, Math.floor((window.innerWidth - w) / 2)) + "px";
-    pair.style.marginTop = "6px";
-    stage.appendChild(pair);
-  } else {
-    const im = await mkImg(t.f);
-    const w = Math.round(im.naturalWidth / k);
-    im.style.marginLeft = Math.max(0, Math.floor((window.innerWidth - 20 - w) / 2)) + "px";
-    stage.appendChild(im);
-    stage.scrollTop = 0;
-  }
+  const im = await mkImg(t.f);
+  const w = Math.round(im.naturalWidth / k);
+  im.style.marginLeft = Math.max(0, Math.floor((window.innerWidth - 20 - w) / 2)) + "px";
+  stage.appendChild(im);
+  stage.scrollTop = 0;
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const d = window.devicePixelRatio;
   const oneToOne = imgs.every((im) => Math.abs(im.getBoundingClientRect().width * d - im.naturalWidth) < 0.01);
   const t0 = performance.now();
   const btns = [...root.querySelectorAll(".btns button")];
   btns.forEach((b) => (b.disabled = false));
+  $("#bb").disabled = idx === 1;
+  // Back undoes the previous answer (misclicks); the re-answer keeps the first one
+  const earlier = (S.popped || {})[t.t];
+  if (earlier) $("#cm").value = earlier.comment || "";
   let answered = false;
   const answer = (a) => {
     if (answered) return;
@@ -359,31 +305,40 @@ async function showTrial(t) {
     const rt = Math.round(performance.now() - t0);
     const rec = { part: t.part, trial: t.t, answer: a, rt_ms: rt, comment: $("#cm").value.trim(),
       practice: t.practice, one_to_one: oneToOne, scale_shown: k, dpr: d };
+    if (earlier) {
+      rec.revised = true;
+      rec.first_answer = earlier.first_answer || earlier.answer;
+      delete S.popped[t.t];
+    }
     S.answers.push(rec);
     trialLive = null;
-    if (t.practice) {
-      const ok = a === t.alt;
-      $("#fb").innerHTML = `<span class="fb" style="background:${ok ? "#cfeccf" : "#f6d3d3"}">${ok ? "Correct" : "Not quite"}: the altered
-        one was the ${t.alt} one.</span> <button id="cont" class="primary">Continue</button>`;
-      btns.forEach((b) => (b.disabled = true));
-      $("#cont").onclick = next;
-      save();
-      return;
-    }
     save();
     stage.innerHTML = "";
     setTimeout(next, 250);
+  };
+  const back = () => {
+    if (answered || idx === 1 || !S.answers.length) return;
+    answered = true;
+    trialLive = null;
+    const prev = S.answers.pop();
+    S.popped = S.popped || {};
+    S.popped[prev.trial] = S.popped[prev.trial] || prev;
+    S.step--;
+    save();
+    go();
   };
   trialLive = {
     key: (e) => {
       if (e.target && e.target.tagName === "TEXTAREA") return;
       const c = e.key.toLowerCase();
-      if (isB) { if (c === "arrowleft") answer("left"); if (c === "arrowright") answer("right"); }
-      else { if (c === "y") answer("yes"); if (c === "n") answer("no"); }
+      if (c === "y") answer("yes");
+      if (c === "n") answer("no");
+      if (c === "b") back();
     },
   };
-  if (isB) { $("#bl").onclick = () => answer("left"); $("#br").onclick = () => answer("right"); }
-  else { $("#by").onclick = () => answer("yes"); $("#bn").onclick = () => answer("no"); }
+  $("#by").onclick = () => answer("yes");
+  $("#bn").onclick = () => answer("no");
+  $("#bb").onclick = back;
   preloadNext();
 }
 document.addEventListener("keydown", (e) => { if (trialLive) trialLive.key(e); });

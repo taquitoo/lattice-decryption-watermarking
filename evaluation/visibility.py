@@ -3,19 +3,18 @@
 How large can the watermark be before a person notices it? X15's 84 documents are rebuilt
 as X19 builds them (a record's expected watermark of one real user, scaled by the public
 factor f, written as the client writes it with its decimals, C7; C14 baseline zeros kept;
-the plain watermark, no perceptual shaping) at sigma_w = 0.02, 0.03, 0.04, 0.05 pt
-(f = 0.4 .. 1.0) and a visible control of 0.20 pt (f = 4.0), next to the original. The
-same draw is used at every size of a (document, page), so the size is the only difference.
+the plain watermark, no perceptual shaping) at sigma_w = 0.03, 0.05, 0.10, 0.20 and 0.40
+pt (f = 0.6, 1, 2, 4, 8), next to the original. The same draw is used at every size of a
+(document, page), so the size is the only difference. (Version 1 of the study also had
+0.02 and 0.04 pt and a two-alternative Part 2; see docs/TODO.md. Its plan is kept in
+plan-v1.json to decode version 3 results; the renders at 0.02 and 0.04 stay on disk.)
 
-Two parts, both in `visibility_study.html` (self-contained, offline, filled by `package`):
+One task, in `visibility_study.html` (self-contained, offline, filled by `package`):
+"Does anything on this page look misaligned or uneven?" Yes / No, an optional comment per
+page. 42 pages per judge: the original and each of the five sizes 7 times, every document
+at most once per judge (about 10 minutes at 14 s a page).
 
-- Part A (single page): "Does anything on this page look misaligned or uneven?" Yes / No.
-  About 70 trials: the original in 20, each size in 10; each page at most once per judge.
-- Part B (two-alternative forced choice): the original and a copy side by side, left/right
-  random, "which one has been slightly altered?"; 5 sizes x 2 views (page region at 100%,
-  small region at 300%) x 6 trials; 3 practice trials at 0.20 pt with feedback first.
-
-Pages and regions follow seeded random rules (SEED), never a look at the renders. Every
+Pages follow seeded random rules (SEED), never a look at the renders. Every
 image is a lossless grayscale PNG from PyMuPDF, rendered at 1x and 2x device pixels per
 CSS pixel (the app shows an image at naturalWidth / scale CSS px, so a browser at
 devicePixelRatio 1 or 2 never resamples; other ratios are flagged in the results).
@@ -26,12 +25,14 @@ line starts that share a left edge in the original, line-gap change, within-line
 spacing change, and the pixel difference of the two renders actually shown (dpr 1).
 
     uv run python evaluation/visibility.py plan [--only NAME ...]
-    uv run python evaluation/visibility.py render [--only NAME ...]   # resumable
+    uv run python evaluation/visibility.py render [--only NAME ...]   # resumable, adds
+                                                  # the sizes a stored render lacks
     uv run python evaluation/visibility.py package                    # build/visibility/package/
     uv run python evaluation/visibility.py check                      # pixel/size checks
     uv run python evaluation/visibility.py load <results dir>         # merge judges' JSON
 
-Run `render` under `flock build/.heavy.lock` with `ulimit -v 3000000` (7 GB machine).
+Run `render` under `ulimit -v 2500000` with OMP_NUM_THREADS=1 (7 GB machine; take
+build/.heavy.lock when no other long run holds it).
 """
 
 from __future__ import annotations
@@ -57,24 +58,23 @@ PKG = OUT / "package"
 SEED = 20261215
 X15_DIR = ROOT / "build" / "worktrees" / "perceptual-render" / "build" / "evaluation"
 SIZES = {
-    "0.02": 0.4,
     "0.03": 0.6,
-    "0.04": 0.8,
     "0.05": 1.0,
+    "0.10": 2.0,
     "0.20": 4.0,
-}  # sigma pt -> f
+    "0.40": 8.0,
+}  # sigma pt -> f, the conditions of version 2 of the study
+OLD_SIZES = {
+    "0.02": 0.4,
+    "0.04": 0.8,
+}  # version 1 only; their renders stay in the parts
+RENDER_SIZES = {**OLD_SIZES, **SIZES}
 CONDS = ["orig", *SIZES]
 SCALES = (1, 2)  # device pixels per CSS pixel of the rendered variants
-N_A, N_BPAGE, N_BZOOM = 72, 32, 32  # pool sizes (a judge sees 70, 30, 30)
-N_PRACTICE = ("page", "page", "zoom")
-PAGE_BOX = (600, 560)  # Part B page-view region, CSS px at 100%
-ZOOM_BOX = (
-    200,
-    186,
-)  # Part B zoom region, CSS px of the page; shown at 300% (600 x 558)
-ZOOM = 3
+N_A = 72  # pool size (a judge sees 42)
+N_JUDGE = 42  # pages per judge: 7 per condition
 MAX_PAGE = (1100, 1500)  # CSS px at 100%: Letter 816x1056, A4 794x1123, slides 960x540
-MIN_WORDS_A, MIN_WORDS_PAGE, MIN_WORDS_ZOOM, MIN_LINES_ZOOM = 60, 50, 12, 3
+MIN_WORDS_A = 60
 PX = 96 / 72  # CSS px per pt
 
 
@@ -227,33 +227,11 @@ def _ok_lines(only=None):
     ]
 
 
-def _regions(words, W, H, box, step, min_words, min_lines=0) -> list:
-    """Grid positions (x, y) of a box (CSS px) holding enough words (centres inside)."""
-    c = np.array(
-        [[(w[0] + w[2]) / 2 * PX, (w[1] + w[3]) / 2 * PX, w[5], w[6]] for w in words]
-    )
-    if len(c) == 0:
-        return []
-    bw, bh = box
-    out = []
-    for y in range(0, H - bh + 1, step):
-        for x in range(0, W - bw + 1, step):
-            m = (
-                (c[:, 0] >= x)
-                & (c[:, 0] < x + bw)
-                & (c[:, 1] >= y)
-                & (c[:, 1] < y + bh)
-            )
-            if m.sum() >= min_words and len({(r[2], r[3]) for r in c[m]}) >= min_lines:
-                out.append((x, y))
-    return out
-
-
-def scan_document(name, pdf) -> dict:
+def scan_document(name, pdf) -> list:
     """Eligible pages of a document, from a seeded sample of at most 40 pages."""
     import pymupdf
 
-    out = {"A": [], "page": [], "zoom": []}
+    out = []
     with pymupdf.open(stream=pdf) as doc:
         order = list(range(len(doc)))
         _rng("scan", name).shuffle(order)
@@ -264,21 +242,15 @@ def scan_document(name, pdf) -> dict:
                 continue
             if page.get_images():  # raster images: big noisy PNGs, and not text pages
                 continue
-            words = page.get_text("words")
-            if len(words) >= MIN_WORDS_A:
-                out["A"].append(pno)
-            if W >= PAGE_BOX[0] and H >= PAGE_BOX[1]:
-                r = _regions(words, W, H, PAGE_BOX, 20, MIN_WORDS_PAGE)
-                if r:
-                    out["page"].append((pno, r))
-            if W >= ZOOM_BOX[0] and H >= ZOOM_BOX[1]:
-                r = _regions(words, W, H, ZOOM_BOX, 10, MIN_WORDS_ZOOM, MIN_LINES_ZOOM)
-                if r:
-                    out["zoom"].append((pno, r))
+            if len(page.get_text("words")) >= MIN_WORDS_A:
+                out.append(pno)
     return out
 
 
 def plan(args) -> None:
+    """The pool of pages: N_A pages, one document at a time in a seeded order, a page
+    drawn at random from the document's eligible ones (the picks of version 1's Part 1,
+    unchanged, so the renders already made are reused)."""
     OUT.mkdir(parents=True, exist_ok=True)
     docs = _documents()
     lines = _ok_lines(args.only)
@@ -298,72 +270,52 @@ def plan(args) -> None:
     _rng("docs").shuffle(names)
     used: set = set()
     items: list = []
-
-    def take(kind, label, doc_order, count, k0):
-        got = 0
-        passes = 0
-        while got < count and passes < 6:
-            for name in doc_order:
-                if got >= count:
-                    break
-                cand = [
-                    e
-                    for e in scans[name][kind if kind == "A" else kind]
-                    if (name, e if kind == "A" else e[0]) not in used
-                ]
-                if not cand:
-                    continue
-                r = _rng("pick", kind, label, name, got)
-                e = r.choice(cand)
-                pno = e if kind == "A" else e[0]
-                used.add((name, pno))
-                item = {"doc": name, "page": pno, "pool": label}
-                if kind == "A":
-                    item.update(view="page", region=None)
-                else:
-                    x, y = r.choice(e[1])
-                    box = PAGE_BOX if kind == "page" else ZOOM_BOX
-                    item.update(view=kind, region=[x, y, *box])
-                item["id"] = f"{label}{k0 + got:03d}"
-                items.append(item)
-                got += 1
-            passes += 1
-        return got
-
-    take("A", "A", names, N_A, 0)
-    rev = names[::-1]  # Part B starts from the documents Part A used last
-    take("page", "Bp", rev, N_BPAGE, 0)
-    take("zoom", "Bz", rev[len(rev) // 2 :] + rev[: len(rev) // 2], N_BZOOM, 0)
-    for j, kind in enumerate(N_PRACTICE):
-        take(kind, "P", rev[j * 7 :] + rev[: j * 7], 1, j)
-        items[-1]["id"] = f"P{j}"
-    users = {}
-    for it in items:
-        it["user"] = _rng("user", it["doc"], it["page"]).randrange(20)
-        users[it["id"]] = it["user"]
-    counts = {
-        p: sum(1 for i in items if i["pool"] == p) for p in ("A", "Bp", "Bz", "P")
-    }
+    got = passes = 0
+    while got < N_A and passes < 6:
+        for name in names:
+            if got >= N_A:
+                break
+            cand = [p for p in scans[name] if (name, p) not in used]
+            if not cand:
+                continue
+            pno = _rng("pick", "A", "A", name, got).choice(cand)
+            used.add((name, pno))
+            items.append(
+                {
+                    "doc": name,
+                    "page": pno,
+                    "pool": "A",
+                    "view": "page",
+                    "region": None,
+                    "id": f"A{got:03d}",
+                    "user": _rng("user", name, pno).randrange(20),
+                }
+            )
+            got += 1
+        passes += 1
+    docs_in = len({i["doc"] for i in items})
     out = {
         "seed": SEED,
-        "counts": counts,
+        "version": 2,
+        "counts": {"A": got},
         "documents": len(names),
         "skipped": skipped,
-        "docs_in_A": len({i["doc"] for i in items if i["pool"] == "A"}),
-        "docs_in_B": len({i["doc"] for i in items if i["pool"] in ("Bp", "Bz")}),
+        "docs_in_A": docs_in,
         "items": items,
     }
     (OUT / "plan.json").write_text(json.dumps(out, indent=1))
-    log("plan:", counts, "documents", len(names), "skipped", len(skipped))
-    if counts["A"] < 70 or counts["Bp"] < 30 or counts["Bz"] < 30:
-        log("WARNING: pools smaller than a judge needs (70 / 30 / 30)")
+    log("plan:", out["counts"], "documents", len(names), "in pool", docs_in)
+    if got < N_JUDGE or docs_in < N_JUDGE:
+        log(
+            f"WARNING: pool smaller than a judge needs ({N_JUDGE} pages, distinct docs)"
+        )
 
 
 # --- Render: copies, images, measures ------------------------------------------------
 
 
-def _copies(store, keys, line, pdf, user) -> dict:
-    """{cond: PDF bytes} of one user's copy at every size, as X19 builds them.
+def _copies(store, keys, line, pdf, user, conds) -> dict:
+    """{cond: PDF bytes} of one user's copy at the sizes `conds`, as X19 builds them.
 
     X15's records all predate C14 (no `slots` saved), so the baseline zeros are kept as
     X19 does for its "bz" copies: a value whose vertical operand is exactly 0 in the
@@ -383,7 +335,8 @@ def _copies(store, keys, line, pdf, user) -> dict:
     assert len(w) == view.M == len(original), line["doc"]
     cdec = size_study.client_decimals(values, manifest)
     out = {}
-    for c, f in SIZES.items():
+    for c in conds:
+        f = RENDER_SIZES[c]
         T = base + size_study.watermark(w, f, bz, view.prev)
         new, R = {}, []
         for i in range(view.M):
@@ -402,41 +355,43 @@ def _copies(store, keys, line, pdf, user) -> dict:
     return out
 
 
-def render_document(store, keys, line, pdf, items, imgdir) -> list:
+def render_document(store, keys, line, pdf, items, imgdir, have) -> list:
+    """The stored result of every item, with the sizes of SIZES it lacks rendered and
+    added (`have`: {item id: stored result}); the original and the sizes already stored
+    are not rendered again."""
     import pymupdf
 
     out = []
     for it in items:
-        copies = _copies(store, keys, line, pdf, it["user"])
+        old = have.get(it["id"])
+        todo = [c for c in SIZES if not old or c not in old["files"]]
+        if not todo:
+            out.append(old)
+            continue
+        copies = _copies(store, keys, line, pdf, it["user"], todo)
         with pymupdf.open(stream=pdf) as do:
             page_o = do[it["page"]]
             W, H = page_px(page_o)
-            box = (0, 0, W, H) if it["region"] is None else tuple(it["region"])
-            z = ZOOM if it["view"] == "zoom" else 1
-            files, measures = {}, {}
+            box = (0, 0, W, H)
             words_o = page_o.get_text("words")
             arrs = {}
-            for k in SCALES:
-                arrs[("orig", k)] = render(page_o, box, k, z)
-            reg_pt = (
-                None
-                if it["region"] is None
-                else tuple(
-                    v / PX for v in (box[0], box[1], box[0] + box[2], box[1] + box[3])
-                )
-            )
-            for c in SIZES:
+            r1 = render(page_o, box, 1)
+            files = {c: dict(d) for c, d in old["files"].items()} if old else {}
+            measures = dict(old["measures"]) if old else {}
+            if not old:
+                for k in SCALES:
+                    arrs[("orig", k)] = render(page_o, box, k)
+            for c in todo:
                 with pymupdf.open(stream=copies[c]) as dc:
                     page_c = dc[it["page"]]
                     assert page_px(page_c) == (W, H)
                     for k in SCALES:
-                        arrs[(c, k)] = render(page_c, box, k, z)
+                        arrs[(c, k)] = render(page_c, box, k)
                     wc = page_c.get_text("words")
-                m = {"words_page": word_measures(words_o, wc)}
-                if reg_pt is not None:
-                    m["words_region"] = word_measures(words_o, wc, reg_pt)
-                m["pixels"] = pixel_measures(arrs[("orig", 1)], arrs[(c, 1)])
-                measures[c] = m
+                measures[c] = {
+                    "words_page": word_measures(words_o, wc),
+                    "pixels": pixel_measures(r1, arrs[(c, 1)]),
+                }
             for (c, k), a in arrs.items():
                 name = _key(f"{SEED}/{it['id']}/{c}/{k}") + ".png"
                 (imgdir / name).write_bytes(png(a))
@@ -445,8 +400,8 @@ def render_document(store, keys, line, pdf, items, imgdir) -> list:
                 {
                     **it,
                     "box": list(box),
-                    "zoom": z,
-                    "size_css": [box[2], box[3]],
+                    "zoom": 1,
+                    "size_css": [W, H],
                     "files": files,
                     "measures": measures,
                     "page_css": [W, H],
@@ -469,17 +424,36 @@ def render_all(args) -> None:
     by_doc: dict = {}
     for it in plan_["items"]:
         by_doc.setdefault(it["doc"], []).append(it)
-    store, ids = snapping._ensure_store(X15_DIR / "X15-store", 20)
-    keys = [k for batch in store.iter_users(64) for _, k in batch]
+    store = keys = None
     for name, its in sorted(by_doc.items()):
         if args.only and name not in args.only:
             continue
         part = partdir / (_key(name) + ".json")
+        have = {}
         if part.exists():
+            # stored items match the plan's by (page, user); ids of version 1 are the same
+            have = {
+                x["id"]: x
+                for x in json.loads(part.read_text())
+                if any(
+                    x["id"] == i["id"]
+                    and x["page"] == i["page"]
+                    and x["user"] == i["user"]
+                    for i in its
+                )
+            }
+        if all(
+            i["id"] in have and all(c in have[i["id"]]["files"] for c in SIZES)
+            for i in its
+        ):
+            part.write_text(json.dumps([have[i["id"]] for i in its]))
             continue
+        if store is None:
+            store, _ = snapping._ensure_store(X15_DIR / "X15-store", 20)
+            keys = [k for batch in store.iter_users(64) for _, k in batch]
         try:
             res = render_document(
-                store, keys, lines[name], docs[name][2](), its, imgdir
+                store, keys, lines[name], docs[name][2](), its, imgdir, have
             )
         except Exception as e:  # noqa: BLE001
             log(f"{name}: FAILED {type(e).__name__}: {e}")
@@ -492,82 +466,61 @@ def render_all(args) -> None:
 # --- Package ---------------------------------------------------------------------------
 
 
-SCALES = (1, 2)  # both renders, so any screen sees its own pixel ratio
 N_SCHEDULES = 40
+PER_COND = N_JUDGE // len(CONDS)  # 7 pages per condition
 
 
-def _balanced_sides(rnd) -> list:
-    sides = ["left"] * 3 + ["right"] * 3
-    rnd.shuffle(sides)
-    return sides
-
-
-def make_schedule(index: int, pools: dict) -> tuple[dict, dict]:
+def make_schedule(index: int, pool: list) -> tuple[dict, dict]:
     """One judge's blinded schedule from its own seed: (trials, key). A trial is an
-    opaque id plus the image files to show; the key maps the id to what it is."""
+    opaque id plus the image files to show; the key maps the id to what it is. N_JUDGE
+    pages of N_JUDGE distinct documents, PER_COND of each condition."""
     seed = int(_rng("schedule", index).getrandbits(32))
     rnd = random.Random(seed)
-    sizes = list(SIZES)
-    trials, key = {"A": [], "P": [], "B": []}, {}
-
-    def add(part, item, size, side, practice, view):
+    by_doc: dict = {}
+    for it in pool:
+        by_doc.setdefault(it["doc"], []).append(it)
+    docs = sorted(by_doc)
+    rnd.shuffle(docs)
+    pages = [rnd.choice(by_doc[d]) for d in docs[:N_JUDGE]]
+    conds = [c for c in CONDS for _ in range(PER_COND)]
+    rnd.shuffle(conds)
+    trials, key = [], {}
+    for it, c in zip(pages, conds):
         tid = "t" + _key(f"{SEED}/{index}/{len(key)}")[:8]
         key[tid] = {
-            "part": part,
-            "stimulus": f"{item['id']}-{size}",
-            "item": item["id"],
-            "doc": item["doc"],
-            "page": item["page"],
-            "region": item["region"],
-            "view": view,
-            "size": 0.0 if size == "orig" else float(size),
-            "side": side,
-            "practice": practice,
+            "part": "A",
+            "stimulus": f"{it['id']}-{c}",
+            "item": it["id"],
+            "doc": it["doc"],
+            "page": it["page"],
+            "region": None,
+            "view": "page",
+            "size": 0.0 if c == "orig" else float(c),
+            "side": None,
+            "practice": False,
         }
-        return tid
-
-    pagesA = rnd.sample(pools["A"], 70)
-    conds = ["orig"] * 20 + [c for c in sizes for _ in range(10)]
-    rnd.shuffle(conds)
-    for it, c in zip(pagesA, conds):
-        tid = add("A", it, c, None, False, "page")
-        trials["A"].append({"t": tid, "f": it["files"][c]})
-
-    def pair(it, c, side, tid):
-        o, w = it["files"]["orig"], it["files"][c]
-        left, right = (w, o) if side == "left" else (o, w)
-        return {"t": tid, "l": left, "r": right}
-
-    for it in pools["P"]:
-        side = rnd.choice(["left", "right"])
-        tid = add("B", it, "0.20", side, True, it["view"])
-        trials["P"].append(
-            {**pair(it, "0.20", side, tid), "alt": side}
-        )  # practice feedback
-    B = []
-    for view, pool, n in (("page", pools["Bp"], 30), ("zoom", pools["Bz"], 30)):
-        items = rnd.sample(pool, n)
-        cells = []
-        for c in sizes:
-            cells += [(c, sd) for sd in _balanced_sides(rnd)]
-        rnd.shuffle(cells)
-        for it, (c, sd) in zip(items, cells):
-            B.append(pair(it, c, sd, add("B", it, c, sd, False, view)))
-    rnd.shuffle(B)
-    trials["B"] = B
-    return {"seed": seed, **trials}, key
+        trials.append({"t": tid, "f": it["files"][c]})
+    return {"seed": seed, "A": trials}, key
 
 
 def package(args) -> None:
     """The judging folder, build/visibility/package (index.html, manifest.js, i/): both
     scales, so any screen gets the render at its own pixel ratio (1 = most laptops, 2 =
-    hi-dpi). Opened locally in a browser; no zip (the user, 2026-12-15). The package holds only blinded schedules (opaque trial ids and file names); what each
-    trial is lives in plan.json ("schedules"), outside the package."""
+    hi-dpi). Opened locally in a browser; no zip (the user, 2026-12-15). The package
+    holds only blinded schedules (opaque trial ids and file names); what each trial is
+    lives in plan.json ("schedules"), outside the package."""
     import base64
 
-    parts = [json.loads(p.read_text()) for p in sorted((OUT / "parts").glob("*.json"))]
-    items = sorted((it for p in parts for it in p), key=lambda i: i["id"])
-    pools = {p: [i for i in items if i["pool"] == p] for p in ("A", "Bp", "Bz", "P")}
+    plan_ = json.loads((OUT / "plan.json").read_text())
+    ids = {i["id"]: i for i in plan_["items"]}
+    items = []
+    for p in sorted((OUT / "parts").glob("*.json")):
+        for it in json.loads(p.read_text()):
+            i = ids.get(it["id"])
+            if i and i["doc"] == it["doc"] and i["page"] == it["page"]:
+                items.append(it)
+    items.sort(key=lambda i: i["id"])
+    assert len(items) == len(ids), f"{len(items)} rendered items of {len(ids)} planned"
     meas = {
         it["id"]: {
             "doc": it["doc"],
@@ -585,49 +538,32 @@ def package(args) -> None:
     (OUT / "measures.json").write_text(json.dumps(meas))
     scheds, keys = [], {}
     for i in range(N_SCHEDULES):
-        sc, key = make_schedule(i, pools)
+        sc, key = make_schedule(i, items)
         scheds.append(sc)
         keys[i] = {"seed": sc["seed"], "trials": key}
-    plan_ = json.loads((OUT / "plan.json").read_text())
     plan_["schedules"] = {str(i): v for i, v in keys.items()}
     (OUT / "plan.json").write_text(json.dumps(plan_, indent=1))
-
-    def used(sc, scales):
-        out = []
-        for part in ("A", "P", "B"):
-            for t in sc[part]:
-                for k in ("f", "l", "r"):
-                    if k in t:
-                        out += [t[k][str(s)] for s in scales]
-        return out
-
-    for scales in (SCALES,):
-        pkg = PKG
-        if pkg.exists():
-            shutil.rmtree(pkg)
-        (pkg / "i").mkdir(parents=True)
-        names = set()
-        out_sched = []
-        for sc in scheds:
-            o = {"A": [], "P": [], "B": []}
-            for part in ("A", "P", "B"):
-                for t in sc[part]:
-                    t2 = dict(t)
-                    for k in ("f", "l", "r"):
-                        if k in t2:
-                            t2[k] = {str(s): t2[k][str(s)] for s in scales}
-                    o[part].append(t2)
-            out_sched.append(o)
-            names.update(used(sc, scales))
-        for name in sorted(names):
-            shutil.copy(OUT / "images" / name, pkg / "i" / name)
-        blob = json.dumps(
-            {"scales": list(scales), "schedules": out_sched}, separators=(",", ":")
-        )
-        enc = base64.b64encode(blob.encode()).decode()
-        (pkg / "manifest.js").write_text(f'window.PACKED = "{enc}";\n')
-        shutil.copy(HERE / "visibility_study.html", pkg / "index.html")
-        log(f"{pkg}: {len(names)} images")
+    if PKG.exists():
+        shutil.rmtree(PKG)
+    (PKG / "i").mkdir(parents=True)
+    names = set()
+    out_sched = []
+    for sc in scheds:
+        trials = []
+        for t in sc["A"]:
+            f = {str(s): t["f"][str(s)] for s in SCALES}
+            names.update(f.values())
+            trials.append({"t": t["t"], "f": f})
+        out_sched.append({"A": trials})
+    for name in sorted(names):
+        shutil.copy(OUT / "images" / name, PKG / "i" / name)
+    blob = json.dumps(
+        {"scales": list(SCALES), "schedules": out_sched}, separators=(",", ":")
+    )
+    enc = base64.b64encode(blob.encode()).decode()
+    (PKG / "manifest.js").write_text(f'window.PACKED = "{enc}";\n')
+    shutil.copy(HERE / "visibility_study.html", PKG / "index.html")
+    log(f"{PKG}: {len(names)} images")
 
 
 # --- Checks ----------------------------------------------------------------------------
@@ -673,16 +609,12 @@ def check(args) -> None:
                 log("pixel measure mismatch", iid, c)
     for si, sc in plan_["schedules"].items():
         t = sc["trials"].values()
-        A = [x for x in t if x["part"] == "A"]
-        B = [x for x in t if x["part"] == "B" and not x["practice"]]
+        A = list(t)
         ok = (
-            len(A) == 70
-            and len({(x["doc"], x["page"]) for x in A}) == 70
+            len(A) == N_JUDGE
+            and len({x["doc"] for x in A}) == N_JUDGE
             and Counter(x["size"] for x in A)
-            == Counter({0.0: 20, 0.02: 10, 0.03: 10, 0.04: 10, 0.05: 10, 0.2: 10})
-            and len(B) == 60
-            and len({(x["doc"], x["page"]) for x in B}) == 60
-            and all(v == 6 for v in Counter((x["view"], x["size"]) for x in B).values())
+            == Counter({0.0: 7, 0.03: 7, 0.05: 7, 0.1: 7, 0.2: 7, 0.4: 7})
         )
         if not ok:
             bad += 1
@@ -696,7 +628,13 @@ def check(args) -> None:
 def load(args) -> None:
     """Merge the judges' JSON files, decoding trial ids through plan.json."""
     d = Path(args.dir)
-    plan_ = json.loads((OUT / "plan.json").read_text())["schedules"]
+    # Results of version 4 decode with plan.json; version 3 (the first study, with its
+    # two-alternative part) with plan-v1.json, the plan as it was then.
+    plans = {
+        4: json.loads((OUT / "plan.json").read_text())["schedules"],
+    }
+    if (OUT / "plan-v1.json").exists():
+        plans[3] = json.loads((OUT / "plan-v1.json").read_text())["schedules"]
     rows, judges = [], []
     # One result per session (version 3: a session may arrive both downloaded
     # and pasted from Copy): the one with the most trials is kept
@@ -713,10 +651,12 @@ def load(args) -> None:
     for name, r in sorted(results.values(), key=lambda x: x[0]):
         f = Path(name)
         dev = r.get("device", {})
+        plan_ = plans[r.get("version", 3)]
         key = plan_[str(r["schedule"])]["trials"]
         judges.append(
             {
                 "file": f.name,
+                "version": r.get("version", 3),
                 "session": r.get("session"),
                 "schedule": r["schedule"],
                 "alias": r.get("alias"),
@@ -748,6 +688,8 @@ def load(args) -> None:
                     "comment": t.get("comment"),
                     "practice": k["practice"],
                     "one_to_one": t.get("one_to_one"),
+                    "revised": t.get("revised", False),
+                    "first_answer": t.get("first_answer"),
                     "correct": (chosen == k["side"])
                     if k["part"] == "B" and chosen
                     else None,
